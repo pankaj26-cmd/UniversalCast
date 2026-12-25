@@ -1,0 +1,41 @@
+# .NET / Avalonia
+bin/
+obj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+TestResults/
+*.trx
+*.coverage
+publish/
+artifacts/
+
+# Android / Gradle / Kotlin
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+*.apk
+*.aab
+*.keystore
+*.jks
+captures/
+
+# Runtime / local data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.log
+universalcast-data/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+*.swp
+*~
