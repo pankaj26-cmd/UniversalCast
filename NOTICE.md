@@ -10,13 +10,15 @@ UniversalCast targets **INR 0 additional software/service cost** using open-sour
 | CommunityToolkit.Mvvm | MIT | MVVM helpers and observable commands |
 | Microsoft.Data.Sqlite | MIT | Local offline settings and trusted-device persistence |
 | QRCoder | MIT | Local offline QR code matrix generation |
+| SIPSorcery | BSD-3-Clause | Pure C# WebRTC (DTLS 1.2 + SCTP/SRTP, ICE, SDP) |
+| Concentus (transitive via SIPSorcery) | BSD-3-Clause | Royalty-free Opus audio codec |
+| BouncyCastle.Cryptography (transitive via SIPSorcery) | MIT | DTLS cryptographic primitives |
 | xUnit / Microsoft.NET.Test.Sdk | Apache-2.0 / MIT | Automated unit & integration tests |
 
-*Planned/Optional for full hardware WebRTC media transport:*
+*Optional future native acceleration:*
 | Package | License | Notes |
 |---|---|---|
-| SIPSorcery | BSD-3-Clause | Pure C# WebRTC (DTLS-SRTP, ICE, SDP, RTP) |
-| SharpDX / Vortice.Windows / Windows.Graphics.Capture | MIT / OS API | Windows 10/11 screen & window capture |
+| SharpDX / Vortice.Windows / Windows.Graphics.Capture | MIT / OS API | GPU-accelerated Windows 10/11 window capture |
 
 ## Android Dependencies (Gradle / Maven)
 

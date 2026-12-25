@@ -1,0 +1,62 @@
+package org.universalcast.app.storage
+
+import android.content.Context
+import android.os.Build
+
+data class AndroidAppSettings(
+    val deviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}",
+    val signalingPort: Int = 48210,
+    val defaultWidth: Int = 1280,
+    val defaultHeight: Int = 720,
+    val defaultFps: Int = 30,
+    val audioEnabled: Boolean = false,
+    val pairingTimeoutSeconds: Int = 120,
+    val requireApprovalForUnknown: Boolean = true,
+    val autoAcceptTrusted: Boolean = false
+)
+
+/**
+ * Local offline settings persistence with validation and safe defaults reset (US-16).
+ */
+class SettingsRepository(context: Context) {
+    private val prefs = context.getSharedPreferences("universalcast_settings", Context.MODE_PRIVATE)
+
+    fun load(): AndroidAppSettings = AndroidAppSettings(
+        deviceName = prefs.getString("device_name", null)?.takeIf { it.isNotBlank() } ?: "${Build.MANUFACTURER} ${Build.MODEL}",
+        signalingPort = prefs.getInt("signaling_port", 48210).takeIf { it in 1024..65535 } ?: 48210,
+        defaultWidth = prefs.getInt("width", 1280),
+        defaultHeight = prefs.getInt("height", 720),
+        defaultFps = prefs.getInt("fps", 30),
+        audioEnabled = prefs.getBoolean("audio_enabled", false),
+        pairingTimeoutSeconds = prefs.getInt("pairing_timeout", 120).coerceIn(30, 600),
+        requireApprovalForUnknown = prefs.getBoolean("require_approval", true),
+        autoAcceptTrusted = prefs.getBoolean("auto_accept_trusted", false)
+    )
+
+    fun save(settings: AndroidAppSettings): Result<Unit> {
+        if (settings.deviceName.isBlank() || settings.deviceName.length > 64) {
+            return Result.failure(IllegalArgumentException("Device name must be 1–64 characters."))
+        }
+        if (settings.signalingPort !in 1024..65535) {
+            return Result.failure(IllegalArgumentException("Signaling port must be 1024–65535."))
+        }
+        prefs.edit()
+            .putString("device_name", settings.deviceName.trim())
+            .putInt("signaling_port", settings.signalingPort)
+            .putInt("width", settings.defaultWidth)
+            .putInt("height", settings.defaultHeight)
+            .putInt("fps", settings.defaultFps)
+            .putBoolean("audio_enabled", settings.audioEnabled)
+            .putInt("pairing_timeout", settings.pairingTimeoutSeconds.coerceIn(30, 600))
+            .putBoolean("require_approval", settings.requireApprovalForUnknown)
+            .putBoolean("auto_accept_trusted", settings.autoAcceptTrusted)
+            .apply()
+        return Result.success(Unit)
+    }
+
+    fun restoreSafeDefaults(): AndroidAppSettings {
+        val defaults = AndroidAppSettings()
+        save(defaults)
+        return defaults
+    }
+}

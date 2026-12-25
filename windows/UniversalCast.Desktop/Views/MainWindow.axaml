@@ -227,8 +227,17 @@
                                     </Border>
 
                                     <Border Classes="card">
-                                        <StackPanel Spacing="6">
-                                            <TextBlock Text="Active Session Monitor" FontWeight="SemiBold" Foreground="White" />
+                                        <StackPanel Spacing="8">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Text="Live Receiver Viewport" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
+                                                <Button Grid.Column="1" Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" />
+                                            </Grid>
+                                            <Border Background="#020617" CornerRadius="8" MinHeight="260" BorderBrush="#334155" BorderThickness="1">
+                                                <Grid>
+                                                    <TextBlock Text="Waiting for approved encrypted video stream..." Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasReceivedFrame}" />
+                                                    <Image Source="{Binding ReceivedFrameBitmap}" Stretch="{Binding VideoStretchMode}" IsVisible="{Binding HasReceivedFrame}" MaxHeight="420" />
+                                                </Grid>
+                                            </Border>
                                             <TextBlock Text="{Binding ActiveSessionLabel}" Foreground="#4ADE80" />
                                             <TextBlock Text="{Binding ActiveStatsText}" FontSize="12" Foreground="#94A3B8" />
                                         </StackPanel>

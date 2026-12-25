@@ -8,6 +8,7 @@
 
 - [Original Requirements](UniversalCast_Project_Requirements.txt)
 - [Original Requirements README](UniversalCast%20README.md)
+- [Installation Guide (Windows & Android)](docs/INSTALL.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Shared Wire Protocol (Windows ↔ Android)](docs/PROTOCOL.md)
 - [Test Matrix & Evidence Tracker](docs/TEST_MATRIX.md)

@@ -29,6 +29,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private readonly DispatcherTimer _uiTimer;
 
     private LocalSignalingClient? _activeClient;
+    private WebRtcMediaSession? _senderWebRtc;
+    private WebRtcMediaSession? _receiverWebRtc;
+    private CancellationTokenSource? _streamLoopCts;
     private CancellationTokenSource? _connectCts;
     private TaskCompletionSource<PairingDecision>? _pendingApprovalTcs;
     private DateTimeOffset _qrExpiresAtUtc;
@@ -77,6 +80,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _activeInviteCode = "---- ----";
     [ObservableProperty] private string _inviteCountdownText = "Not generated";
     [ObservableProperty] private string _receiverStatusText = "Server stopped";
+    [ObservableProperty] private Bitmap? _receivedFrameBitmap;
+    [ObservableProperty] private bool _hasReceivedFrame;
+    [ObservableProperty] private Avalonia.Media.Stretch _videoStretchMode = Avalonia.Media.Stretch.Uniform;
+    [ObservableProperty] private bool _isVideoFullscreenFit = true;
 
     // Pending Approval Modal (US-15)
     [ObservableProperty] private bool _isApprovalDialogOpen;
@@ -153,20 +160,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         _signalingServer.SessionStartRequested += (peer, cfg) =>
         {
-            Dispatcher.UIThread.Post(() =>
-            {
-                _sessionStartedUtc = DateTimeOffset.UtcNow;
-                ReceiverStatusText = $"Authorized stream from {peer.PeerDisplayName} ({cfg.Width}×{cfg.Height} @ {cfg.TargetFps} FPS)";
-                ActiveSessionLabel = $"Receiving from {peer.PeerDisplayName}";
-                StatusMessage = $"Encrypted signaling active with {peer.PeerDisplayName}";
-            });
+            _ = HandleReceiverSessionStartAsync(peer, cfg);
+        };
+
+        _signalingServer.SdpOrIceReceived += (peer, type, payloadJson) =>
+        {
+            _ = HandleReceiverSdpOrIceAsync(peer, type, payloadJson);
         };
 
         _signalingServer.SessionStopped += (peer, reason) =>
         {
+            _ = DisposeReceiverWebRtcAsync();
             Dispatcher.UIThread.Post(() =>
             {
                 _sessionStartedUtc = null;
+                HasReceivedFrame = false;
+                ReceivedFrameBitmap = null;
                 ReceiverStatusText = IsReceiving ? $"Listening on port {_signalingServer.ListeningPort} — session ended ({reason})" : "Server stopped";
                 ActiveSessionLabel = "No active session";
                 StatusMessage = $"Session ended: {reason}";
@@ -257,9 +266,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         if (!IsReceiving)
             return;
 
+        await DisposeReceiverWebRtcAsync();
         await _signalingServer.StopActiveSessionsAsync();
         await _signalingServer.DisposeAsync();
         IsReceiving = false;
+        HasReceivedFrame = false;
+        ReceivedFrameBitmap = null;
         _sessionStartedUtc = null;
         ReceiverStatusText = "Server stopped";
         QrCountdownText = "Not active";
@@ -267,6 +279,92 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         ActiveSessionLabel = "No active session";
         StatusMessage = "Receive mode stopped";
         _logger.Info("Signaling", "Receiver stopped cleanly");
+    }
+
+    [RelayCommand]
+    private void ToggleVideoFit()
+    {
+        IsVideoFullscreenFit = !IsVideoFullscreenFit;
+        VideoStretchMode = IsVideoFullscreenFit ? Avalonia.Media.Stretch.Uniform : Avalonia.Media.Stretch.UniformToFill;
+    }
+
+    private async Task HandleReceiverSessionStartAsync(SignalingPeerContext peer, StreamConfig cfg)
+    {
+        await DisposeReceiverWebRtcAsync();
+        var rtc = new WebRtcMediaSession(_logger);
+        _receiverWebRtc = rtc;
+
+        rtc.IceCandidateGenerated += candJson =>
+        {
+            _ = _signalingServer.SendAsync(peer, SignalingTypes.IceCandidate, System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(candJson));
+        };
+
+        rtc.FrameReceived += frame =>
+        {
+            if (frame.Flags != ReassembledFrame.FlagJpegVideo)
+                return;
+            Dispatcher.UIThread.Post(() =>
+            {
+                try
+                {
+                    using var ms = new MemoryStream(frame.Payload);
+                    var bmp = new Bitmap(ms);
+                    var old = ReceivedFrameBitmap;
+                    ReceivedFrameBitmap = bmp;
+                    HasReceivedFrame = true;
+                    old?.Dispose();
+                }
+                catch { }
+            });
+        };
+
+        rtc.StatsUpdated += stats =>
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                ActiveStatsText = $"Resolution: {stats.ResolutionLabel} | FPS: {stats.ActualFps:0.0} | Bitrate: {stats.BitrateKbps:0} kbps | Duration: {stats.Duration:mm\\:ss}";
+            });
+        };
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            _sessionStartedUtc = DateTimeOffset.UtcNow;
+            ReceiverStatusText = $"Encrypted WebRTC stream from {peer.PeerDisplayName} ({cfg.Width}×{cfg.Height} @ {cfg.TargetFps} FPS)";
+            ActiveSessionLabel = $"Receiving from {peer.PeerDisplayName} (DTLS Encrypted)";
+            StatusMessage = $"Authorized WebRTC session with {peer.PeerDisplayName}";
+        });
+    }
+
+    private async Task HandleReceiverSdpOrIceAsync(SignalingPeerContext peer, string type, string payloadJson)
+    {
+        if (_receiverWebRtc is null)
+            return;
+
+        try
+        {
+            if (type == SignalingTypes.SdpOffer)
+            {
+                var answerJson = await _receiverWebRtc.HandleOfferAndCreateAnswerSdpJsonAsync(payloadJson);
+                await _signalingServer.SendAsync(peer, SignalingTypes.SdpAnswer, System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(answerJson));
+            }
+            else if (type == SignalingTypes.IceCandidate)
+            {
+                _receiverWebRtc.AddIceCandidateJson(payloadJson);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("WebRTC", $"Receiver negotiation error: {ex.Message}");
+        }
+    }
+
+    private async Task DisposeReceiverWebRtcAsync()
+    {
+        if (_receiverWebRtc is not null)
+        {
+            await _receiverWebRtc.DisposeAsync();
+            _receiverWebRtc = null;
+        }
     }
 
     [RelayCommand]
@@ -451,10 +549,50 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 return;
             }
 
+            // Start real encrypted WebRTC DTLS-SCTP media session
+            _senderWebRtc = new WebRtcMediaSession(_logger);
+            _senderWebRtc.IceCandidateGenerated += candJson =>
+            {
+                if (_activeClient is not null)
+                    _ = _activeClient.SendAsync(SignalingTypes.IceCandidate, System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(candJson));
+            };
+            _senderWebRtc.StatsUpdated += stats =>
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    ActiveStatsText = $"Resolution: {stats.ResolutionLabel} | FPS: {stats.ActualFps:0.0} | Bitrate: {stats.BitrateKbps:0} kbps | Duration: {stats.Duration:mm\\:ss}";
+                });
+                if (_activeClient is not null)
+                    _ = _activeClient.SendStatsAsync(stats);
+            };
+            _activeClient.SdpOrIceReceived += (type, payloadJson) =>
+            {
+                if (_senderWebRtc is null) return;
+                if (type == SignalingTypes.SdpAnswer)
+                    _senderWebRtc.ApplyAnswerSdpJson(payloadJson);
+                else if (type == SignalingTypes.IceCandidate)
+                    _senderWebRtc.AddIceCandidateJson(payloadJson);
+            };
+
+            var offerJson = await _senderWebRtc.CreateOfferSdpJsonAsync();
+            await _activeClient.SendAsync(SignalingTypes.SdpOffer, System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(offerJson), _connectCts.Token);
+
+            var opened = await _senderWebRtc.WaitForChannelOpenAsync(TimeSpan.FromSeconds(10), _connectCts.Token);
+            if (!opened)
+            {
+                ShowError(ErrorCatalog.EndpointUnreachable(host, port));
+                await CleanupClientAsync();
+                return;
+            }
+
             IsCasting = true;
             _sessionStartedUtc = DateTimeOffset.UtcNow;
-            ActiveSessionLabel = $"Paired & signaling to {peer.DisplayName} ({config.Width}×{config.Height} @ {config.TargetFps} FPS)";
-            StatusMessage = "Authorized session active (WebRTC media encoder bridge ready for next milestone)";
+            ActiveSessionLabel = $"Casting LIVE (DTLS Encrypted) to {peer.DisplayName} ({config.Width}×{config.Height} @ {config.TargetFps} FPS)";
+            StatusMessage = "Live encrypted screen mirroring active over local LAN";
+
+            _streamLoopCts = new CancellationTokenSource();
+            var winCap = _captureSource as WindowsScreenCaptureSource;
+            _ = Task.Run(() => RunScreenStreamLoopAsync(winCap, config, _streamLoopCts.Token));
         }
         catch (OperationCanceledException)
         {
@@ -624,8 +762,49 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         }
     }
 
+    private async Task RunScreenStreamLoopAsync(WindowsScreenCaptureSource? capturer, StreamConfig config, CancellationToken token)
+    {
+        if (capturer is null)
+            return;
+
+        var frameDelayMs = Math.Max(16, 1000 / Math.Clamp(config.TargetFps, 10, 60));
+        var quality = 62L;
+        while (!token.IsCancellationRequested && _senderWebRtc is not null && _senderWebRtc.IsDataChannelOpen)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var frame = capturer.CaptureFrameJpeg(config.CaptureSourceId, config.Width, config.Height, quality);
+            if (frame is not null)
+            {
+                _senderWebRtc.TrySendVideoFrame(frame.Value.JpegBytes, frame.Value.Width, frame.Value.Height);
+                // Simple adaptive quality based on capture+send frame budget (US-10)
+                if (sw.ElapsedMilliseconds > frameDelayMs * 1.4 && quality > 40)
+                    quality -= 4;
+                else if (sw.ElapsedMilliseconds < frameDelayMs * 0.6 && quality < 78)
+                    quality += 2;
+            }
+
+            var wait = frameDelayMs - (int)sw.ElapsedMilliseconds;
+            if (wait > 0)
+            {
+                try { await Task.Delay(wait, token); }
+                catch (OperationCanceledException) { break; }
+            }
+        }
+    }
+
     private async Task CleanupClientAsync()
     {
+        if (_streamLoopCts is not null)
+        {
+            await _streamLoopCts.CancelAsync();
+            _streamLoopCts.Dispose();
+            _streamLoopCts = null;
+        }
+        if (_senderWebRtc is not null)
+        {
+            await _senderWebRtc.DisposeAsync();
+            _senderWebRtc = null;
+        }
         if (_activeClient is not null)
         {
             await _activeClient.DisposeAsync();
@@ -637,6 +816,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     {
         _uiTimer.Stop();
         await CleanupClientAsync();
+        await DisposeReceiverWebRtcAsync();
         await _signalingServer.DisposeAsync();
         await _discovery.DisposeAsync();
         _identity.Dispose();
