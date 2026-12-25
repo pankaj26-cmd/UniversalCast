@@ -96,6 +96,19 @@ public class PairingAndSecurityTests
         Assert.True(DeviceIdentity.VerifyUtf8Signature(alice.PublicKeySpkiBase64, challenge, signature));
         Assert.False(DeviceIdentity.VerifyUtf8Signature(bob.PublicKeySpkiBase64, challenge, signature));
         Assert.False(DeviceIdentity.VerifyUtf8Signature(alice.PublicKeySpkiBase64, challenge + "x", signature));
+
+        // Verify DER signature starts with ASN.1 SEQUENCE tag (0x30) — required for Android SHA256withECDSA!
+        var derBytes = Convert.FromBase64String(signature);
+        Assert.Equal(0x30, derBytes[0]);
+
+        // Also confirm legacy IEEE P1363 signatures remain accepted during transitions
+        using var tmp = System.Security.Cryptography.ECDsa.Create();
+        tmp.ImportPkcs8PrivateKey(Convert.FromBase64String(alice.ExportPkcs8Base64()), out _);
+        var p1363Sig = Convert.ToBase64String(tmp.SignData(
+            System.Text.Encoding.UTF8.GetBytes(challenge),
+            System.Security.Cryptography.HashAlgorithmName.SHA256,
+            System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+        Assert.True(DeviceIdentity.VerifyUtf8Signature(alice.PublicKeySpkiBase64, challenge, p1363Sig));
     }
 
     [Fact]

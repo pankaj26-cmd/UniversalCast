@@ -58,6 +58,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _errorBannerGuidance = string.Empty;
     [ObservableProperty] private bool _isUpdateBannerVisible;
     [ObservableProperty] private string _updateBannerText = string.Empty;
+    [ObservableProperty] private string _installedVersionText = $"v{UpdateChecker.CurrentAppVersion}";
+    [ObservableProperty] private string _updateCheckStatus = "Click 'Check for Updates' to check for newer releases.";
 
     public bool IsDashboardTab => SelectedTab == "Dashboard";
     public bool IsCastTab => SelectedTab == "Cast";
@@ -315,6 +317,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private async Task CheckForUpdatesAsync()
     {
         _lastUpdateCheckUtc = DateTimeOffset.UtcNow;
+        UpdateCheckStatus = "Checking for updates...";
         var info = await _updateChecker.CheckForUpdateAsync();
         if (info is not null && info.IsUpdateAvailable)
         {
@@ -322,9 +325,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             Dispatcher.UIThread.Post(() =>
             {
                 UpdateBannerText = $"Update available: v{info.LatestVersion} (installed: v{info.CurrentVersion}). This reminder stays visible until updated.";
+                UpdateCheckStatus = $"Update available: v{info.LatestVersion} (installed: v{info.CurrentVersion}).";
                 IsUpdateBannerVisible = true;
             });
             _logger.Info("Updates", $"Newer version v{info.LatestVersion} detected (current v{info.CurrentVersion})");
+        }
+        else if (info is not null)
+        {
+            UpdateCheckStatus = $"You are up to date (v{info.CurrentVersion}).";
+        }
+        else
+        {
+            UpdateCheckStatus = $"Offline or release feed unavailable (installed: v{UpdateChecker.CurrentAppVersion}).";
         }
     }
 

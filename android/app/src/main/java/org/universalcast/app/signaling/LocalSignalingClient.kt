@@ -140,7 +140,7 @@ class LocalSignalingClient(
                     }
                     "error" -> {
                         val msg = payload.optString("message", payload.optString("title", "Signaling error"))
-                        onStatus("Error: $msg")
+                        onPairRejected(msg)
                     }
                 }
             }

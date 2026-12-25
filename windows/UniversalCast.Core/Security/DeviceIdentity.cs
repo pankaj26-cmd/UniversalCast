@@ -45,7 +45,8 @@ public sealed class DeviceIdentity : IDisposable
 
     public string SignBase64(byte[] data)
     {
-        var sig = _key.SignData(data, HashAlgorithmName.SHA256);
+        // RFC 3279 ASN.1 DER matches Java/Android SHA256withECDSA natively!
+        var sig = _key.SignData(data, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
         return Convert.ToBase64String(sig);
     }
 
@@ -59,7 +60,10 @@ public sealed class DeviceIdentity : IDisposable
             var sig = Convert.FromBase64String(signatureBase64);
             using var ecdsa = ECDsa.Create();
             ecdsa.ImportSubjectPublicKeyInfo(spki, out _);
-            return ecdsa.VerifyData(data, sig, HashAlgorithmName.SHA256);
+            // Accept both RFC 3279 DER (Android/Java standard & UniversalCast v0.2.1+) and IEEE P1363 (legacy v0.2.0 Windows)
+            if (ecdsa.VerifyData(data, sig, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence))
+                return true;
+            return ecdsa.VerifyData(data, sig, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
         catch
         {

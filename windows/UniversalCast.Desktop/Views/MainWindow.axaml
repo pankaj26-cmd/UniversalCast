@@ -272,6 +272,17 @@
                             <TextBlock Text="Settings &amp; Trusted Devices" FontSize="22" FontWeight="Bold" Foreground="White" />
 
                             <Border Classes="card">
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="{Binding InstalledVersionText, StringFormat='UniversalCast {0}'}" FontWeight="SemiBold" Foreground="White" />
+                                        <TextBlock Text="{Binding UpdateCheckStatus}" FontSize="12" Foreground="#94A3B8" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Classes="primary" Content="Check for Updates" Command="{Binding CheckForUpdatesCommand}" />
+                                    <Button Grid.Column="2" Content="Download Update" IsVisible="{Binding IsUpdateBannerVisible}" Command="{Binding OpenUpdateDownloadCommand}" />
+                                </Grid>
+                            </Border>
+
+                            <Border Classes="card">
                                 <StackPanel Spacing="12">
                                     <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
                                         <StackPanel Grid.Column="0" Spacing="6">

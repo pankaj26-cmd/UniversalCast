@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity() {
             var rxSessionText by remember { mutableStateOf("Waiting for incoming connection...") }
             var pendingApproval by remember { mutableStateOf<Pair<IncomingPairingRequest, (PairingDecision) -> Unit>?>(null) }
             var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+            var updateCheckStatus by remember { mutableStateOf("Installed: v${UpdateChecker.CURRENT_VERSION}") }
             var settingsName by remember { mutableStateOf(settings.deviceName) }
             var settingsPort by remember { mutableStateOf(settings.signalingPort.toString()) }
             val btStatus = remember { btManager.getStatus() }
@@ -256,13 +257,13 @@ class MainActivity : ComponentActivity() {
                 activeQrToken = token
                 activeQrExpSec = exp
                 activeQrConsumed = false
-                val hosts = localIps.ifEmpty { listOf("127.0.0.1") }.joinToString(",")
+                val hosts = localIps.firstOrNull() ?: "127.0.0.1"
                 val uri = "universalcast://pair?v=1" +
                     "&id=${URLEncoder.encode(trustStore.deviceId, "UTF-8")}" +
                     "&name=${URLEncoder.encode(settings.deviceName, "UTF-8")}" +
                     "&hosts=${URLEncoder.encode(hosts, "UTF-8")}" +
                     "&port=$serverPort" +
-                    "&tok=$token&exp=$exp&fp=${trustStore.fingerprintHex}"
+                    "&tok=$token&exp=$exp&fp=${trustStore.fingerprintPreview}"
                 qrBitmap = QrBitmapGenerator.render(uri, 420)
             }
 
@@ -594,6 +595,38 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 "Settings" -> {
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text("App Updates", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                                Text(updateCheckStatus, fontSize = 12.sp, color = Color(0xFF94A3B8))
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(onClick = {
+                                                        updateCheckStatus = "Checking for updates..."
+                                                        UpdateChecker.checkInBackground { info ->
+                                                            runOnUiThread {
+                                                                if (info != null && info.isUpdateAvailable) {
+                                                                    availableUpdate = info
+                                                                    updateCheckStatus = "Update v${info.latestVersion} available!"
+                                                                } else if (info != null) {
+                                                                    updateCheckStatus = "You are up to date (v${info.currentVersion})."
+                                                                } else {
+                                                                    updateCheckStatus = "Offline or update feed unavailable (v${UpdateChecker.CURRENT_VERSION})."
+                                                                }
+                                                            }
+                                                        }
+                                                    }) { Text("Check for Updates") }
+                                                    availableUpdate?.let { upd ->
+                                                        OutlinedButton(onClick = {
+                                                            if (upd.releaseUrl.isNotBlank()) {
+                                                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.releaseUrl)))
+                                                            }
+                                                        }) { Text("Download v${upd.latestVersion}") }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     item {
                                         Card(modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

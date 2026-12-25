@@ -57,15 +57,18 @@ public sealed class QrPairingService
         _issuedTokens[tokenHash] = expiresAt;
         PruneExpired(now);
 
-        var safeHosts = string.Join(",", hostAddresses.Where(h => !string.IsNullOrWhiteSpace(h)));
+        // Keep QR compact & low-density so phone cameras decode instantly off LCD monitors!
+        var primaryHost = hostAddresses.FirstOrDefault(h => !string.IsNullOrWhiteSpace(h) && !h.Contains(':'))
+            ?? hostAddresses.FirstOrDefault(h => !string.IsNullOrWhiteSpace(h))
+            ?? "127.0.0.1";
         var uri = $"{Scheme}://{Host}?v=1" +
                   $"&id={Uri.EscapeDataString(identity.DeviceId)}" +
                   $"&name={Uri.EscapeDataString(displayName)}" +
-                  $"&hosts={Uri.EscapeDataString(safeHosts)}" +
+                  $"&hosts={Uri.EscapeDataString(primaryHost)}" +
                   $"&port={port}" +
                   $"&tok={Uri.EscapeDataString(token)}" +
                   $"&exp={expUnix}" +
-                  $"&fp={Uri.EscapeDataString(identity.FingerprintHex)}";
+                  $"&fp={Uri.EscapeDataString(identity.FingerprintPreview)}";
 
         var payload = new QrPairingPayload(
             1,
