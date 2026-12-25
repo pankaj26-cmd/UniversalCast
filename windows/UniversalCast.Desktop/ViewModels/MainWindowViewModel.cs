@@ -31,6 +31,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private readonly DispatcherTimer _uiTimer;
     private DateTimeOffset _lastUpdateCheckUtc = DateTimeOffset.MinValue;
     private string _updateReleaseUrl = string.Empty;
+    private string _updateWindowsAssetUrl = string.Empty;
+    private bool _isDownloadingUpdate;
 
     private LocalSignalingClient? _activeClient;
     private CancellationTokenSource? _streamLoopCts;
@@ -100,6 +102,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private Avalonia.Media.Stretch _videoStretchMode = Avalonia.Media.Stretch.Uniform;
     [ObservableProperty] private bool _isVideoFullscreenFit = true;
     [ObservableProperty] private bool _isReceiverFullScreen;
+    [ObservableProperty] private bool _isSplashVisible = true;
+    [ObservableProperty] private double _splashOpacity = 1.0;
+
+    public const string GitHubRepoUrl = "https://github.com/pankaj26-cmd/UniversalCast";
+    public const string GitHubReleasesUrl = "https://github.com/pankaj26-cmd/UniversalCast/releases/latest";
 
     public event Action<bool>? FullScreenRequested;
 
@@ -276,6 +283,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _discovery.Start();
         StartReceiveServerInternal(navigateToReceive: false);
         _ = CheckForUpdatesAsync();
+        _ = RunLaunchSplashAsync();
         _logger.Info("App", $"UniversalCast v{UpdateChecker.CurrentAppVersion} ready ({DeviceName}, endpoint={PrimaryEndpointText}, fp={_identity.FingerprintPreview})");
     }
 
@@ -305,19 +313,87 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [RelayCommand] private void DismissError() => IsErrorBannerVisible = false;
 
     [RelayCommand]
-    private void OpenUpdateDownload()
+    private void OpenGitHubRepo() => OpenExternalUrl(GitHubRepoUrl);
+
+    [RelayCommand]
+    private void OpenGitHubReleases() => OpenExternalUrl(GitHubReleasesUrl);
+
+    [RelayCommand]
+    private async Task OpenUpdateDownloadAsync()
     {
-        if (string.IsNullOrWhiteSpace(_updateReleaseUrl))
+        if (_isDownloadingUpdate)
+            return;
+
+        if (string.IsNullOrWhiteSpace(_updateWindowsAssetUrl))
+        {
+            OpenExternalUrl(string.IsNullOrWhiteSpace(_updateReleaseUrl) ? GitHubReleasesUrl : _updateReleaseUrl);
+            return;
+        }
+
+        _isDownloadingUpdate = true;
+        UpdateBannerText = "Downloading update inside app... 0%";
+        UpdateCheckStatus = "Downloading update... 0%";
+        var tempExe = Path.Combine(Path.GetTempPath(), $"UniversalCast-update-{Guid.NewGuid():N}.exe");
+        var downloaded = await _updateChecker.DownloadFileWithProgressAsync(
+            _updateWindowsAssetUrl,
+            tempExe,
+            pct => Dispatcher.UIThread.Post(() =>
+            {
+                UpdateBannerText = $"Downloading update inside app... {pct}%";
+                UpdateCheckStatus = $"Downloading update... {pct}%";
+            }));
+
+        _isDownloadingUpdate = false;
+        if (downloaded is null)
+        {
+            UpdateCheckStatus = "In-app download failed — opening release page fallback.";
+            OpenExternalUrl(string.IsNullOrWhiteSpace(_updateReleaseUrl) ? GitHubReleasesUrl : _updateReleaseUrl);
+            return;
+        }
+
+        UpdateBannerText = "Installing update & restarting...";
+        if (UpdateChecker.LaunchSelfUpdate(downloaded))
+        {
+            Environment.Exit(0);
+        }
+        else
+        {
+            UpdateCheckStatus = $"Downloaded update to {downloaded} — run it to finish updating.";
+        }
+    }
+
+    private static void OpenExternalUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
             return;
         try
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
-                FileName = _updateReleaseUrl,
+                FileName = url,
                 UseShellExecute = true
             });
         }
         catch { }
+    }
+
+    private async Task RunLaunchSplashAsync()
+    {
+        try
+        {
+            await Task.Delay(2000);
+            for (var step = 10; step >= 0; step--)
+            {
+                var op = step / 10.0;
+                Dispatcher.UIThread.Post(() => SplashOpacity = op);
+                await Task.Delay(30);
+            }
+            Dispatcher.UIThread.Post(() => IsSplashVisible = false);
+        }
+        catch
+        {
+            Dispatcher.UIThread.Post(() => IsSplashVisible = false);
+        }
     }
 
     [RelayCommand]
@@ -329,6 +405,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         if (info.IsUpdateAvailable)
         {
             _updateReleaseUrl = info.ReleaseUrl;
+            _updateWindowsAssetUrl = info.WindowsAssetUrl;
             Dispatcher.UIThread.Post(() =>
             {
                 UpdateBannerText = $"Update available: v{info.LatestVersion} (installed: v{info.CurrentVersion}). This reminder stays visible until updated.";

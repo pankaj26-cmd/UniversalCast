@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using UniversalCast.Core.Diagnostics;
@@ -20,17 +21,18 @@ public sealed record UpdateInfo(
     string ReleaseNotes,
     bool IsUpdateAvailable,
     UpdateCheckOutcome Outcome = UpdateCheckOutcome.UpToDate,
-    string StatusMessage = "");
+    string StatusMessage = "",
+    string WindowsAssetUrl = "",
+    string AndroidAssetUrl = "");
 
 /// <summary>
-/// Optional, non-blocking update checker against GitHub Releases (or configured feed).
-/// Reports clear, distinct status for UpToDate, UpdateAvailable, NoPublishedRelease (404),
-/// PrivateOrUnauthorized (401/403), and Offline/Network error.
+/// Optional, non-blocking update checker & in-app downloader against GitHub Releases.
+/// Downloads the Windows EXE asset directly with progress and replaces the running EXE automatically.
 /// Never blocks offline LAN casting (US-13).
 /// </summary>
 public sealed class UpdateChecker
 {
-    public const string CurrentAppVersion = "0.2.5";
+    public const string CurrentAppVersion = "0.2.6";
     public const string DefaultFeedUrl = "https://api.github.com/repos/pankaj26-cmd/UniversalCast/releases/latest";
 
     private readonly HttpClient _http;
@@ -39,7 +41,7 @@ public sealed class UpdateChecker
     public UpdateChecker(SafeLogger logger, HttpClient? httpClient = null)
     {
         _logger = logger;
-        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
         if (!_http.DefaultRequestHeaders.UserAgent.Any())
             _http.DefaultRequestHeaders.UserAgent.ParseAdd($"UniversalCast/{CurrentAppVersion}");
         if (!_http.DefaultRequestHeaders.Accept.Any())
@@ -62,14 +64,14 @@ public sealed class UpdateChecker
                 return new UpdateInfo(
                     current, current, "", "", false,
                     UpdateCheckOutcome.NoPublishedRelease,
-                    $"Installed v{current}. No public GitHub Release published yet (publish a release tag or make repo public for automatic checks).");
+                    $"Installed v{current}. No public GitHub Release published yet.");
             }
             if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
                 return new UpdateInfo(
                     current, current, "", "", false,
                     UpdateCheckOutcome.PrivateOrUnauthorized,
-                    $"Installed v{current}. Update feed returned HTTP {(int)resp.StatusCode} (private repo or rate-limited).");
+                    $"Installed v{current}. Update feed returned HTTP {(int)resp.StatusCode}.");
             }
             if (!resp.IsSuccessStatusCode)
             {
@@ -92,6 +94,98 @@ public sealed class UpdateChecker
                 current, current, "", "", false,
                 UpdateCheckOutcome.OfflineOrError,
                 $"Offline — cannot reach update server (installed v{current}). Local LAN casting still works.");
+        }
+    }
+
+    public async Task<string?> DownloadFileWithProgressAsync(
+        string downloadUrl,
+        string targetPath,
+        Action<int>? onProgressPercent = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(downloadUrl))
+            return null;
+
+        try
+        {
+            using var resp = await _http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+
+            var total = resp.Content.Headers.ContentLength ?? -1L;
+            var dir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+
+            await using var src = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using var dst = File.Create(targetPath);
+            var buffer = new byte[64 * 1024];
+            long readTotal = 0;
+            var lastPct = -1;
+            int read;
+
+            while ((read = await src.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                await dst.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                readTotal += read;
+                if (total > 0)
+                {
+                    var pct = (int)Math.Clamp(readTotal * 100L / total, 0, 100);
+                    if (pct != lastPct)
+                    {
+                        lastPct = pct;
+                        onProgressPercent?.Invoke(pct);
+                    }
+                }
+            }
+
+            onProgressPercent?.Invoke(100);
+            return targetPath;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Updates", "In-app update download failed", ex);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Launches a short detached updater script that waits for the current EXE to close,
+    /// replaces it with the downloaded EXE, and relaunches the updated version.
+    /// </summary>
+    public static bool LaunchSelfUpdate(string downloadedExePath)
+    {
+        var currentExe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(currentExe) || !File.Exists(downloadedExePath))
+            return false;
+
+        try
+        {
+            var pid = Environment.ProcessId;
+            var scriptPath = Path.Combine(Path.GetTempPath(), $"uc-apply-update-{pid}.ps1");
+            var script = $"""
+                $ErrorActionPreference = 'SilentlyContinue'
+                Wait-Process -Id {pid} -Timeout 15
+                Start-Sleep -Milliseconds 400
+                Copy-Item -Path '{downloadedExePath.Replace("'", "''")}' -Destination '{currentExe.Replace("'", "''")}' -Force
+                Start-Process -FilePath '{currentExe.Replace("'", "''")}'
+                Remove-Item -Path '{downloadedExePath.Replace("'", "''")}' -Force
+                Remove-Item -Path $MyInvocation.MyCommand.Path -Force
+                """;
+            File.WriteAllText(scriptPath, script);
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -119,6 +213,20 @@ public sealed class UpdateChecker
             if (body.Length > 240)
                 body = body[..240] + "...";
 
+            var winAsset = "";
+            var androidAsset = "";
+            if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var asset in assetsEl.EnumerateArray())
+                {
+                    var name = asset.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? "" : "";
+                    var dl = asset.TryGetProperty("browser_download_url", out var dEl) ? dEl.GetString() ?? "" : "";
+                    if (string.IsNullOrEmpty(dl)) continue;
+                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) winAsset = dl;
+                    else if (name.EndsWith(".apk", StringComparison.OrdinalIgnoreCase)) androidAsset = dl;
+                }
+            }
+
             var isNewer = latest > current;
             var outcome = isNewer ? UpdateCheckOutcome.UpdateAvailable : UpdateCheckOutcome.UpToDate;
             var msg = isNewer
@@ -131,7 +239,9 @@ public sealed class UpdateChecker
                 ReleaseNotes: body,
                 IsUpdateAvailable: isNewer,
                 Outcome: outcome,
-                StatusMessage: msg);
+                StatusMessage: msg,
+                WindowsAssetUrl: winAsset,
+                AndroidAssetUrl: androidAsset);
         }
         catch
         {

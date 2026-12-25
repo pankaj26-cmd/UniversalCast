@@ -1,8 +1,13 @@
 package org.universalcast.app.updates
 
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 data class UpdateInfo(
@@ -11,20 +16,22 @@ data class UpdateInfo(
     val releaseUrl: String,
     val releaseNotes: String,
     val isUpdateAvailable: Boolean,
-    val statusMessage: String = ""
+    val statusMessage: String = "",
+    val androidAssetUrl: String = ""
 )
 
 /**
- * Optional, non-blocking update checker (never blocks offline LAN casting).
- * Distinguishes UpToDate, UpdateAvailable, 404 (no public release yet), 401/403 (private/rate-limit), and offline.
+ * Optional, non-blocking update checker & in-app APK downloader + installer.
+ * Never blocks offline LAN casting.
  */
 object UpdateChecker {
-    const val CURRENT_VERSION = "0.2.5"
+    const val CURRENT_VERSION = "0.2.6"
     const val DEFAULT_FEED_URL = "https://api.github.com/repos/pankaj26-cmd/UniversalCast/releases/latest"
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .followRedirects(true)
         .build()
 
     fun checkInBackground(onResult: (UpdateInfo) -> Unit) {
@@ -39,11 +46,11 @@ object UpdateChecker {
                     when (resp.code) {
                         404 -> UpdateInfo(
                             CURRENT_VERSION, CURRENT_VERSION, "", "", false,
-                            "Installed v$CURRENT_VERSION. No public GitHub Release published yet (make repo public or publish a release tag)."
+                            "Installed v$CURRENT_VERSION. No public GitHub Release published yet."
                         )
                         401, 403 -> UpdateInfo(
                             CURRENT_VERSION, CURRENT_VERSION, "", "", false,
-                            "Installed v$CURRENT_VERSION. Update feed returned HTTP ${resp.code} (private repo or rate-limited)."
+                            "Installed v$CURRENT_VERSION. Update feed returned HTTP ${resp.code}."
                         )
                         in 200..299 -> parseReleaseJson(resp.body?.string().orEmpty(), CURRENT_VERSION)
                             ?: UpdateInfo(CURRENT_VERSION, CURRENT_VERSION, "", "", false, "Installed v$CURRENT_VERSION. Invalid update response.")
@@ -60,6 +67,66 @@ object UpdateChecker {
         }, "uc-update-check").apply { isDaemon = true; start() }
     }
 
+    fun downloadApkInBackground(
+        context: Context,
+        downloadUrl: String,
+        onProgress: (Int) -> Unit,
+        onComplete: (File?) -> Unit
+    ) {
+        Thread({
+            val outFile = try {
+                val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+                val target = File(updatesDir, "universalcast-update.apk")
+                val req = Request.Builder()
+                    .url(downloadUrl)
+                    .header("User-Agent", "UniversalCast-Android/$CURRENT_VERSION")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body ?: return@use null
+                    val total = body.contentLength()
+                    body.byteStream().use { input ->
+                        FileOutputStream(target).use { output ->
+                            val buf = ByteArray(64 * 1024)
+                            var copied = 0L
+                            var lastPct = -1
+                            while (true) {
+                                val r = input.read(buf)
+                                if (r <= 0) break
+                                output.write(buf, 0, r)
+                                copied += r
+                                if (total > 0) {
+                                    val pct = ((copied * 100L) / total).toInt().coerceIn(0, 100)
+                                    if (pct != lastPct) {
+                                        lastPct = pct
+                                        onProgress(pct)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    onProgress(100)
+                    target
+                }
+            } catch (_: Exception) {
+                null
+            }
+            onComplete(outFile)
+        }, "uc-apk-dl").apply { isDaemon = true; start() }
+    }
+
+    fun installDownloadedApk(context: Context, apkFile: File): Boolean = try {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(intent)
+        true
+    } catch (_: Exception) {
+        false
+    }
+
     fun parseReleaseJson(json: String, currentVersion: String = CURRENT_VERSION): UpdateInfo? = try {
         val obj = JSONObject(json)
         val rawTag = obj.optString("tag_name")
@@ -70,13 +137,29 @@ object UpdateChecker {
             val isNewer = compareVersions(latestParts, currentParts) > 0
             val latestStr = latestParts.joinToString(".")
             val curStr = currentParts.joinToString(".")
+
+            var apkUrl = ""
+            val assets = obj.optJSONArray("assets")
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val a = assets.optJSONObject(i) ?: continue
+                    val name = a.optString("name")
+                    val dl = a.optString("browser_download_url")
+                    if (name.endsWith(".apk", ignoreCase = true) && dl.isNotBlank()) {
+                        apkUrl = dl
+                        break
+                    }
+                }
+            }
+
             UpdateInfo(
                 currentVersion = curStr,
                 latestVersion = latestStr,
                 releaseUrl = obj.optString("html_url"),
                 releaseNotes = obj.optString("body").take(240),
                 isUpdateAvailable = isNewer,
-                statusMessage = if (isNewer) "Update available: v$latestStr (installed: v$curStr)." else "You are up to date (v$curStr)."
+                statusMessage = if (isNewer) "Update available: v$latestStr (installed: v$curStr)." else "You are up to date (v$curStr).",
+                androidAssetUrl = apkUrl
             )
         }
     } catch (_: Exception) {

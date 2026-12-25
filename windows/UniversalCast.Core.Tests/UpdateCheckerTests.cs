@@ -11,7 +11,11 @@ public class UpdateCheckerTests
             {
               "tag_name": "v0.3.0",
               "html_url": "https://github.com/pankaj26-cmd/UniversalCast/releases/tag/v0.3.0",
-              "body": "Performance improvements and bug fixes."
+              "body": "Performance improvements and bug fixes.",
+              "assets": [
+                { "name": "UniversalCast-v0.3.0-win-x64.exe", "browser_download_url": "https://example.com/app.exe" },
+                { "name": "UniversalCast-v0.3.0-android-release.apk", "browser_download_url": "https://example.com/app.apk" }
+              ]
             }
             """;
 
@@ -19,6 +23,8 @@ public class UpdateCheckerTests
         Assert.NotNull(info);
         Assert.True(info!.IsUpdateAvailable);
         Assert.Equal("0.3.0", info.LatestVersion);
+        Assert.Equal("https://example.com/app.exe", info.WindowsAssetUrl);
+        Assert.Equal("https://example.com/app.apk", info.AndroidAssetUrl);
         Assert.Contains("releases/tag/v0.3.0", info.ReleaseUrl);
     }
 

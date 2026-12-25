@@ -338,6 +338,20 @@
                                     </ItemsControl>
                                 </StackPanel>
                             </Border>
+
+                            <!-- About & GitHub Section -->
+                            <Border Classes="card">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="About UniversalCast" FontSize="16" FontWeight="SemiBold" Foreground="White" />
+                                    <TextBlock Text="{Binding InstalledVersionText, StringFormat='Version {0} · MIT License · Free &amp; Open Source'}" Foreground="#38BDF8" FontSize="13" />
+                                    <TextBlock Text="Offline-first screen mirroring for Windows and Android. No accounts, no cloud relays, no ads, no watermarks. Media streams are encrypted locally with ECDH P-256 + AES-256-GCM." TextWrapping="Wrap" Foreground="#94A3B8" FontSize="12" />
+                                    <TextBlock Text="GitHub: https://github.com/pankaj26-cmd/UniversalCast" FontFamily="Consolas" FontSize="12" Foreground="#CBD5E1" />
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <Button Classes="primary" Content="Open GitHub Repository" Command="{Binding OpenGitHubRepoCommand}" />
+                                        <Button Content="View Latest Releases" Command="{Binding OpenGitHubReleasesCommand}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
 
                         <!-- DIAGNOSTICS VIEW (US-20) -->
@@ -407,5 +421,17 @@
                 </StackPanel>
             </Border>
         </Border>
+        <!-- Launch Splash Animation (2.3 seconds on startup) -->
+        <Grid Grid.RowSpan="3" IsVisible="{Binding IsSplashVisible}" Opacity="{Binding SplashOpacity}" Background="#0B1120">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16">
+                <Border Background="#0284C7" CornerRadius="22" Width="92" Height="92" HorizontalAlignment="Center">
+                    <TextBlock Text="UC" Foreground="White" FontSize="38" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Text="UniversalCast" FontSize="34" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" />
+                <TextBlock Text="Free · Offline-First · Open Source Screen Mirroring" FontSize="14" Foreground="#94A3B8" HorizontalAlignment="Center" />
+                <ProgressBar IsIndeterminate="True" Width="220" Height="4" Foreground="#38BDF8" Background="#1E293B" Margin="0,8,0,0" />
+                <TextBlock Text="{Binding InstalledVersionText}" FontSize="12" Foreground="#64748B" HorizontalAlignment="Center" />
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>

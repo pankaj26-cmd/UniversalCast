@@ -49,6 +49,11 @@ import org.universalcast.app.signaling.LocalSignalingClient
 import org.universalcast.app.signaling.LocalSignalingServer
 import org.universalcast.app.signaling.PairingDecision
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import android.view.WindowManager
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -110,6 +115,13 @@ class MainActivity : ComponentActivity() {
             var rxFrameCount by remember { mutableLongStateOf(0L) }
             var fitMode by remember { mutableStateOf(true) }
             var isRxFullScreen by remember { mutableStateOf(false) }
+            var showSplash by remember { mutableStateOf(true) }
+
+            // Short 2.3-second launch animation when app opens
+            LaunchedEffect(Unit) {
+                delay(2300L)
+                showSplash = false
+            }
 
             // True immersive fullscreen (hides status/nav bars) + keep screen awake while casting/receiving
             LaunchedEffect(isRxFullScreen, isCasting, receivedBitmap != null) {
@@ -130,6 +142,46 @@ class MainActivity : ComponentActivity() {
             var pendingApproval by remember { mutableStateOf<Pair<IncomingPairingRequest, (PairingDecision) -> Unit>?>(null) }
             var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
             var updateCheckStatus by remember { mutableStateOf("Installed: v${UpdateChecker.CURRENT_VERSION}") }
+            var isDownloadingUpdate by remember { mutableStateOf(false) }
+
+            fun startInAppUpdate(upd: UpdateInfo) {
+                if (isDownloadingUpdate) return
+                if (upd.androidAssetUrl.isBlank()) {
+                    if (upd.releaseUrl.isNotBlank()) {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.releaseUrl)))
+                    }
+                    return
+                }
+                isDownloadingUpdate = true
+                updateCheckStatus = "Downloading v${upd.latestVersion}... 0%"
+                UpdateChecker.downloadApkInBackground(
+                    context = this@MainActivity,
+                    downloadUrl = upd.androidAssetUrl,
+                    onProgress = { pct ->
+                        runOnUiThread {
+                            updateCheckStatus = "Downloading v${upd.latestVersion}... $pct%"
+                            statusMessage = "Downloading update v${upd.latestVersion}: $pct%"
+                        }
+                    },
+                    onComplete = { apkFile ->
+                        runOnUiThread {
+                            isDownloadingUpdate = false
+                            if (apkFile != null) {
+                                updateCheckStatus = "Launching installer for v${upd.latestVersion}..."
+                                val ok = UpdateChecker.installDownloadedApk(this@MainActivity, apkFile)
+                                if (!ok) {
+                                    updateCheckStatus = "Enable 'Install unknown apps' for UniversalCast and tap again."
+                                }
+                            } else {
+                                updateCheckStatus = "In-app download failed. Opening release page..."
+                                if (upd.releaseUrl.isNotBlank()) {
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.releaseUrl)))
+                                }
+                            }
+                        }
+                    }
+                )
+            }
             var settingsName by remember { mutableStateOf(settings.deviceName) }
             var settingsPort by remember { mutableStateOf(settings.signalingPort.toString()) }
             val btStatus = remember { btManager.getStatus() }
@@ -485,11 +537,10 @@ class MainActivity : ComponentActivity() {
                                                 Text("Update v${upd.latestVersion} available", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
                                                 Text("Installed: v${upd.currentVersion} — reminder stays until updated", color = Color(0xFFE0F2FE), fontSize = 11.sp)
                                             }
-                                            Button(onClick = {
-                                                if (upd.releaseUrl.isNotBlank()) {
-                                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.releaseUrl)))
-                                                }
-                                            }) { Text("Download") }
+                                            Button(
+                                                enabled = !isDownloadingUpdate,
+                                                onClick = { startInAppUpdate(upd) }
+                                            ) { Text(if (isDownloadingUpdate) "Updating..." else "Update") }
                                         }
                                     }
                                 }
@@ -679,11 +730,10 @@ class MainActivity : ComponentActivity() {
                                                         }
                                                     }) { Text("Check for Updates") }
                                                     availableUpdate?.let { upd ->
-                                                        OutlinedButton(onClick = {
-                                                            if (upd.releaseUrl.isNotBlank()) {
-                                                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.releaseUrl)))
-                                                            }
-                                                        }) { Text("Download v${upd.latestVersion}") }
+                                                        OutlinedButton(
+                                                            enabled = !isDownloadingUpdate,
+                                                            onClick = { startInAppUpdate(upd) }
+                                                        ) { Text(if (isDownloadingUpdate) "Downloading..." else "Install v${upd.latestVersion}") }
                                                     }
                                                 }
                                             }
@@ -729,6 +779,24 @@ class MainActivity : ComponentActivity() {
                                                     trustedDevices = trustStore.getTrustedDevices()
                                                     statusMessage = "Revoked trust for ${td.displayName}"
                                                 }) { Text("Revoke") }
+                                            }
+                                        }
+                                    }
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text("About UniversalCast", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
+                                                Text("Version v${UpdateChecker.CURRENT_VERSION} · MIT License · Free & Open Source", color = Color(0xFF38BDF8), fontSize = 12.sp)
+                                                Text("Offline-first screen mirroring for Windows and Android. No accounts, no cloud relays, no ads, no watermarks. Encrypted locally with ECDH P-256 + AES-256-GCM.", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                                                Text("github.com/pankaj26-cmd/UniversalCast", fontFamily = FontFamily.Monospace, color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(onClick = {
+                                                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/pankaj26-cmd/UniversalCast")))
+                                                    }) { Text("Open GitHub") }
+                                                    OutlinedButton(onClick = {
+                                                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/pankaj26-cmd/UniversalCast/releases/latest")))
+                                                    }) { Text("Releases") }
+                                                }
                                             }
                                         }
                                     }
@@ -821,6 +889,38 @@ class MainActivity : ComponentActivity() {
                                 }) { Text("Reject") }
                             }
                         )
+                    }
+                    // Short 2.3-second launch splash animation
+                    AnimatedVisibility(
+                        visible = showSplash,
+                        enter = fadeIn(tween(350)) + scaleIn(tween(500), initialScale = 0.85f),
+                        exit = fadeOut(tween(450))
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().background(Color(0xFF0B1120)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(88.dp).background(Color(0xFF0284C7), RoundedCornerShape(22.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("UC", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Text("UniversalCast", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                                Text("Free · Offline-First · Open Source", color = Color(0xFF94A3B8), fontSize = 14.sp)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                LinearProgressIndicator(
+                                    modifier = Modifier.width(200.dp),
+                                    color = Color(0xFF38BDF8),
+                                    trackColor = Color(0xFF1E293B)
+                                )
+                                Text("v${UpdateChecker.CURRENT_VERSION}", color = Color(0xFF64748B), fontSize = 12.sp)
+                            }
+                        }
                     }
                 }
             }
