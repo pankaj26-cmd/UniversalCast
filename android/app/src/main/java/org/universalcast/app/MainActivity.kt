@@ -103,6 +103,8 @@ class MainActivity : ComponentActivity() {
             var serverPort by remember { mutableIntStateOf(settings.signalingPort) }
             var isCasting by remember { mutableStateOf(false) }
             var isConnecting by remember { mutableStateOf(false) }
+            var lastEndpoint by remember { mutableStateOf<Triple<String, Int, String>?>(null) }
+            var canReconnect by remember { mutableStateOf(false) }
             var showQrScanner by remember { mutableStateOf(false) }
             var receivedBitmap by remember { mutableStateOf<Bitmap?>(null) }
             var rxFrameCount by remember { mutableLongStateOf(0L) }
@@ -141,7 +143,8 @@ class MainActivity : ComponentActivity() {
                 startService(Intent(this@MainActivity, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
                 isCasting = false
                 isConnecting = false
-                statusMessage = "Casting stopped"
+                canReconnect = lastEndpoint != null
+                statusMessage = if (canReconnect) "Casting stopped — tap Reconnect to resume" else "Casting stopped"
             }
 
             // OS MediaProjection screen-capture consent launcher
@@ -205,6 +208,8 @@ class MainActivity : ComponentActivity() {
                     onSessionReady = {
                         runOnUiThread {
                             isConnecting = false
+                            canReconnect = false
+                            lastEndpoint = Triple(host, port, signalingClient?.remotePeerName ?: "$host:$port")
                             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                             mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
                         }
@@ -213,8 +218,9 @@ class MainActivity : ComponentActivity() {
                         runOnUiThread {
                             isConnecting = false
                             isCasting = false
+                            canReconnect = lastEndpoint != null
                             ScreenCaptureService.frameListener = null
-                            statusMessage = "Session ended: $reason"
+                            statusMessage = if (canReconnect) "Session ended ($reason) — tap Reconnect" else "Session ended: $reason"
                         }
                     }
                 )
@@ -576,6 +582,16 @@ class MainActivity : ComponentActivity() {
                                                         enabled = !isConnecting && !isCasting,
                                                         onClick = { initiateCastFromInputs() }
                                                     ) { Text(if (isConnecting) "Connecting..." else "Connect & Cast") }
+                                                    if (canReconnect && !isCasting && !isConnecting) {
+                                                        val ep = lastEndpoint
+                                                        if (ep != null) {
+                                                            OutlinedButton(onClick = {
+                                                                statusMessage = "Reconnecting to ${ep.third}..."
+                                                                // Never replay expired single-use QR/invite tokens on reconnect
+                                                                connectToEndpoint(ep.first, ep.second, PairingMethod.MANUAL_IP)
+                                                            }) { Text("Reconnect") }
+                                                        }
+                                                    }
                                                     if (isCasting || isConnecting) {
                                                         OutlinedButton(onClick = { stopCasting() }) { Text("Stop") }
                                                     }

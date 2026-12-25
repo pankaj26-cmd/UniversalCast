@@ -36,6 +36,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private CancellationTokenSource? _streamLoopCts;
     private CancellationTokenSource? _connectCts;
     private TaskCompletionSource<PairingDecision>? _pendingApprovalTcs;
+    private (string Host, int Port, PairingMethod Method, string PeerName)? _lastEndpoint;
     private DateTimeOffset _qrExpiresAtUtc;
     private DateTimeOffset _inviteExpiresAtUtc;
     private DateTimeOffset? _sessionStartedUtc;
@@ -78,6 +79,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private bool _audioEnabled;
     [ObservableProperty] private bool _isConnecting;
     [ObservableProperty] private bool _isCasting;
+    [ObservableProperty] private bool _canReconnect;
+    [ObservableProperty] private string _reconnectButtonText = "Reconnect Last";
     [ObservableProperty] private string _activeSessionLabel = "No active session";
     [ObservableProperty] private string _activeStatsText = "Resolution: — | FPS: — | Bitrate: — | Duration: 00:00";
     [ObservableProperty] private Bitmap? _senderPreviewBitmap;
@@ -678,8 +681,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             {
                 IsCasting = false;
                 _sessionStartedUtc = null;
-                ActiveSessionLabel = "No active session";
-                StatusMessage = $"Casting stopped: {reason}";
+                CanReconnect = _lastEndpoint is not null;
+                ActiveSessionLabel = $"Session ended ({reason}) — click Reconnect to resume";
+                StatusMessage = $"Session ended: {reason}. Click Reconnect to try again.";
             });
 
             var peer = await _activeClient.ConnectAsync(host, port, _connectCts.Token);
@@ -723,6 +727,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             }
 
             IsCasting = true;
+            CanReconnect = false;
+            _lastEndpoint = (host, port, method, peer.DisplayName);
+            ReconnectButtonText = $"Reconnect to {peer.DisplayName}";
             _sessionStartedUtc = DateTimeOffset.UtcNow;
             ActiveSessionLabel = $"Casting LIVE (AES-256-GCM) to {peer.DisplayName} ({config.Width}×{config.Height} @ {config.TargetFps} FPS)";
             StatusMessage = $"Live encrypted screen casting active → {peer.DisplayName}";
@@ -846,6 +853,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     }
 
     [RelayCommand]
+    private async Task ReconnectLastAsync()
+    {
+        if (_lastEndpoint is not { } ep || IsConnecting || IsCasting)
+            return;
+
+        // Fresh reconnect uses ManualIp/Lan auth (never replays expired single-use QR/invite tokens!)
+        var reconnectMethod = ep.Method is PairingMethod.QrCode or PairingMethod.InvitationCode
+            ? PairingMethod.ManualIp
+            : ep.Method;
+        StatusMessage = $"Reconnecting to {ep.PeerName} ({ep.Host}:{ep.Port})...";
+        await ConnectAndStreamToEndpointAsync(ep.Host, ep.Port, reconnectMethod, qrToken: null, inviteCode: null);
+    }
+
+    [RelayCommand]
     private async Task CancelOrStopCastAsync()
     {
         _connectCts?.Cancel();
@@ -856,8 +877,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         }
         IsCasting = false;
         IsConnecting = false;
+        CanReconnect = _lastEndpoint is not null;
         _sessionStartedUtc = null;
-        ActiveSessionLabel = "No active session";
+        ActiveSessionLabel = CanReconnect ? "Disconnected — click Reconnect to resume" : "No active session";
         StatusMessage = "Casting stopped and resources released";
     }
 

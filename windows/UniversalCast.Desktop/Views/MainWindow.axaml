@@ -196,6 +196,7 @@
 
                                     <StackPanel Orientation="Horizontal" Spacing="10">
                                         <Button Classes="primary" Content="Connect &amp; Cast Screen" Command="{Binding ConnectAndCastCommand}" />
+                                        <Button Classes="primary" Content="{Binding ReconnectButtonText}" IsVisible="{Binding CanReconnect}" Command="{Binding ReconnectLastCommand}" />
                                         <Button Content="Test Local Capture" Command="{Binding PreviewLocalCaptureCommand}" />
                                         <Button Classes="danger" Content="Stop Casting" Command="{Binding CancelOrStopCastCommand}" />
                                     </StackPanel>

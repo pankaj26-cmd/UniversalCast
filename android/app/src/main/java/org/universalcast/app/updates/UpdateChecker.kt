@@ -19,7 +19,7 @@ data class UpdateInfo(
  * Distinguishes UpToDate, UpdateAvailable, 404 (no public release yet), 401/403 (private/rate-limit), and offline.
  */
 object UpdateChecker {
-    const val CURRENT_VERSION = "0.2.4"
+    const val CURRENT_VERSION = "0.2.5"
     const val DEFAULT_FEED_URL = "https://api.github.com/repos/pankaj26-cmd/UniversalCast/releases/latest"
 
     private val client = OkHttpClient.Builder()

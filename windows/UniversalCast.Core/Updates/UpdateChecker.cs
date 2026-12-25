@@ -30,7 +30,7 @@ public sealed record UpdateInfo(
 /// </summary>
 public sealed class UpdateChecker
 {
-    public const string CurrentAppVersion = "0.2.4";
+    public const string CurrentAppVersion = "0.2.5";
     public const string DefaultFeedUrl = "https://api.github.com/repos/pankaj26-cmd/UniversalCast/releases/latest";
 
     private readonly HttpClient _http;
