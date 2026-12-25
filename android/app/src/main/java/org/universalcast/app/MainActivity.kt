@@ -1,9 +1,19 @@
 package org.universalcast.app
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -16,33 +26,57 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import org.universalcast.app.bluetooth.BluetoothDiscoveryManager
+import org.universalcast.app.capture.ScreenCaptureService
 import org.universalcast.app.discovery.LanDiscoveryManager
+import org.universalcast.app.model.DeviceAvailability
 import org.universalcast.app.model.DiscoveredDevice
+import org.universalcast.app.model.PairingMethod
 import org.universalcast.app.pairing.PairingManager
 import org.universalcast.app.pairing.QrBitmapGenerator
 import org.universalcast.app.pairing.ValidationResult
 import org.universalcast.app.security.TrustStore
 import org.universalcast.app.security.TrustedDevice
+import org.universalcast.app.signaling.IncomingPairingRequest
+import org.universalcast.app.signaling.LocalSignalingClient
+import org.universalcast.app.signaling.LocalSignalingServer
+import org.universalcast.app.signaling.PairingDecision
 import org.universalcast.app.storage.SettingsRepository
+import org.universalcast.app.ui.QrScannerOverlay
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : ComponentActivity() {
     private var discoveryManager: LanDiscoveryManager? = null
+    private var signalingServer: LocalSignalingServer? = null
+    private var signalingClient: LocalSignalingClient? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val trustStore = TrustStore(this)
         val settingsRepo = SettingsRepository(this)
         val btManager = BluetoothDiscoveryManager(this)
+
+        // Single-use QR token & invitation code state on receiver side
+        var activeQrToken = ""
+        var activeQrExpSec = 0L
+        var activeQrConsumed = false
+        var activeInviteNormalized = ""
+        var activeInviteExpSec = 0L
+        var activeInviteConsumed = false
+        val failedInviteAttempts = AtomicInteger(0)
+        var inviteLockoutUntilMs = 0L
 
         setContent {
             var activeTab by remember { mutableStateOf("Dashboard") }
@@ -52,37 +86,290 @@ class MainActivity : ComponentActivity() {
             var manualIp by remember { mutableStateOf("") }
             var qrInput by remember { mutableStateOf("") }
             var inviteInput by remember { mutableStateOf("") }
-            var activeInviteCode by remember { mutableStateOf(PairingManager.generateInvitationCode()) }
+            var activeInviteCode by remember { mutableStateOf("") }
             var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
-            var statusMessage by remember { mutableStateOf("Ready — 100% offline LAN mode (no cloud)") }
+            var qrCountdown by remember { mutableStateOf("") }
+            var inviteCountdown by remember { mutableStateOf("") }
+            var statusMessage by remember { mutableStateOf("Starting offline LAN services...") }
+            var serverPort by remember { mutableIntStateOf(settings.signalingPort) }
+            var isCasting by remember { mutableStateOf(false) }
+            var isConnecting by remember { mutableStateOf(false) }
+            var showQrScanner by remember { mutableStateOf(false) }
+            var receivedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+            var fitMode by remember { mutableStateOf(true) }
+            var rxSessionText by remember { mutableStateOf("Waiting for incoming connection...") }
+            var pendingApproval by remember { mutableStateOf<Pair<IncomingPairingRequest, (PairingDecision) -> Unit>?>(null) }
             var settingsName by remember { mutableStateOf(settings.deviceName) }
             var settingsPort by remember { mutableStateOf(settings.signalingPort.toString()) }
             val btStatus = remember { btManager.getStatus() }
             val localIps = remember { getLocalIpv4Addresses() }
 
+            fun stopCasting() {
+                try { signalingClient?.stopSession() } catch (_: Exception) {}
+                signalingClient?.disconnect()
+                signalingClient = null
+                ScreenCaptureService.frameListener = null
+                startService(Intent(this@MainActivity, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
+                isCasting = false
+                isConnecting = false
+                statusMessage = "Casting stopped"
+            }
+
+            // OS MediaProjection screen-capture consent launcher
+            val mediaProjectionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult()
+            ) { result ->
+                if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                    ScreenCaptureService.frameListener = { jpeg, w, h ->
+                        signalingClient?.sendEncryptedVideoFrame(jpeg, w, h)
+                    }
+                    ScreenCaptureService.onStoppedBySystem = {
+                        runOnUiThread { stopCasting() }
+                    }
+                    val svcIntent = Intent(this@MainActivity, ScreenCaptureService::class.java)
+                        .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
+                        .putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
+                    ContextCompat.startForegroundService(this@MainActivity, svcIntent)
+                    isCasting = true
+                    statusMessage = "CASTING LIVE (AES-256-GCM encrypted)!"
+                } else {
+                    statusMessage = "Screen capture permission denied."
+                    stopCasting()
+                }
+            }
+
+            // Camera permission launcher for QR scanner
+            val cameraPermissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted) {
+                    showQrScanner = true
+                } else {
+                    statusMessage = "Camera permission denied. Paste QR URI or enter Invitation Code/IP."
+                }
+            }
+
+            fun connectToEndpoint(
+                host: String,
+                port: Int,
+                method: PairingMethod,
+                qrToken: String? = null,
+                inviteCode: String? = null
+            ) {
+                stopCasting()
+                isConnecting = true
+                val client = LocalSignalingClient(
+                    trustStore = trustStore,
+                    displayName = settings.deviceName,
+                    onStatus = { msg -> runOnUiThread { statusMessage = msg } },
+                    onPairApproved = {
+                        runOnUiThread {
+                            signalingClient?.startSession(960, 540, 15)
+                        }
+                    },
+                    onPairRejected = { reason ->
+                        runOnUiThread {
+                            isConnecting = false
+                            statusMessage = "Pairing rejected: $reason"
+                        }
+                    },
+                    onSessionReady = {
+                        runOnUiThread {
+                            isConnecting = false
+                            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                            mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                        }
+                    },
+                    onClosed = { reason ->
+                        runOnUiThread {
+                            isConnecting = false
+                            isCasting = false
+                            ScreenCaptureService.frameListener = null
+                            statusMessage = "Session ended: $reason"
+                        }
+                    }
+                )
+                signalingClient = client
+                client.connectAndPair(host, port, method, qrToken, inviteCode)
+            }
+
+            fun initiateCastFromInputs(overrideQr: String? = null) {
+                val qrText = (overrideQr ?: qrInput).trim()
+                val invText = inviteInput.trim()
+                val ipText = manualIp.trim()
+
+                if (qrText.isNotBlank()) {
+                    when (val res = PairingManager.parseQrUri(qrText)) {
+                        is ValidationResult.Ok -> {
+                            val host = res.value.hostAddresses.firstOrNull()
+                            if (host.isNullOrBlank()) {
+                                statusMessage = "QR code contains no reachable IP address."
+                            } else {
+                                connectToEndpoint(host, res.value.port, PairingMethod.QR_CODE, qrToken = res.value.token)
+                            }
+                        }
+                        is ValidationResult.Err -> statusMessage = res.message
+                    }
+                    return
+                }
+
+                if (ipText.isNotBlank()) {
+                    when (val res = PairingManager.parseManualEndpoint(ipText)) {
+                        is ValidationResult.Ok -> {
+                            val method = if (invText.isNotBlank()) PairingMethod.INVITATION_CODE else PairingMethod.MANUAL_IP
+                            if (method == PairingMethod.INVITATION_CODE && !PairingManager.isValidInviteFormat(invText)) {
+                                statusMessage = "Invalid invitation code format (expected XXXX-XXXX)."
+                                return
+                            }
+                            connectToEndpoint(res.value.first, res.value.second, method, inviteCode = invText.ifBlank { null })
+                        }
+                        is ValidationResult.Err -> statusMessage = res.message
+                    }
+                    return
+                }
+
+                if (invText.isNotBlank()) {
+                    if (!PairingManager.isValidInviteFormat(invText)) {
+                        statusMessage = "Invalid invitation code format (expected XXXX-XXXX)."
+                        return
+                    }
+                    val target = devices.firstOrNull { it.availability == DeviceAvailability.ONLINE && it.primaryHost.isNotBlank() }
+                    if (target == null) {
+                        statusMessage = "No LAN receiver discovered yet. Enter the receiver's IP:Port along with the code."
+                        return
+                    }
+                    connectToEndpoint(target.primaryHost, target.signalingPort, PairingMethod.INVITATION_CODE, inviteCode = invText)
+                    return
+                }
+
+                statusMessage = "Select a device, scan a QR code, or enter IP:Port."
+            }
+
             fun regenerateQr() {
                 val tokenBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
                 val token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes)
                 val exp = (System.currentTimeMillis() / 1000L) + settings.pairingTimeoutSeconds
+                activeQrToken = token
+                activeQrExpSec = exp
+                activeQrConsumed = false
                 val hosts = localIps.ifEmpty { listOf("127.0.0.1") }.joinToString(",")
                 val uri = "universalcast://pair?v=1" +
                     "&id=${URLEncoder.encode(trustStore.deviceId, "UTF-8")}" +
                     "&name=${URLEncoder.encode(settings.deviceName, "UTF-8")}" +
                     "&hosts=${URLEncoder.encode(hosts, "UTF-8")}" +
-                    "&port=${settings.signalingPort}" +
+                    "&port=$serverPort" +
                     "&tok=$token&exp=$exp&fp=${trustStore.fingerprintHex}"
                 qrBitmap = QrBitmapGenerator.render(uri, 420)
-                statusMessage = "Generated fresh single-use QR code (${settings.pairingTimeoutSeconds}s expiry)"
             }
 
+            fun regenerateInviteCode() {
+                val code = PairingManager.generateInvitationCode()
+                activeInviteCode = code
+                activeInviteNormalized = PairingManager.normalizeInviteCode(code)
+                activeInviteExpSec = (System.currentTimeMillis() / 1000L) + settings.pairingTimeoutSeconds
+                activeInviteConsumed = false
+            }
+
+            // Countdown timer for QR & Invitation Code
+            LaunchedEffect(Unit) {
+                while (true) {
+                    val nowSec = System.currentTimeMillis() / 1000L
+                    val qLeft = activeQrExpSec - nowSec
+                    qrCountdown = if (activeQrConsumed) "Used — regenerate" else if (qLeft > 0) "Expires in ${qLeft}s" else "Expired — regenerate"
+                    val iLeft = activeInviteExpSec - nowSec
+                    inviteCountdown = if (activeInviteConsumed) "Used — regenerate" else if (iLeft > 0) "Expires in ${iLeft}s" else "Expired — regenerate"
+                    delay(1000L)
+                }
+            }
+
+            // Start Receiver WebSocket Server & UDP LAN Discovery automatically
             DisposableEffect(Unit) {
-                val mgr = LanDiscoveryManager(this@MainActivity, trustStore.deviceId) { updated ->
-                    devices = updated
+                val server = LocalSignalingServer(
+                    trustStore = trustStore,
+                    displayNameProvider = { settings.deviceName },
+                    qrTokenValidator = { tok ->
+                        val nowSec = System.currentTimeMillis() / 1000L
+                        when {
+                            activeQrConsumed -> false to "QR code already used."
+                            nowSec >= activeQrExpSec -> false to "QR code expired."
+                            tok != activeQrToken -> false to "Invalid QR token."
+                            else -> { activeQrConsumed = true; true to "" }
+                        }
+                    },
+                    inviteCodeValidator = { raw ->
+                        val nowMs = System.currentTimeMillis()
+                        val nowSec = nowMs / 1000L
+                        if (nowMs < inviteLockoutUntilMs) {
+                            false to "Too many failed attempts. Wait ${((inviteLockoutUntilMs - nowMs) / 1000) + 1}s."
+                        } else if (activeInviteConsumed) {
+                            failedInviteAttempts.incrementAndGet()
+                            false to "Invitation code already used."
+                        } else if (nowSec >= activeInviteExpSec) {
+                            false to "Invitation code expired."
+                        } else if (PairingManager.normalizeInviteCode(raw) != activeInviteNormalized) {
+                            if (failedInviteAttempts.incrementAndGet() >= 5) {
+                                inviteLockoutUntilMs = nowMs + 60_000L
+                                failedInviteAttempts.set(0)
+                            }
+                            false to "Invalid invitation code."
+                        } else {
+                            activeInviteConsumed = true
+                            failedInviteAttempts.set(0)
+                            true to ""
+                        }
+                    },
+                    onApprovalNeeded = { req, reply ->
+                        runOnUiThread {
+                            pendingApproval = req to reply
+                        }
+                    },
+                    onSessionStarted = { peerName, w, h, fps ->
+                        runOnUiThread {
+                            activeTab = "Receive"
+                            rxSessionText = "LIVE encrypted stream from $peerName (${w}×$h @ ${fps} FPS)"
+                            statusMessage = "Receiving LIVE from $peerName"
+                        }
+                    },
+                    onVideoFrameReceived = { frame ->
+                        val bmp = BitmapFactory.decodeByteArray(frame.payload, 0, frame.payload.size)
+                        if (bmp != null) {
+                            runOnUiThread { receivedBitmap = bmp }
+                        }
+                    },
+                    onSessionStopped = { reason ->
+                        runOnUiThread {
+                            receivedBitmap = null
+                            rxSessionText = "Session ended ($reason) — ready on :$serverPort"
+                            statusMessage = "Receiver idle: $reason"
+                        }
+                    }
+                )
+                val boundPort = server.start(settings.signalingPort)
+                signalingServer = server
+                serverPort = boundPort
+
+                val mgr = LanDiscoveryManager(
+                    context = this@MainActivity,
+                    selfDeviceId = trustStore.deviceId,
+                    displayNameProvider = { settings.deviceName },
+                    signalingPortProvider = { boundPort },
+                    fingerprintPreview = trustStore.fingerprintPreview
+                ) { updated ->
+                    runOnUiThread { devices = updated }
                 }
                 discoveryManager = mgr
                 mgr.startDiscovery()
+
                 regenerateQr()
-                onDispose { mgr.stopDiscovery() }
+                regenerateInviteCode()
+                val primaryIp = localIps.firstOrNull() ?: "No Wi-Fi IP"
+                statusMessage = "Ready at $primaryIp:$boundPort"
+
+                onDispose {
+                    stopCasting()
+                    mgr.stopDiscovery()
+                    server.stop()
+                }
             }
 
             MaterialTheme(
@@ -92,172 +379,279 @@ class MainActivity : ComponentActivity() {
                     surface = Color(0xFF1E293B)
                 )
             ) {
-                Scaffold(
-                    containerColor = Color(0xFF0F172A),
-                    bottomBar = {
-                        NavigationBar(containerColor = Color(0xFF0B1120)) {
-                            listOf("Dashboard", "Cast", "Receive", "Settings").forEach { tab ->
-                                NavigationBarItem(
-                                    selected = activeTab == tab,
-                                    onClick = { activeTab = tab },
-                                    icon = {},
-                                    label = { Text(tab) }
-                                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Scaffold(
+                        containerColor = Color(0xFF0F172A),
+                        bottomBar = {
+                            NavigationBar(containerColor = Color(0xFF0B1120)) {
+                                listOf("Dashboard", "Cast", "Receive", "Settings").forEach { tab ->
+                                    NavigationBarItem(
+                                        selected = activeTab == tab,
+                                        onClick = { activeTab = tab },
+                                        icon = {},
+                                        label = { Text(tab) }
+                                    )
+                                }
+                            }
+                        }
+                    ) { padding ->
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            item {
+                                Text("UniversalCast", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text("${settings.deviceName} · ${localIps.firstOrNull() ?: "No IP"}:$serverPort", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(statusMessage, color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            }
+
+                            when (activeTab) {
+                                "Dashboard" -> {
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Text("Quick Actions", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(onClick = { activeTab = "Cast" }) { Text("Cast My Screen") }
+                                                    OutlinedButton(onClick = { activeTab = "Receive" }) { Text("Receive a Screen") }
+                                                }
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    OutlinedButton(onClick = {
+                                                        if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                                            showQrScanner = true
+                                                        } else {
+                                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                                        }
+                                                    }) { Text("Scan QR Code") }
+                                                    OutlinedButton(onClick = {
+                                                        discoveryManager?.announceNow()
+                                                        statusMessage = "Refreshing LAN discovery..."
+                                                    }) { Text("Refresh LAN") }
+                                                }
+                                                Text(btStatus.message, style = MaterialTheme.typography.bodySmall, color = Color(0xFFCBD5E1))
+                                            }
+                                        }
+                                    }
+                                    item {
+                                        Text("Discovered Local Devices (${devices.size})", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    }
+                                    items(devices, key = { it.deviceId }) { dev ->
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column {
+                                                    Text(dev.displayName, fontWeight = FontWeight.Bold, color = Color.White)
+                                                    Text("${dev.platform} · ${dev.primaryHost}:${dev.signalingPort}", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                                                }
+                                                Button(onClick = {
+                                                    manualIp = "${dev.primaryHost}:${dev.signalingPort}"
+                                                    activeTab = "Cast"
+                                                    connectToEndpoint(dev.primaryHost, dev.signalingPort, PairingMethod.LAN)
+                                                }) { Text("Cast") }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                "Cast" -> {
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Text("Cast My Screen (AES-256-GCM)", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                                Button(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    onClick = {
+                                                        if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                                            showQrScanner = true
+                                                        } else {
+                                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                                        }
+                                                    }
+                                                ) { Text("Scan Receiver QR with Camera") }
+
+                                                OutlinedTextField(
+                                                    value = manualIp, onValueChange = { manualIp = it },
+                                                    label = { Text("Manual IP:Port (e.g. 10.62.173.64:48210)") },
+                                                    modifier = Modifier.fillMaxWidth(), singleLine = true
+                                                )
+                                                OutlinedTextField(
+                                                    value = inviteInput, onValueChange = { inviteInput = it },
+                                                    label = { Text("Invitation Code (optional, XXXX-XXXX)") },
+                                                    modifier = Modifier.fillMaxWidth(), singleLine = true
+                                                )
+                                                OutlinedTextField(
+                                                    value = qrInput, onValueChange = { qrInput = it },
+                                                    label = { Text("Or Paste QR Pairing URI") },
+                                                    modifier = Modifier.fillMaxWidth(), singleLine = true
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(
+                                                        enabled = !isConnecting && !isCasting,
+                                                        onClick = { initiateCastFromInputs() }
+                                                    ) { Text(if (isConnecting) "Connecting..." else "Connect & Cast") }
+                                                    if (isCasting || isConnecting) {
+                                                        OutlinedButton(onClick = { stopCasting() }) { Text("Stop") }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                "Receive" -> {
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("Live Screen Viewport", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        OutlinedButton(onClick = { fitMode = !fitMode }) { Text(if (fitMode) "Fit" else "Fill") }
+                                                        if (receivedBitmap != null) {
+                                                            OutlinedButton(onClick = { signalingServer?.stopAllSessions("Disconnected by receiver") }) { Text("Stop") }
+                                                        }
+                                                    }
+                                                }
+                                                Box(
+                                                    modifier = Modifier.fillMaxWidth().height(220.dp).background(Color(0xFF020617), RoundedCornerShape(8.dp)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    val bmp = receivedBitmap
+                                                    if (bmp != null) {
+                                                        Image(
+                                                            bitmap = bmp.asImageBitmap(),
+                                                            contentDescription = "Live mirrored screen",
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            contentScale = if (fitMode) ContentScale.Fit else ContentScale.Crop
+                                                        )
+                                                    } else {
+                                                        Text(rxSessionText, color = Color(0xFF94A3B8), fontSize = 12.sp)
+                                                    }
+                                                }
+                                                HorizontalDivider()
+                                                Text("QR Code · ${localIps.firstOrNull() ?: "No IP"}:$serverPort", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                                qrBitmap?.let { bmp ->
+                                                    Box(modifier = Modifier.background(Color.White, RoundedCornerShape(8.dp)).padding(8.dp)) {
+                                                        Image(bitmap = bmp.asImageBitmap(), contentDescription = "Pairing QR", modifier = Modifier.size(180.dp))
+                                                    }
+                                                }
+                                                Text(qrCountdown, fontSize = 12.sp, color = Color(0xFF94A3B8))
+                                                Button(onClick = { regenerateQr() }) { Text("Regenerate QR") }
+                                                HorizontalDivider()
+                                                Text("Invitation Code", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                                                Text(activeInviteCode, fontFamily = FontFamily.Monospace, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
+                                                Text(inviteCountdown, fontSize = 12.sp, color = Color(0xFF94A3B8))
+                                                OutlinedButton(onClick = { regenerateInviteCode() }) { Text("Regenerate Code") }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                "Settings" -> {
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Text("Preferences (Offline Local Storage)", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                                OutlinedTextField(value = settingsName, onValueChange = { settingsName = it }, label = { Text("Device Name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                                OutlinedTextField(value = settingsPort, onValueChange = { settingsPort = it }, label = { Text("Signaling Port") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(onClick = {
+                                                        val parsedPort = settingsPort.toIntOrNull() ?: -1
+                                                        val next = settings.copy(deviceName = settingsName, signalingPort = parsedPort)
+                                                        val saved = settingsRepo.save(next)
+                                                        statusMessage = if (saved.isSuccess) {
+                                                            settings = next
+                                                            "Settings saved locally."
+                                                        } else saved.exceptionOrNull()?.message ?: "Invalid settings."
+                                                    }) { Text("Save") }
+                                                    OutlinedButton(onClick = {
+                                                        val def = settingsRepo.restoreSafeDefaults()
+                                                        settings = def
+                                                        settingsName = def.deviceName
+                                                        settingsPort = def.signalingPort.toString()
+                                                        statusMessage = "Safe defaults restored."
+                                                    }) { Text("Defaults") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    item { Text("Trusted Devices (${trustedDevices.size})", fontWeight = FontWeight.SemiBold, color = Color.White) }
+                                    items(trustedDevices, key = { it.deviceId }) { td: TrustedDevice ->
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                Column {
+                                                    Text(td.displayName, fontWeight = FontWeight.Bold, color = Color.White)
+                                                    Text(td.fingerprintHex.take(16), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color(0xFF64748B))
+                                                }
+                                                OutlinedButton(onClick = {
+                                                    trustStore.revokeTrustedDevice(td.deviceId)
+                                                    trustedDevices = trustStore.getTrustedDevices()
+                                                    statusMessage = "Revoked trust for ${td.displayName}"
+                                                }) { Text("Revoke") }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                ) { padding ->
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        item {
-                            Text("UniversalCast", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
-                            Text("${settings.deviceName} · FP: ${trustStore.fingerprintPreview} · Offline LAN", color = Color(0xFF94A3B8), fontSize = 12.sp)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(statusMessage, color = Color(0xFF38BDF8), fontSize = 13.sp)
-                        }
 
-                        when (activeTab) {
-                            "Dashboard" -> {
-                                item {
-                                    Card(modifier = Modifier.fillMaxWidth()) {
-                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text("Quick Actions", fontWeight = FontWeight.SemiBold, color = Color.White)
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Button(onClick = { activeTab = "Cast" }) { Text("Cast My Screen") }
-                                                OutlinedButton(onClick = { activeTab = "Receive" }) { Text("Receive a Screen") }
-                                            }
-                                            Text(btStatus.message, style = MaterialTheme.typography.bodySmall, color = Color(0xFFCBD5E1))
-                                            Text("Local IP(s): ${if (localIps.isEmpty()) "None detected" else localIps.joinToString(", ")}", fontSize = 12.sp, color = Color(0xFF4ADE80))
-                                        }
-                                    }
-                                }
-                                item {
-                                    Text("Discovered Local Devices (${devices.size})", fontWeight = FontWeight.SemiBold, color = Color.White)
-                                }
-                                items(devices, key = { it.deviceId }) { dev ->
-                                    Card(modifier = Modifier.fillMaxWidth()) {
-                                        Column(modifier = Modifier.padding(14.dp)) {
-                                            Text(dev.displayName, fontWeight = FontWeight.Bold, color = Color.White)
-                                            Text("${dev.platform} · ${dev.primaryHost}:${dev.signalingPort}", color = Color(0xFF94A3B8), fontSize = 12.sp)
-                                        }
-                                    }
-                                }
-                            }
+                    // Full-screen CameraX QR Scanner Overlay
+                    if (showQrScanner) {
+                        QrScannerOverlay(
+                            onQrScanned = { scanned ->
+                                showQrScanner = false
+                                qrInput = scanned
+                                activeTab = "Cast"
+                                initiateCastFromInputs(overrideQr = scanned)
+                            },
+                            onClose = { showQrScanner = false }
+                        )
+                    }
 
-                            "Cast" -> {
-                                item {
-                                    Card(modifier = Modifier.fillMaxWidth()) {
-                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Text("Manual IP / Invitation / QR", fontWeight = FontWeight.SemiBold, color = Color.White)
-                                            OutlinedTextField(
-                                                value = manualIp, onValueChange = { manualIp = it },
-                                                label = { Text("IP:Port (e.g. 192.168.1.42:48210)") },
-                                                modifier = Modifier.fillMaxWidth(), singleLine = true
-                                            )
-                                            OutlinedTextField(
-                                                value = inviteInput, onValueChange = { inviteInput = it },
-                                                label = { Text("Invitation Code (optional, XXXX-XXXX)") },
-                                                modifier = Modifier.fillMaxWidth(), singleLine = true
-                                            )
-                                            OutlinedTextField(
-                                                value = qrInput, onValueChange = { qrInput = it },
-                                                label = { Text("Paste QR Pairing URI (optional)") },
-                                                modifier = Modifier.fillMaxWidth(), singleLine = true
-                                            )
-                                            Button(onClick = {
-                                                if (qrInput.isNotBlank()) {
-                                                    when (val res = PairingManager.parseQrUri(qrInput)) {
-                                                        is ValidationResult.Ok -> statusMessage = "Valid QR for ${res.value.displayName} (${res.value.port})"
-                                                        is ValidationResult.Err -> statusMessage = res.message
-                                                    }
-                                                } else if (inviteInput.isNotBlank() && !PairingManager.isValidInviteFormat(inviteInput)) {
-                                                    statusMessage = "Invalid invitation code format (expected XXXX-XXXX)."
-                                                } else {
-                                                    when (val res = PairingManager.parseManualEndpoint(manualIp)) {
-                                                        is ValidationResult.Ok -> statusMessage = "Ready to pair with ${res.value.first}:${res.value.second}"
-                                                        is ValidationResult.Err -> statusMessage = res.message
-                                                    }
-                                                }
-                                            }) {
-                                                Text("Validate & Connect")
-                                            }
-                                        }
-                                    }
+                    // Explicit Incoming Pairing Approval Dialog (US-15)
+                    pendingApproval?.let { (req, reply) ->
+                        AlertDialog(
+                            onDismissRequest = {
+                                reply(PairingDecision(false, false, "Dismissed"))
+                                pendingApproval = null
+                            },
+                            title = { Text("Incoming Pairing Request") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("${req.peerName} (${req.peerPlatform})", fontWeight = FontWeight.Bold)
+                                    Text("Method: ${req.method}")
+                                    Text("Key Fingerprint: ${req.peerFingerprintHex.take(16)}", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                                    Text("Approve only if you initiated this connection.", fontSize = 12.sp)
                                 }
+                            },
+                            confirmButton = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = {
+                                        reply(PairingDecision(true, false, "Approved once"))
+                                        pendingApproval = null
+                                    }) { Text("Once") }
+                                    Button(onClick = {
+                                        reply(PairingDecision(true, true, "Approved & trusted"))
+                                        pendingApproval = null
+                                        trustedDevices = trustStore.getTrustedDevices()
+                                    }) { Text("Approve & Trust") }
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = {
+                                    reply(PairingDecision(false, false, "Rejected"))
+                                    pendingApproval = null
+                                }) { Text("Reject") }
                             }
-
-                            "Receive" -> {
-                                item {
-                                    Card(modifier = Modifier.fillMaxWidth()) {
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Text("Temporary QR Code (${settings.pairingTimeoutSeconds}s)", fontWeight = FontWeight.SemiBold, color = Color.White)
-                                            qrBitmap?.let { bmp ->
-                                                Box(modifier = Modifier.background(Color.White, RoundedCornerShape(8.dp)).padding(8.dp)) {
-                                                    Image(bitmap = bmp.asImageBitmap(), contentDescription = "Pairing QR", modifier = Modifier.size(210.dp))
-                                                }
-                                            }
-                                            Button(onClick = { regenerateQr() }) { Text("Regenerate QR") }
-                                            HorizontalDivider()
-                                            Text("Invitation Code", color = Color(0xFF94A3B8), fontSize = 12.sp)
-                                            Text(activeInviteCode, fontFamily = FontFamily.Monospace, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
-                                            OutlinedButton(onClick = { activeInviteCode = PairingManager.generateInvitationCode() }) { Text("Regenerate Code") }
-                                        }
-                                    }
-                                }
-                            }
-
-                            "Settings" -> {
-                                item {
-                                    Card(modifier = Modifier.fillMaxWidth()) {
-                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Text("Preferences (Offline Local Storage)", fontWeight = FontWeight.SemiBold, color = Color.White)
-                                            OutlinedTextField(value = settingsName, onValueChange = { settingsName = it }, label = { Text("Device Name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                                            OutlinedTextField(value = settingsPort, onValueChange = { settingsPort = it }, label = { Text("Signaling Port") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Button(onClick = {
-                                                    val parsedPort = settingsPort.toIntOrNull() ?: -1
-                                                    val next = settings.copy(deviceName = settingsName, signalingPort = parsedPort)
-                                                    val saved = settingsRepo.save(next)
-                                                    statusMessage = if (saved.isSuccess) {
-                                                        settings = next
-                                                        "Settings saved locally."
-                                                    } else saved.exceptionOrNull()?.message ?: "Invalid settings."
-                                                }) { Text("Save") }
-                                                OutlinedButton(onClick = {
-                                                    val def = settingsRepo.restoreSafeDefaults()
-                                                    settings = def
-                                                    settingsName = def.deviceName
-                                                    settingsPort = def.signalingPort.toString()
-                                                    statusMessage = "Safe defaults restored."
-                                                }) { Text("Defaults") }
-                                            }
-                                        }
-                                    }
-                                }
-                                item { Text("Trusted Devices (${trustedDevices.size})", fontWeight = FontWeight.SemiBold, color = Color.White) }
-                                items(trustedDevices, key = { it.deviceId }) { td: TrustedDevice ->
-                                    Card(modifier = Modifier.fillMaxWidth()) {
-                                        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Column {
-                                                Text(td.displayName, fontWeight = FontWeight.Bold, color = Color.White)
-                                                Text(td.fingerprintHex.take(16), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color(0xFF64748B))
-                                            }
-                                            OutlinedButton(onClick = {
-                                                trustStore.revokeTrustedDevice(td.deviceId)
-                                                trustedDevices = trustStore.getTrustedDevices()
-                                                statusMessage = "Revoked trust for ${td.displayName}"
-                                            }) { Text("Revoke") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        )
                     }
                 }
             }
@@ -265,7 +659,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        signalingClient?.disconnect()
         discoveryManager?.stopDiscovery()
+        signalingServer?.stop()
         super.onDestroy()
     }
 

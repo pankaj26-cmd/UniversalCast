@@ -36,17 +36,20 @@ public sealed class LocalSignalingClient : IAsyncDisposable
     private Task? _receiveTask;
 
     private TaskCompletionSource<PeerHelloInfo>? _helloTcs;
-    private TaskCompletionSource<string>? _challengeTcs;
+    private TaskCompletionSource<(string Challenge, string? RemoteEcdhPub)>? _challengeTcs;
     private TaskCompletionSource<PairDecisionResult>? _decisionTcs;
     private TaskCompletionSource<bool>? _sessionReadyTcs;
+    private SessionFrameCipher? _frameCipher;
     private ErrorInfo? _lastError;
 
     public PeerHelloInfo? RemotePeer { get; private set; }
     public bool IsConnected => _ws?.State == WebSocketState.Open;
+    public bool HasFrameCipher => _frameCipher is not null;
 
     public event Action<string>? SessionStopped;
     public event Action<ErrorInfo>? ErrorReceived;
     public event Action<string, string>? SdpOrIceReceived;
+    public event Action<EncryptedVideoFrame>? VideoFrameReceived;
 
     public LocalSignalingClient(DeviceIdentity identity, string displayName, SafeLogger logger)
     {
@@ -62,7 +65,7 @@ public sealed class LocalSignalingClient : IAsyncDisposable
         _ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
 
         _helloTcs = new TaskCompletionSource<PeerHelloInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _challengeTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _challengeTcs = new TaskCompletionSource<(string, string?)>(TaskCreationOptions.RunContinuationsAsynchronously);
         _lastError = null;
 
         var formattedHost = host.Contains(':') && !host.StartsWith('[') ? $"[{host}]" : host;
@@ -102,15 +105,28 @@ public sealed class LocalSignalingClient : IAsyncDisposable
         _lastError = null;
         _decisionTcs = new TaskCompletionSource<PairDecisionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        var challenge = await _challengeTcs.Task.WaitAsync(TimeSpan.FromSeconds(8), cancellationToken).ConfigureAwait(false);
+        var (challenge, remoteEcdhPub) = await _challengeTcs.Task.WaitAsync(TimeSpan.FromSeconds(8), cancellationToken).ConfigureAwait(false);
         var signature = _identity.SignUtf8Base64(challenge);
+
+        string? localEcdhPub = null;
+        if (!string.IsNullOrWhiteSpace(remoteEcdhPub))
+        {
+            var (ecdh, pubSpki) = SessionFrameCipher.CreateEphemeralKeyPair();
+            using (ecdh)
+            {
+                localEcdhPub = pubSpki;
+                _frameCipher?.Dispose();
+                _frameCipher = SessionFrameCipher.DeriveFromEcdh(ecdh, remoteEcdhPub, challenge);
+            }
+        }
 
         await SendAsync(SignalingTypes.PairRequest, new
         {
             method = method.ToString(),
             signature,
             qrToken,
-            inviteCode
+            inviteCode,
+            ecdhPub = localEcdhPub
         }, cancellationToken).ConfigureAwait(false);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -125,6 +141,26 @@ public sealed class LocalSignalingClient : IAsyncDisposable
         _sessionReadyTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         await SendAsync(SignalingTypes.SessionStart, config, cancellationToken).ConfigureAwait(false);
         return await _sessionReadyTcs.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<bool> SendEncryptedVideoFrameAsync(byte[] jpegBytes, int width, int height, CancellationToken cancellationToken = default)
+    {
+        if (_frameCipher is null || _ws is null || _ws.State != WebSocketState.Open || jpegBytes.Length == 0)
+            return false;
+
+        var encrypted = _frameCipher.EncryptFrame(jpegBytes, width, height, SessionFrameCipher.FlagJpegVideo);
+        await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_ws.State != WebSocketState.Open)
+                return false;
+            await _ws.SendAsync(encrypted, WebSocketMessageType.Binary, true, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
     }
 
     public Task StopSessionAsync(string reason = "Stopped by sender", CancellationToken cancellationToken = default)
@@ -183,7 +219,14 @@ public sealed class LocalSignalingClient : IAsyncDisposable
                         return;
                     }
                     ms.Write(buffer, 0, result.Count);
-                } while (!result.EndOfMessage && ms.Length <= LocalSignalingServer.MaxMessageBytes);
+                } while (!result.EndOfMessage && ms.Length <= LocalSignalingServer.MaxBinaryFrameBytes);
+
+                if (result.MessageType == WebSocketMessageType.Binary)
+                {
+                    if (_frameCipher is not null && _frameCipher.TryDecryptFrame(ms.ToArray(), out var frame) && frame is not null)
+                        VideoFrameReceived?.Invoke(frame);
+                    continue;
+                }
 
                 var json = Encoding.UTF8.GetString(ms.ToArray());
                 ProcessIncoming(json);
@@ -225,8 +268,9 @@ public sealed class LocalSignalingClient : IAsyncDisposable
 
             case SignalingTypes.PairChallenge:
                 var ch = TryGetString(msg.Payload, "challenge");
+                var ecdhPub = TryGetString(msg.Payload, "ecdhPub");
                 if (!string.IsNullOrEmpty(ch))
-                    _challengeTcs?.TrySetResult(ch);
+                    _challengeTcs?.TrySetResult((ch, ecdhPub));
                 break;
 
             case SignalingTypes.PairDecision:
@@ -305,6 +349,8 @@ public sealed class LocalSignalingClient : IAsyncDisposable
             try { await _receiveTask.ConfigureAwait(false); } catch { }
         }
 
+        _frameCipher?.Dispose();
+        _frameCipher = null;
         _sendLock.Dispose();
     }
 }

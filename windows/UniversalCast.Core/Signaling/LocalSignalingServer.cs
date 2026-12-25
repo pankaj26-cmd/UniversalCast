@@ -26,6 +26,8 @@ public sealed class SignalingPeerContext
     public string? LastChallengeNonce { get; set; }
     public bool IsAuthenticated { get; set; }
     public bool IsApprovedForSession { get; set; }
+    public System.Security.Cryptography.ECDiffieHellman? EphemeralEcdh { get; set; }
+    public SessionFrameCipher? FrameCipher { get; set; }
     public ReplayGuard ReplayGuard { get; } = new();
     public SemaphoreSlim SendLock { get; } = new(1, 1);
 }
@@ -39,6 +41,7 @@ public sealed class LocalSignalingServer : IAsyncDisposable
 {
     public const string PathPrefix = "/ws/v1";
     public const int MaxMessageBytes = 256 * 1024;
+    public const int MaxBinaryFrameBytes = 4 * 1024 * 1024;
     private const string WsMagicGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
     private readonly DeviceIdentity _identity;
@@ -61,6 +64,7 @@ public sealed class LocalSignalingServer : IAsyncDisposable
     public event Action<SignalingPeerContext, string>? SessionStopped;
     public event Action<SignalingPeerContext, SessionStats>? StatsReceived;
     public event Action<SignalingPeerContext, string, string>? SdpOrIceReceived;
+    public event Action<SignalingPeerContext, EncryptedVideoFrame>? VideoFrameReceived;
     public event Action<ErrorInfo>? SecurityAlert;
 
     public LocalSignalingServer(
@@ -84,10 +88,20 @@ public sealed class LocalSignalingServer : IAsyncDisposable
         if (IsRunning)
             return;
 
-        _cts = new CancellationTokenSource();
         var ip = bindAddress ?? IPAddress.Any;
-        _listener = new TcpListener(ip, port);
-        _listener.Start();
+        var listener = new TcpListener(ip, port);
+        try
+        {
+            listener.Start();
+        }
+        catch
+        {
+            listener.Stop();
+            throw;
+        }
+
+        _cts = new CancellationTokenSource();
+        _listener = listener;
         ListeningPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
 
         _acceptTask = Task.Run(() => AcceptLoopAsync(_cts.Token), _cts.Token);
@@ -213,6 +227,8 @@ public sealed class LocalSignalingServer : IAsyncDisposable
                 _peers.TryRemove(connId, out _);
                 if (peer.IsApprovedForSession)
                     SessionStopped?.Invoke(peer, "Connection closed");
+                peer.FrameCipher?.Dispose();
+                peer.EphemeralEcdh?.Dispose();
                 peer.SendLock.Dispose();
             }
             client.Dispose();
@@ -234,7 +250,8 @@ public sealed class LocalSignalingServer : IAsyncDisposable
                 if (result.MessageType == WebSocketMessageType.Close)
                     return;
 
-                if (ms.Length + result.Count > MaxMessageBytes)
+                var limit = result.MessageType == WebSocketMessageType.Binary ? MaxBinaryFrameBytes : MaxMessageBytes;
+                if (ms.Length + result.Count > limit)
                 {
                     oversized = true;
                     break;
@@ -245,15 +262,32 @@ public sealed class LocalSignalingServer : IAsyncDisposable
 
             if (oversized)
             {
-                var err = ErrorCatalog.MalformedSignaling($"Message exceeded {MaxMessageBytes} bytes");
+                var err = ErrorCatalog.MalformedSignaling($"Message exceeded frame limit");
                 await SendErrorAsync(peer, err, token).ConfigureAwait(false);
                 SecurityAlert?.Invoke(err);
                 return;
             }
 
+            if (result.MessageType == WebSocketMessageType.Binary)
+            {
+                if (!peer.IsAuthenticated || !peer.IsApprovedForSession || peer.FrameCipher is null)
+                {
+                    await SendErrorAsync(peer, ErrorCatalog.UnauthenticatedSession(), token).ConfigureAwait(false);
+                    SecurityAlert?.Invoke(ErrorCatalog.UnauthenticatedSession());
+                    return;
+                }
+
+                var bin = ms.ToArray();
+                if (peer.FrameCipher.TryDecryptFrame(bin, out var frame) && frame is not null)
+                {
+                    VideoFrameReceived?.Invoke(peer, frame);
+                }
+                continue;
+            }
+
             if (result.MessageType != WebSocketMessageType.Text)
             {
-                await SendErrorAsync(peer, ErrorCatalog.MalformedSignaling("Only UTF-8 text JSON frames are allowed"), token).ConfigureAwait(false);
+                await SendErrorAsync(peer, ErrorCatalog.MalformedSignaling("Unsupported WebSocket frame type"), token).ConfigureAwait(false);
                 continue;
             }
 
@@ -398,8 +432,11 @@ public sealed class LocalSignalingServer : IAsyncDisposable
 
         var challenge = DeviceIdentity.GenerateNonceBase64(24);
         peer.LastChallengeNonce = challenge;
+        peer.EphemeralEcdh?.Dispose();
+        var (ecdh, ecdhPub) = SessionFrameCipher.CreateEphemeralKeyPair();
+        peer.EphemeralEcdh = ecdh;
 
-        await SendAsync(peer, SignalingTypes.PairChallenge, new { challenge }, token).ConfigureAwait(false);
+        await SendAsync(peer, SignalingTypes.PairChallenge, new { challenge, ecdhPub }, token).ConfigureAwait(false);
         _logger.Info("Signaling", $"Hello accepted from {peer.PeerDisplayName} ({peer.PeerPlatform})");
     }
 
@@ -453,6 +490,21 @@ public sealed class LocalSignalingServer : IAsyncDisposable
         }
 
         peer.IsAuthenticated = true;
+
+        // Derive optional AES-256-GCM ephemeral session key if peer supplied ecdhPub (used by cross-platform Windows<->Android stream)
+        var peerEcdhPub = TryGetString(payload, "ecdhPub");
+        if (!string.IsNullOrWhiteSpace(peerEcdhPub) && peer.EphemeralEcdh is not null)
+        {
+            try
+            {
+                peer.FrameCipher?.Dispose();
+                peer.FrameCipher = SessionFrameCipher.DeriveFromEcdh(peer.EphemeralEcdh, peerEcdhPub, peer.LastChallengeNonce);
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("Security", $"ECDH key derivation skipped ({ex.GetType().Name})");
+            }
+        }
 
         var trusted = _store.GetTrustedDevice(peer.PeerDeviceId);
         var isTrustedMatch = trusted is not null &&

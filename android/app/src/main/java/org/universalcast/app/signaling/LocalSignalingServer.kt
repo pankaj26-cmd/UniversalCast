@@ -1,0 +1,358 @@
+package org.universalcast.app.signaling
+
+import org.json.JSONObject
+import org.universalcast.app.model.PairingMethod
+import org.universalcast.app.model.PlatformKind
+import org.universalcast.app.security.EncryptedVideoFrame
+import org.universalcast.app.security.SessionFrameCipher
+import org.universalcast.app.security.TrustStore
+import org.universalcast.app.security.TrustedDevice
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.IOException
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.KeyPair
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class IncomingPairingRequest(
+    val peerDeviceId: String,
+    val peerName: String,
+    val peerPlatform: PlatformKind,
+    val peerFingerprintHex: String,
+    val peerPublicKeySpki: String,
+    val method: PairingMethod
+)
+
+data class PairingDecision(
+    val approved: Boolean,
+    val rememberTrusted: Boolean,
+    val reason: String = ""
+)
+
+/**
+ * Pure Kotlin RFC 6455 WebSocket signaling server listening on TCP port 48210 (/ws/v1).
+ * Interoperates byte-for-byte with Windows LocalSignalingServer/LocalSignalingClient.
+ */
+class LocalSignalingServer(
+    private val trustStore: TrustStore,
+    private val displayNameProvider: () -> String,
+    private val qrTokenValidator: (String) -> Pair<Boolean, String>,
+    private val inviteCodeValidator: (String) -> Pair<Boolean, String>,
+    private val onApprovalNeeded: (IncomingPairingRequest, (PairingDecision) -> Unit) -> Unit,
+    private val onSessionStarted: (peerName: String, width: Int, height: Int, fps: Int) -> Unit,
+    private val onVideoFrameReceived: (EncryptedVideoFrame) -> Unit,
+    private val onSessionStopped: (reason: String) -> Unit
+) {
+    private val running = AtomicBoolean(false)
+    private var serverSocket: ServerSocket? = null
+    private val activeSockets = CopyOnWriteArrayList<Socket>()
+    var listeningPort: Int = 48210
+        private set
+
+    fun start(preferredPort: Int = 48210): Int {
+        if (running.getAndSet(true)) return listeningPort
+        val ss = try {
+            ServerSocket(preferredPort)
+        } catch (_: Exception) {
+            ServerSocket(0)
+        }
+        serverSocket = ss
+        listeningPort = ss.localPort
+        Thread({
+            while (running.get()) {
+                try {
+                    val client = ss.accept()
+                    client.tcpNoDelay = true
+                    activeSockets.add(client)
+                    Thread({ handleClient(client) }, "uc-ws-peer").apply { isDaemon = true; start() }
+                } catch (_: Exception) {
+                    if (!running.get()) break
+                }
+            }
+        }, "uc-ws-accept").apply { isDaemon = true; start() }
+        return listeningPort
+    }
+
+    fun stopAllSessions(reason: String = "Stopped by receiver") {
+        for (sock in activeSockets) {
+            try { sock.close() } catch (_: Exception) {}
+        }
+        activeSockets.clear()
+        onSessionStopped(reason)
+    }
+
+    fun stop() {
+        running.set(false)
+        stopAllSessions("Receiver stopped")
+        try { serverSocket?.close() } catch (_: Exception) {}
+        serverSocket = null
+    }
+
+    private fun handleClient(socket: Socket) {
+        val writeLock = Any()
+        var peerId = ""
+        var peerName = "Peer"
+        var peerPlatform = PlatformKind.UNKNOWN
+        var peerSpki = ""
+        var peerFp = ""
+        var lastChallenge = ""
+        var ephemeralEcdh: KeyPair? = null
+        var frameCipher: SessionFrameCipher? = null
+        var authenticated = false
+        var approved = false
+
+        try {
+            val rawIn = BufferedInputStream(socket.getInputStream())
+            val rawOut = BufferedOutputStream(socket.getOutputStream())
+            val dataIn = DataInputStream(rawIn)
+
+            // 1. Read HTTP Upgrade request
+            val headerBytes = ByteArrayOutputStream()
+            var prev3 = 0; var prev2 = 0; var prev1 = 0
+            while (headerBytes.size() < 16384) {
+                val b = rawIn.read()
+                if (b == -1) return
+                headerBytes.write(b)
+                if (prev3 == '\r'.code && prev2 == '\n'.code && prev1 == '\r'.code && b == '\n'.code) break
+                prev3 = prev2; prev2 = prev1; prev1 = b
+            }
+            val headerText = headerBytes.toString("US-ASCII")
+            val wsKey = headerText.lineSequence()
+                .firstOrNull { it.startsWith("Sec-WebSocket-Key:", ignoreCase = true) }
+                ?.substringAfter(":")?.trim()
+                ?: return
+
+            val accept = Base64.getEncoder().encodeToString(
+                MessageDigest.getInstance("SHA-1")
+                    .digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.US_ASCII))
+            )
+            val resp = "HTTP/1.1 101 Switching Protocols\r\n" +
+                "Upgrade: websocket\r\n" +
+                "Connection: Upgrade\r\n" +
+                "Sec-WebSocket-Accept: $accept\r\n\r\n"
+            rawOut.write(resp.toByteArray(Charsets.US_ASCII))
+            rawOut.flush()
+
+            fun sendJson(type: String, payload: JSONObject) {
+                val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }
+                val env = JSONObject()
+                    .put("v", 1)
+                    .put("type", type)
+                    .put("id", UUID.randomUUID().toString().replace("-", ""))
+                    .put("ts", System.currentTimeMillis())
+                    .put("nonce", Base64.getEncoder().encodeToString(nonce))
+                    .put("payload", payload)
+                    .toString()
+                    .toByteArray(Charsets.UTF_8)
+                writeWsFrame(rawOut, writeLock, 0x1, env)
+            }
+
+            fun sendError(code: String, title: String, message: String) {
+                sendJson("error", JSONObject().put("code", code).put("title", title).put("message", message).put("retryable", true))
+            }
+
+            // Send initial server hello
+            sendJson(
+                "hello",
+                JSONObject()
+                    .put("deviceId", trustStore.deviceId)
+                    .put("name", displayNameProvider())
+                    .put("platform", "android")
+                    .put("publicKeySpki", trustStore.publicKeySpkiBase64)
+                    .put("fingerprint", trustStore.fingerprintHex)
+                    .put("protocolVersion", 1)
+            )
+
+            // 2. Receive loop
+            while (running.get() && !socket.isClosed) {
+                val frame = readWsFrame(dataIn) ?: break
+                when (frame.opcode) {
+                    0x8 -> break // Close
+                    0x9 -> writeWsFrame(rawOut, writeLock, 0xA, frame.payload) // Ping -> Pong
+                    0x2 -> { // Binary AES-256-GCM video frame
+                        if (!authenticated || !approved || frameCipher == null) {
+                            sendError("SESSION_UNAUTHORIZED", "Authentication required", "Blocked unauthenticated media frame.")
+                            break
+                        }
+                        frameCipher.decryptFrame(frame.payload)?.let(onVideoFrameReceived)
+                    }
+                    0x1 -> { // Text JSON signaling
+                        val msg = try { JSONObject(String(frame.payload, Charsets.UTF_8)) } catch (_: Exception) {
+                            sendError("SIGNALING_MALFORMED", "Invalid JSON", "Malformed signaling message blocked.")
+                            continue
+                        }
+                        if (msg.optInt("v", 0) != 1) {
+                            sendError("SIGNALING_MALFORMED", "Unsupported version", "Expected protocol v1.")
+                            continue
+                        }
+                        val type = msg.optString("type")
+                        val payload = msg.optJSONObject("payload") ?: JSONObject()
+
+                        when (type) {
+                            "hello" -> {
+                                peerId = payload.optString("deviceId")
+                                peerName = payload.optString("name", "Device").take(64)
+                                peerSpki = payload.optString("publicKeySpki")
+                                peerPlatform = when (payload.optString("platform").lowercase()) {
+                                    "windows" -> PlatformKind.WINDOWS
+                                    "android" -> PlatformKind.ANDROID
+                                    else -> PlatformKind.UNKNOWN
+                                }
+                                peerFp = try {
+                                    TrustStore.sha256Hex(Base64.getDecoder().decode(peerSpki))
+                                } catch (_: Exception) {
+                                    sendError("SIGNALING_MALFORMED", "Invalid key", "Peer public key invalid.")
+                                    continue
+                                }
+                                val chBytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
+                                lastChallenge = Base64.getEncoder().encodeToString(chBytes)
+                                val (kp, pubB64) = SessionFrameCipher.createEphemeralKeyPair()
+                                ephemeralEcdh = kp
+                                sendJson("pair_challenge", JSONObject().put("challenge", lastChallenge).put("ecdhPub", pubB64))
+                            }
+
+                            "pair_request" -> {
+                                val sig = payload.optString("signature")
+                                if (peerSpki.isBlank() || lastChallenge.isBlank() || !TrustStore.verifySignature(peerSpki, lastChallenge, sig)) {
+                                    sendError("SIGNALING_MALFORMED", "Invalid signature", "Could not verify peer identity.")
+                                    continue
+                                }
+                                val method = when (payload.optString("method").lowercase()) {
+                                    "qrcode", "qr_code" -> PairingMethod.QR_CODE
+                                    "invitationcode", "invitation_code" -> PairingMethod.INVITATION_CODE
+                                    "bluetooth" -> PairingMethod.BLUETOOTH
+                                    "manualip", "manual_ip" -> PairingMethod.MANUAL_IP
+                                    else -> PairingMethod.LAN
+                                }
+
+                                if (method == PairingMethod.QR_CODE) {
+                                    val (ok, errMsg) = qrTokenValidator(payload.optString("qrToken"))
+                                    if (!ok) {
+                                        sendError("QR_INVALID", "QR rejected", errMsg)
+                                        sendJson("pair_decision", JSONObject().put("approved", false).put("reason", errMsg))
+                                        continue
+                                    }
+                                } else if (method == PairingMethod.INVITATION_CODE) {
+                                    val (ok, errMsg) = inviteCodeValidator(payload.optString("inviteCode"))
+                                    if (!ok) {
+                                        sendError("INVITE_INVALID", "Invitation code rejected", errMsg)
+                                        sendJson("pair_decision", JSONObject().put("approved", false).put("reason", errMsg))
+                                        continue
+                                    }
+                                }
+
+                                val peerEcdhPub = payload.optString("ecdhPub")
+                                if (peerEcdhPub.isNotBlank() && ephemeralEcdh != null) {
+                                    frameCipher = try {
+                                        SessionFrameCipher.deriveFromEcdh(ephemeralEcdh, peerEcdhPub, lastChallenge)
+                                    } catch (_: Exception) { null }
+                                }
+                                authenticated = true
+
+                                val decisionLatch = java.util.concurrent.CountDownLatch(1)
+                                var decision = PairingDecision(false, false, "Timed out")
+                                onApprovalNeeded(
+                                    IncomingPairingRequest(peerId, peerName, peerPlatform, peerFp, peerSpki, method)
+                                ) { d ->
+                                    decision = d
+                                    decisionLatch.countDown()
+                                }
+                                decisionLatch.await(60, java.util.concurrent.TimeUnit.SECONDS)
+
+                                if (!decision.approved) {
+                                    sendJson("pair_decision", JSONObject().put("approved", false).put("reason", decision.reason))
+                                    continue
+                                }
+
+                                approved = true
+                                if (decision.rememberTrusted) {
+                                    trustStore.saveTrustedDevice(
+                                        TrustedDevice(peerId, peerName, peerPlatform, peerSpki, peerFp, method)
+                                    )
+                                }
+                                sendJson("pair_decision", JSONObject().put("approved", true).put("reason", "Approved"))
+                            }
+
+                            "session_start" -> {
+                                if (!authenticated || !approved) {
+                                    sendError("SESSION_UNAUTHORIZED", "Authentication required", "Pair and approve first.")
+                                    continue
+                                }
+                                val w = payload.optInt("Width", payload.optInt("width", 1280))
+                                val h = payload.optInt("Height", payload.optInt("height", 720))
+                                val fps = payload.optInt("TargetFps", payload.optInt("targetFps", 30))
+                                sendJson("session_ready", JSONObject().put("accepted", true))
+                                onSessionStarted(peerName, w, h, fps)
+                            }
+
+                            "session_stop" -> {
+                                approved = false
+                                onSessionStopped(payload.optString("reason", "Stopped by peer"))
+                            }
+
+                            "ping" -> sendJson("pong", JSONObject().put("echoTs", msg.optLong("ts")))
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            activeSockets.remove(socket)
+            try { socket.close() } catch (_: Exception) {}
+            if (approved) onSessionStopped("Peer disconnected")
+        }
+    }
+
+    private data class WsFrame(val opcode: Int, val payload: ByteArray)
+
+    private fun readWsFrame(input: DataInputStream): WsFrame? {
+        return try {
+            val b0 = input.readUnsignedByte()
+            val opcode = b0 and 0x0F
+            val b1 = input.readUnsignedByte()
+            val masked = (b1 and 0x80) != 0
+            var length = (b1 and 0x7F).toLong()
+            if (length == 126L) length = input.readUnsignedShort().toLong()
+            else if (length == 127L) length = input.readLong()
+            val maxAllowed = if (opcode == 0x2) 4 * 1024 * 1024L else 256 * 1024L
+            if (length < 0 || length > maxAllowed) throw IOException("Frame exceeds limit")
+            val mask = if (masked) ByteArray(4).also { input.readFully(it) } else null
+            val data = ByteArray(length.toInt())
+            input.readFully(data)
+            if (mask != null) {
+                for (i in data.indices) data[i] = (data[i].toInt() xor mask[i and 3].toInt()).toByte()
+            }
+            WsFrame(opcode, data)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeWsFrame(out: BufferedOutputStream, lock: Any, opcode: Int, payload: ByteArray) {
+        synchronized(lock) {
+            out.write(0x80 or opcode)
+            when {
+                payload.size < 126 -> out.write(payload.size)
+                payload.size <= 65535 -> {
+                    out.write(126)
+                    out.write((payload.size shr 8) and 0xFF)
+                    out.write(payload.size and 0xFF)
+                }
+                else -> {
+                    out.write(127)
+                    for (shift in 56 downTo 0 step 8) out.write(((payload.size.toLong() shr shift) and 0xFF).toInt())
+                }
+            }
+            out.write(payload)
+            out.flush()
+        }
+    }
+}

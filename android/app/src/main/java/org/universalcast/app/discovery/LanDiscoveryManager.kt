@@ -1,103 +1,166 @@
 package org.universalcast.app.discovery
 
 import android.content.Context
-import android.net.nsd.NsdManager
-import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
+import org.json.JSONArray
+import org.json.JSONObject
 import org.universalcast.app.model.DeviceAvailability
 import org.universalcast.app.model.DiscoveredDevice
 import org.universalcast.app.model.PairingMethod
 import org.universalcast.app.model.PlatformKind
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Offline-first mDNS / DNS-SD LAN discovery via Android NsdManager (US-02, US-13).
- * Service type matches docs/PROTOCOL.md: _universalcast._tcp.
+ * Offline-first LAN discovery speaking the EXACT same UDP port 48211 JSON beacon
+ * as Windows LanDiscoveryService.cs (US-02, US-13).
+ * Acquires a WifiManager.MulticastLock so Android Wi-Fi receives LAN broadcasts.
  */
 class LanDiscoveryManager(
     context: Context,
     private val selfDeviceId: String,
+    private val displayNameProvider: () -> String,
+    private val signalingPortProvider: () -> Int,
+    private val fingerprintPreview: String,
     private val onDevicesUpdated: (List<DiscoveredDevice>) -> Unit
 ) {
-    private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    private var multicastLock: WifiManager.MulticastLock? = null
     private val devices = ConcurrentHashMap<String, DiscoveredDevice>()
-    private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private val running = AtomicBoolean(false)
+    private var listenSocket: DatagramSocket? = null
+    private var listenThread: Thread? = null
+    private var broadcastThread: Thread? = null
 
     fun startDiscovery() {
-        stopDiscovery()
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(regType: String) {}
-            override fun onServiceFound(service: NsdServiceInfo) {
-                if (service.serviceType.contains("_universalcast._tcp")) {
-                    resolveService(service)
-                }
-            }
-            override fun onServiceLost(service: NsdServiceInfo) {
-                devices.values.firstOrNull { it.displayName == service.serviceName }?.let {
-                    devices[it.deviceId] = it.copy(availability = DeviceAvailability.OFFLINE)
-                    emit()
-                }
-            }
-            override fun onDiscoveryStopped(serviceType: String) {}
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
-        }
-        discoveryListener = listener
+        if (running.getAndSet(true)) return
+
         try {
-            nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+            multicastLock = wifiManager?.createMulticastLock("universalcast-lan")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (_: Exception) {}
+
+        listenThread = Thread({ listenLoop() }, "uc-lan-listen").apply { isDaemon = true; start() }
+        broadcastThread = Thread({ broadcastLoop() }, "uc-lan-beacon").apply { isDaemon = true; start() }
+    }
+
+    fun announceNow() {
+        Thread({ sendBeaconOnce() }, "uc-lan-announce").apply { isDaemon = true; start() }
+    }
+
+    fun getDevices(): List<DiscoveredDevice> {
+        val now = System.currentTimeMillis()
+        return devices.values
+            .map { if (now - it.lastSeenMs > 15_000L) it.copy(availability = DeviceAvailability.OFFLINE) else it }
+            .sortedBy { it.displayName.lowercase() }
+    }
+
+    private fun listenLoop() {
+        try {
+            val socket = DatagramSocket(null).apply {
+                reuseAddress = true
+                broadcast = true
+                bind(InetSocketAddress(BEACON_PORT))
+            }
+            listenSocket = socket
+            val buf = ByteArray(4096)
+            while (running.get()) {
+                val pkt = DatagramPacket(buf, buf.size)
+                socket.receive(pkt)
+                val text = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8)
+                val json = try { JSONObject(text) } catch (_: Exception) { continue }
+                if (json.optString("svc") != SERVICE_TYPE || json.optInt("v", 0) != 1) continue
+                val id = json.optString("id")
+                if (id.isBlank() || id == selfDeviceId) continue
+
+                val senderIp = pkt.address.hostAddress ?: continue
+                val port = json.optInt("port", 48210).takeIf { it in 1..65535 } ?: 48210
+                val name = json.optString("name", "Device").take(64)
+                val plat = when (json.optString("platform").lowercase()) {
+                    "windows" -> PlatformKind.WINDOWS
+                    "android" -> PlatformKind.ANDROID
+                    else -> PlatformKind.UNKNOWN
+                }
+                val fp = json.optString("fp")
+                devices[id] = DiscoveredDevice(
+                    deviceId = id,
+                    displayName = name,
+                    platform = plat,
+                    hostAddresses = listOf(senderIp),
+                    signalingPort = port,
+                    fingerprintPreview = fp,
+                    availability = DeviceAvailability.ONLINE,
+                    discoverySource = PairingMethod.LAN,
+                    lastSeenMs = System.currentTimeMillis()
+                )
+                onDevicesUpdated(getDevices())
+            }
         } catch (_: Exception) {
-            // Isolated/restricted network handled gracefully via Manual IP fallback
+            // Closed cleanly or blocked on restricted AP
         }
     }
 
-    private fun resolveService(service: NsdServiceInfo) {
+    private fun broadcastLoop() {
+        while (running.get()) {
+            sendBeaconOnce()
+            try { Thread.sleep(3000L) } catch (_: InterruptedException) { break }
+        }
+    }
+
+    private fun sendBeaconOnce() {
         try {
-            @Suppress("DEPRECATION")
-            nsdManager.resolveService(service, object : NsdManager.ResolveListener {
-                override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
-                override fun onServiceResolved(info: NsdServiceInfo) {
-                    val attrs = info.attributes
-                    val id = attrs["id"]?.decodeToString() ?: info.serviceName
-                    if (id == selfDeviceId) return
+            val payload = JSONObject()
+                .put("svc", SERVICE_TYPE)
+                .put("v", 1)
+                .put("id", selfDeviceId)
+                .put("name", displayNameProvider())
+                .put("platform", "Android")
+                .put("port", signalingPortProvider())
+                .put("fp", fingerprintPreview)
+                .put("caps", JSONArray().put("video"))
+                .put("avail", "Online")
+                .toString()
+                .toByteArray(Charsets.UTF_8)
 
-                    val name = attrs["name"]?.decodeToString() ?: info.serviceName
-                    val platRaw = attrs["platform"]?.decodeToString()?.lowercase()
-                    val platform = when (platRaw) {
-                        "windows" -> PlatformKind.WINDOWS
-                        "android" -> PlatformKind.ANDROID
-                        else -> PlatformKind.UNKNOWN
+            DatagramSocket().use { sock ->
+                sock.broadcast = true
+                // Directed subnet broadcast + global broadcast
+                val targets = mutableSetOf(InetAddress.getByName("255.255.255.255"))
+                NetworkInterface.getNetworkInterfaces()?.toList()?.forEach { ni ->
+                    if (!ni.isUp || ni.isLoopback) return@forEach
+                    ni.interfaceAddresses.forEach { ia ->
+                        if (ia.address is Inet4Address && ia.broadcast != null) {
+                            targets.add(ia.broadcast)
+                        }
                     }
-                    val fp = attrs["fp"]?.decodeToString().orEmpty()
-                    val host = info.host?.hostAddress ?: return
-
-                    devices[id] = DiscoveredDevice(
-                        deviceId = id,
-                        displayName = name.take(64),
-                        platform = platform,
-                        hostAddresses = listOf(host),
-                        signalingPort = info.port.takeIf { it in 1..65535 } ?: 48210,
-                        fingerprintPreview = fp,
-                        availability = DeviceAvailability.ONLINE,
-                        discoverySource = PairingMethod.LAN,
-                        lastSeenMs = System.currentTimeMillis()
-                    )
-                    emit()
                 }
-            })
+                for (target in targets) {
+                    try {
+                        sock.send(DatagramPacket(payload, payload.size, target, BEACON_PORT))
+                    } catch (_: Exception) {}
+                }
+            }
         } catch (_: Exception) {}
     }
 
     fun stopDiscovery() {
-        discoveryListener?.let {
-            try { nsdManager.stopServiceDiscovery(it) } catch (_: Exception) {}
-        }
-        discoveryListener = null
-    }
-
-    private fun emit() {
-        onDevicesUpdated(devices.values.sortedBy { it.displayName.lowercase() })
+        running.set(false)
+        try { listenSocket?.close() } catch (_: Exception) {}
+        listenSocket = null
+        try { multicastLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        multicastLock = null
     }
 
     companion object {
-        const val SERVICE_TYPE = "_universalcast._tcp."
+        const val SERVICE_TYPE = "_universalcast._tcp.local."
+        const val BEACON_PORT = 48211
     }
 }

@@ -68,9 +68,36 @@ public sealed class LanDiscoveryService : IAsyncDisposable
         _capabilities = capabilities ?? ["video", "audio"];
     }
 
+    private static bool IsVirtualOrTunnelInterface(NetworkInterface ni)
+    {
+        var name = ni.Name;
+        var desc = ni.Description;
+        string[] virtualTokens = ["vEthernet", "WSL", "Hyper-V", "VirtualBox", "VMware", "Docker", "Loopback", "Teredo", "isatap", "Bluetooth", "ZeroTier", "Tailscale", "Hamachi"];
+        foreach (var token in virtualTokens)
+        {
+            if (name.Contains(token, StringComparison.OrdinalIgnoreCase) ||
+                desc.Contains(token, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int InterfacePriority(LocalAddressInfo info)
+    {
+        if (info.IsIpv6) return 10;
+        if (info.InterfaceType.Equals("Wireless80211", StringComparison.OrdinalIgnoreCase)) return 0;
+        if (info.InterfaceType.Equals("Ethernet", StringComparison.OrdinalIgnoreCase) &&
+            !info.InterfaceName.Contains("vEthernet", StringComparison.OrdinalIgnoreCase) &&
+            !info.InterfaceName.Contains("WSL", StringComparison.OrdinalIgnoreCase)) return 1;
+        return 5;
+    }
+
     public static IReadOnlyList<LocalAddressInfo> GetLocalAddresses()
     {
-        var results = new List<LocalAddressInfo>();
+        var preferred = new List<LocalAddressInfo>();
+        var fallback = new List<LocalAddressInfo>();
         try
         {
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -82,6 +109,7 @@ public sealed class LanDiscoveryService : IAsyncDisposable
                     continue;
                 }
 
+                var isVirtual = IsVirtualOrTunnelInterface(ni);
                 var props = ni.GetIPProperties();
                 foreach (var ua in props.UnicastAddresses)
                 {
@@ -92,15 +120,16 @@ public sealed class LanDiscoveryService : IAsyncDisposable
                     if (addr.AddressFamily == AddressFamily.InterNetwork)
                     {
                         var bytes = addr.GetAddressBytes();
-                        // Skip APIPA 169.254.x.x if non-routable unless it's the only option
                         if (bytes[0] == 169 && bytes[1] == 254)
                             continue;
 
-                        results.Add(new LocalAddressInfo(ni.Name, addr.ToString(), ni.NetworkInterfaceType.ToString(), false));
+                        var entry = new LocalAddressInfo(ni.Name, addr.ToString(), ni.NetworkInterfaceType.ToString(), false);
+                        if (isVirtual) fallback.Add(entry);
+                        else preferred.Add(entry);
                     }
-                    else if (addr.AddressFamily == AddressFamily.InterNetworkV6)
+                    else if (addr.AddressFamily == AddressFamily.InterNetworkV6 && !isVirtual)
                     {
-                        results.Add(new LocalAddressInfo(ni.Name, addr.ToString(), ni.NetworkInterfaceType.ToString(), true));
+                        preferred.Add(new LocalAddressInfo(ni.Name, addr.ToString(), ni.NetworkInterfaceType.ToString(), true));
                     }
                 }
             }
@@ -110,7 +139,11 @@ public sealed class LanDiscoveryService : IAsyncDisposable
             // Return empty safely; caller displays ErrorCatalog.NoLocalNetwork()
         }
 
-        return results.OrderBy(a => a.IsIpv6).ThenBy(a => a.InterfaceName, StringComparer.OrdinalIgnoreCase).ToArray();
+        var chosen = preferred.Count > 0 ? preferred : fallback;
+        return chosen
+            .OrderBy(InterfacePriority)
+            .ThenBy(a => a.InterfaceName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     public void SetAvailability(DeviceAvailability availability) => _availability = availability;
@@ -166,6 +199,16 @@ public sealed class LanDiscoveryService : IAsyncDisposable
         var bytes = JsonSerializer.SerializeToUtf8Bytes(packet);
         using var sender = new UdpClient { EnableBroadcast = true };
 
+        // Send directed subnet broadcasts for every real active IPv4 adapter (fixes WSL/vEthernet routing!)
+        foreach (var target in GetDirectedBroadcastAddresses())
+        {
+            try
+            {
+                await sender.SendAsync(bytes, new IPEndPoint(target, beaconPort), cancellationToken).ConfigureAwait(false);
+            }
+            catch { }
+        }
+
         try
         {
             await sender.SendAsync(bytes, new IPEndPoint(IPAddress.Broadcast, beaconPort), cancellationToken).ConfigureAwait(false);
@@ -177,6 +220,43 @@ public sealed class LanDiscoveryService : IAsyncDisposable
             await sender.SendAsync(bytes, new IPEndPoint(MulticastGroup, beaconPort), cancellationToken).ConfigureAwait(false);
         }
         catch { /* Multicast blocked on AP */ }
+    }
+
+    private static IReadOnlyList<IPAddress> GetDirectedBroadcastAddresses()
+    {
+        var list = new List<IPAddress>();
+        try
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up ||
+                    ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                    ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel ||
+                    IsVirtualOrTunnelInterface(ni))
+                {
+                    continue;
+                }
+
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork || ua.IPv4Mask is null)
+                        continue;
+
+                    var ipBytes = ua.Address.GetAddressBytes();
+                    if (ipBytes[0] == 169 && ipBytes[1] == 254)
+                        continue;
+
+                    var maskBytes = ua.IPv4Mask.GetAddressBytes();
+                    var bcastBytes = new byte[4];
+                    for (var i = 0; i < 4; i++)
+                        bcastBytes[i] = (byte)(ipBytes[i] | ~maskBytes[i]);
+
+                    list.Add(new IPAddress(bcastBytes));
+                }
+            }
+        }
+        catch { }
+        return list;
     }
 
     public async Task RefreshAsync(int beaconPort = BeaconPort, CancellationToken cancellationToken = default)

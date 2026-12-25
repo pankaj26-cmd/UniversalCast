@@ -5,19 +5,29 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
+import org.universalcast.app.model.PairingMethod
+import org.universalcast.app.security.EncryptedVideoFrame
+import org.universalcast.app.security.SessionFrameCipher
+import org.universalcast.app.security.TrustStore
+import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * Local WebSocket signaling client matching Windows LocalSignalingServer (/ws/v1).
- * Never contacts any cloud endpoint or external relay (US-13).
+ * Full encrypted WebSocket signaling & media client matching Windows LocalSignalingServer (/ws/v1).
+ * Performs ECDSA P-256 identity auth, ECDH P-256 key agreement, and AES-256-GCM frame encryption.
  */
 class LocalSignalingClient(
-    private val deviceId: String,
+    private val trustStore: TrustStore,
     private val displayName: String,
-    private val onEvent: (type: String, payload: JSONObject) -> Unit,
+    private val onStatus: (String) -> Unit,
+    private val onPairApproved: () -> Unit,
+    private val onPairRejected: (String) -> Unit,
+    private val onSessionReady: () -> Unit,
+    private val onVideoFrameReceived: (EncryptedVideoFrame) -> Unit = {},
     private val onClosed: (reason: String) -> Unit
 ) {
     private val client = OkHttpClient.Builder()
@@ -27,38 +37,151 @@ class LocalSignalingClient(
         .build()
 
     private var webSocket: WebSocket? = null
+    private var frameCipher: SessionFrameCipher? = null
+    private var pendingMethod: PairingMethod = PairingMethod.MANUAL_IP
+    private var pendingQrToken: String? = null
+    private var pendingInviteCode: String? = null
+    var remotePeerName: String = "Receiver"
+        private set
+    val isConnected: Boolean get() = webSocket != null
 
-    fun connect(host: String, port: Int) {
+    fun connectAndPair(
+        host: String,
+        port: Int,
+        method: PairingMethod,
+        qrToken: String? = null,
+        inviteCode: String? = null
+    ) {
+        pendingMethod = method
+        pendingQrToken = qrToken
+        pendingInviteCode = inviteCode
+
         val formattedHost = if (host.contains(":") && !host.startsWith("[")) "[$host]" else host
         val request = Request.Builder()
             .url("ws://$formattedHost:$port/ws/v1")
             .build()
 
+        onStatus("Connecting to $host:$port...")
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                send(
+                    "hello",
+                    JSONObject()
+                        .put("deviceId", trustStore.deviceId)
+                        .put("name", displayName)
+                        .put("platform", "android")
+                        .put("publicKeySpki", trustStore.publicKeySpkiBase64)
+                        .put("fingerprint", trustStore.fingerprintHex)
+                        .put("protocolVersion", 1)
+                )
+            }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
-                try {
-                    val envelope = JSONObject(text)
-                    if (envelope.optInt("v", 0) != 1) return
-                    val type = envelope.optString("type")
-                    val payload = envelope.optJSONObject("payload") ?: JSONObject()
-                    onEvent(type, payload)
-                } catch (_: Exception) {
-                    // Ignore malformed incoming frame safely
+                val envelope = try { JSONObject(text) } catch (_: Exception) { return }
+                if (envelope.optInt("v", 0) != 1) return
+                val type = envelope.optString("type")
+                val payload = envelope.optJSONObject("payload") ?: JSONObject()
+
+                when (type) {
+                    "hello" -> {
+                        remotePeerName = payload.optString("name", "Receiver")
+                        onStatus("Connected to $remotePeerName — authenticating...")
+                    }
+                    "pair_challenge" -> {
+                        val challenge = payload.optString("challenge")
+                        val remoteEcdhPub = payload.optString("ecdhPub")
+                        val sig = trustStore.signUtf8Base64(challenge)
+
+                        var localEcdhPub = ""
+                        if (remoteEcdhPub.isNotBlank()) {
+                            val (kp, pubB64) = SessionFrameCipher.createEphemeralKeyPair()
+                            localEcdhPub = pubB64
+                            frameCipher = try {
+                                SessionFrameCipher.deriveFromEcdh(kp, remoteEcdhPub, challenge)
+                            } catch (_: Exception) { null }
+                        }
+
+                        val methodStr = when (pendingMethod) {
+                            PairingMethod.QR_CODE -> "QrCode"
+                            PairingMethod.INVITATION_CODE -> "InvitationCode"
+                            PairingMethod.BLUETOOTH -> "Bluetooth"
+                            PairingMethod.MANUAL_IP -> "ManualIp"
+                            PairingMethod.LAN -> "Lan"
+                        }
+                        onStatus("Waiting for $remotePeerName to approve pairing...")
+                        send(
+                            "pair_request",
+                            JSONObject()
+                                .put("method", methodStr)
+                                .put("signature", sig)
+                                .put("qrToken", pendingQrToken ?: JSONObject.NULL)
+                                .put("inviteCode", pendingInviteCode ?: JSONObject.NULL)
+                                .put("ecdhPub", localEcdhPub)
+                        )
+                    }
+                    "pair_decision" -> {
+                        if (payload.optBoolean("approved", false)) {
+                            onStatus("Approved by $remotePeerName — starting stream...")
+                            onPairApproved()
+                        } else {
+                            val reason = payload.optString("reason", "Rejected by receiver")
+                            onPairRejected(reason)
+                            disconnect()
+                        }
+                    }
+                    "session_ready" -> {
+                        if (payload.optBoolean("accepted", false)) {
+                            onSessionReady()
+                        }
+                    }
+                    "session_stop" -> {
+                        onClosed(payload.optString("reason", "Stopped by receiver"))
+                        disconnect()
+                    }
+                    "error" -> {
+                        val msg = payload.optString("message", payload.optString("title", "Signaling error"))
+                        onStatus("Error: $msg")
+                    }
                 }
             }
 
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                frameCipher?.decryptFrame(bytes.toByteArray())?.let(onVideoFrameReceived)
+            }
+
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                onClosed(t.message ?: "Connection failed")
+                onClosed(t.message ?: "Could not reach receiver")
+                this@LocalSignalingClient.webSocket = null
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 onClosed(reason.ifBlank { "Disconnected" })
+                this@LocalSignalingClient.webSocket = null
             }
         })
     }
 
+    fun startSession(width: Int = 1280, height: Int = 720, fps: Int = 20) {
+        send(
+            "session_start",
+            JSONObject()
+                .put("Width", width)
+                .put("Height", height)
+                .put("TargetFps", fps)
+                .put("AudioEnabled", false)
+                .put("VideoCodec", "JPEG-AESGCM")
+        )
+    }
+
+    fun sendEncryptedVideoFrame(jpegBytes: ByteArray, width: Int, height: Int): Boolean {
+        val cipher = frameCipher ?: return false
+        val ws = webSocket ?: return false
+        val encrypted = cipher.encryptFrame(jpegBytes, width, height, SessionFrameCipher.FLAG_JPEG_VIDEO)
+        return ws.send(encrypted.toByteString(0, encrypted.size))
+    }
+
     fun send(type: String, payload: JSONObject) {
-        val nonce = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+        val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val envelope = JSONObject()
             .put("v", 1)
             .put("type", type)
@@ -76,5 +199,6 @@ class LocalSignalingClient(
     fun disconnect() {
         webSocket?.close(1000, "Bye")
         webSocket = null
+        frameCipher = null
     }
 }

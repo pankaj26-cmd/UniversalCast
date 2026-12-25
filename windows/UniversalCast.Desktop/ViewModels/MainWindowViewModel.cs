@@ -29,18 +29,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private readonly DispatcherTimer _uiTimer;
 
     private LocalSignalingClient? _activeClient;
-    private WebRtcMediaSession? _senderWebRtc;
-    private WebRtcMediaSession? _receiverWebRtc;
     private CancellationTokenSource? _streamLoopCts;
     private CancellationTokenSource? _connectCts;
     private TaskCompletionSource<PairingDecision>? _pendingApprovalTcs;
     private DateTimeOffset _qrExpiresAtUtc;
     private DateTimeOffset _inviteExpiresAtUtc;
     private DateTimeOffset? _sessionStartedUtc;
+    private DateTimeOffset _lastRxWindowUtc = DateTimeOffset.UtcNow;
+    private long _rxWindowFrames;
+    private long _rxWindowBytes;
+    private int _rxFrameBusy;
 
     [ObservableProperty] private string _selectedTab = "Dashboard";
     [ObservableProperty] private string _deviceName = string.Empty;
     [ObservableProperty] private string _fingerprintPreview = string.Empty;
+    [ObservableProperty] private string _primaryEndpointText = string.Empty;
     [ObservableProperty] private string _networkSummary = "Checking local network...";
     [ObservableProperty] private string _bluetoothSummary = "Checking Bluetooth...";
     [ObservableProperty] private string _captureSummary = string.Empty;
@@ -50,7 +53,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _errorBannerMessage = string.Empty;
     [ObservableProperty] private string _errorBannerGuidance = string.Empty;
 
-    // Navigation booleans for clean XAML bindings
     public bool IsDashboardTab => SelectedTab == "Dashboard";
     public bool IsCastTab => SelectedTab == "Cast";
     public bool IsReceiveTab => SelectedTab == "Receive";
@@ -70,6 +72,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private bool _isCasting;
     [ObservableProperty] private string _activeSessionLabel = "No active session";
     [ObservableProperty] private string _activeStatsText = "Resolution: — | FPS: — | Bitrate: — | Duration: 00:00";
+    [ObservableProperty] private Bitmap? _senderPreviewBitmap;
+    [ObservableProperty] private bool _hasSenderPreview;
 
     // Receive Mode
     [ObservableProperty] private bool _isReceiving;
@@ -108,7 +112,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     public ObservableCollection<string> LogLines { get; } = [];
 
     public IReadOnlyList<string> ResolutionOptions { get; } = ["1280x720", "1920x1080"];
-    public IReadOnlyList<int> FpsOptions { get; } = [30, 60];
+    public IReadOnlyList<int> FpsOptions { get; } = [15, 24, 30];
     public IReadOnlyList<PairingMethod> PairingMethodOptions { get; } =
         [PairingMethod.Lan, PairingMethod.Bluetooth, PairingMethod.QrCode, PairingMethod.InvitationCode, PairingMethod.ManualIp];
 
@@ -160,23 +164,74 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         _signalingServer.SessionStartRequested += (peer, cfg) =>
         {
-            _ = HandleReceiverSessionStartAsync(peer, cfg);
+            Dispatcher.UIThread.Post(() =>
+            {
+                _sessionStartedUtc = DateTimeOffset.UtcNow;
+                _lastRxWindowUtc = DateTimeOffset.UtcNow;
+                _rxWindowFrames = 0;
+                _rxWindowBytes = 0;
+                ReceiverStatusText = $"LIVE encrypted stream from {peer.PeerDisplayName} ({cfg.Width}×{cfg.Height} @ {cfg.TargetFps} FPS)";
+                ActiveSessionLabel = $"Receiving LIVE from {peer.PeerDisplayName} (AES-256-GCM)";
+                StatusMessage = $"Receiving live encrypted video from {peer.PeerDisplayName}";
+                SelectedTab = "Receive";
+            });
         };
 
-        _signalingServer.SdpOrIceReceived += (peer, type, payloadJson) =>
+        _signalingServer.VideoFrameReceived += (_, frame) =>
         {
-            _ = HandleReceiverSdpOrIceAsync(peer, type, payloadJson);
+            if (frame.Flags != SessionFrameCipher.FlagJpegVideo)
+                return;
+
+            _rxWindowFrames++;
+            _rxWindowBytes += frame.Payload.Length;
+            var now = DateTimeOffset.UtcNow;
+            var elapsed = (now - _lastRxWindowUtc).TotalSeconds;
+            if (elapsed >= 1.0)
+            {
+                var fps = _rxWindowFrames / elapsed;
+                var kbps = (_rxWindowBytes * 8.0 / 1000.0) / elapsed;
+                var dur = _sessionStartedUtc is { } s ? now - s : TimeSpan.Zero;
+                _rxWindowFrames = 0;
+                _rxWindowBytes = 0;
+                _lastRxWindowUtc = now;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    ActiveStatsText = $"Resolution: {frame.Width}×{frame.Height} | FPS: {fps:0.0} | Bitrate: {kbps:0} kbps | Duration: {dur:mm\\:ss}";
+                });
+            }
+
+            if (Interlocked.Exchange(ref _rxFrameBusy, 1) == 1)
+                return;
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                try
+                {
+                    using var ms = new MemoryStream(frame.Payload);
+                    var bmp = new Bitmap(ms);
+                    var old = ReceivedFrameBitmap;
+                    ReceivedFrameBitmap = bmp;
+                    HasReceivedFrame = true;
+                    old?.Dispose();
+                }
+                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref _rxFrameBusy, 0);
+                }
+            });
         };
 
-        _signalingServer.SessionStopped += (peer, reason) =>
+        _signalingServer.SessionStopped += (_, reason) =>
         {
-            _ = DisposeReceiverWebRtcAsync();
             Dispatcher.UIThread.Post(() =>
             {
                 _sessionStartedUtc = null;
                 HasReceivedFrame = false;
+                var old = ReceivedFrameBitmap;
                 ReceivedFrameBitmap = null;
-                ReceiverStatusText = IsReceiving ? $"Listening on port {_signalingServer.ListeningPort} — session ended ({reason})" : "Server stopped";
+                old?.Dispose();
+                ReceiverStatusText = IsReceiving ? $"Listening on {PrimaryEndpointText} — session ended ({reason})" : "Server stopped";
                 ActiveSessionLabel = "No active session";
                 StatusMessage = $"Session ended: {reason}";
             });
@@ -186,7 +241,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             Dispatcher.UIThread.Post(() =>
             {
-                ActiveStatsText = $"Resolution: {stats.ResolutionLabel} | FPS: {stats.ActualFps:0.0} | Bitrate: {stats.BitrateKbps:0} kbps | RTT: {stats.RttMs:0} ms";
+                ActiveStatsText = $"Resolution: {stats.ResolutionLabel} | FPS: {stats.ActualFps:0.0} | Bitrate: {stats.BitrateKbps:0} kbps | Duration: {stats.Duration:mm\\:ss}";
             });
         };
 
@@ -201,8 +256,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         RefreshEnvironment();
         ReloadTrustedDevices();
+        // Start discovery AND receiver listener automatically so this PC is immediately reachable
         _discovery.Start();
-        _logger.Info("App", $"UniversalCast initialized ({DeviceName}, fp={_identity.FingerprintPreview})");
+        StartReceiveServerInternal(navigateToReceive: false);
+        _logger.Info("App", $"UniversalCast ready ({DeviceName}, endpoint={PrimaryEndpointText}, fp={_identity.FingerprintPreview})");
     }
 
     partial void OnSelectedTabChanged(string value)
@@ -212,12 +269,34 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         OnPropertyChanged(nameof(IsReceiveTab));
         OnPropertyChanged(nameof(IsSettingsTab));
         OnPropertyChanged(nameof(IsDiagnosticsTab));
+
+        if (value == "Receive" && !IsReceiving)
+            StartReceiveServerInternal(navigateToReceive: false);
+    }
+
+    partial void OnSelectedPeerChanged(DiscoveredDevice? value)
+    {
+        if (value is not null && !string.IsNullOrWhiteSpace(value.PrimaryHost))
+        {
+            ManualIpInput = $"{value.PrimaryHost}:{value.SignalingPort}";
+            StatusMessage = $"Selected {value.DisplayName} ({ManualIpInput})";
+        }
     }
 
     [RelayCommand] private void Navigate(string tab) => SelectedTab = tab;
 
+    [RelayCommand] private void DismissError() => IsErrorBannerVisible = false;
+
     [RelayCommand]
-    private void DismissError() => IsErrorBannerVisible = false;
+    private void SelectPeerAndCast(DiscoveredDevice? device)
+    {
+        var peer = device ?? SelectedPeer;
+        if (peer is null)
+            return;
+        SelectedPeer = peer;
+        ManualIpInput = $"{peer.PrimaryHost}:{peer.SignalingPort}";
+        SelectedTab = "Cast";
+    }
 
     [RelayCommand]
     private async Task RefreshDiscoveryAsync()
@@ -229,15 +308,42 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         if (LocalAddresses.Count == 0)
             ShowError(ErrorCatalog.NoLocalNetwork());
         else if (DiscoveredDevices.Count == 0)
-            StatusMessage = "Scanning LAN — no other UniversalCast devices found yet. Try Manual IP, QR, or Invitation Code.";
+            StatusMessage = $"Scanning LAN from {PrimaryEndpointText} — no other devices found yet. Use IP/QR/Code on both devices.";
         else
             StatusMessage = $"Found {DiscoveredDevices.Count} local device(s)";
     }
 
     [RelayCommand]
-    private void StartReceiveMode()
+    private void PreviewLocalCapture()
     {
-        SelectedTab = "Receive";
+        if (_captureSource is not WindowsScreenCaptureSource winCap)
+            return;
+
+        var dims = SelectedResolution.Split('x');
+        var frame = winCap.CaptureFrameJpeg(SelectedCaptureSource?.SourceId, int.Parse(dims[0]), int.Parse(dims[1]), 65L);
+        if (frame is null)
+        {
+            ShowError(ErrorCatalog.CapturePermissionDenied("Windows"));
+            return;
+        }
+
+        using var ms = new MemoryStream(frame.Value.JpegBytes);
+        var bmp = new Bitmap(ms);
+        var old = SenderPreviewBitmap;
+        SenderPreviewBitmap = bmp;
+        HasSenderPreview = true;
+        old?.Dispose();
+        StatusMessage = $"Screen capture OK ({frame.Value.Width}×{frame.Value.Height}, {frame.Value.JpegBytes.Length / 1024} KB JPEG)";
+    }
+
+    [RelayCommand]
+    private void StartReceiveMode() => StartReceiveServerInternal(navigateToReceive: true);
+
+    private void StartReceiveServerInternal(bool navigateToReceive)
+    {
+        if (navigateToReceive)
+            SelectedTab = "Receive";
+
         if (IsReceiving)
             return;
 
@@ -245,18 +351,29 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             DismissError();
             var settings = _store.LoadSettings();
-            _signalingServer.Start(port: settings.SignalingPort);
+            try
+            {
+                _signalingServer.Start(port: settings.SignalingPort);
+            }
+            catch (System.Net.Sockets.SocketException)
+            {
+                // Port already taken (e.g., testing 2 instances on one PC) -> bind ephemeral port!
+                _signalingServer.Start(port: 0);
+                _logger.Warn("Signaling", $"Port {settings.SignalingPort} busy; using port {_signalingServer.ListeningPort}");
+            }
+
             SignalingPort = _signalingServer.ListeningPort;
             IsReceiving = true;
-            ReceiverStatusText = $"Listening on port {SignalingPort} (/ws/v1) — waiting for peer approval";
+            RefreshEnvironment();
+            ReceiverStatusText = $"Listening on {PrimaryEndpointText} — ready for Windows & Android connections";
             RegenerateQr();
             RegenerateInviteCode();
-            StatusMessage = $"Receive mode active on local port {SignalingPort}";
+            StatusMessage = $"Receiver ready at {PrimaryEndpointText}";
         }
         catch (Exception ex)
         {
             ShowError(new ErrorInfo("SERVER_START_FAILED", "Could not start receiver", ex.Message,
-                "Check whether another instance is using the configured signaling port, or change it in Settings."));
+                "Check Windows Firewall or change the signaling port in Settings."));
         }
     }
 
@@ -266,12 +383,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         if (!IsReceiving)
             return;
 
-        await DisposeReceiverWebRtcAsync();
         await _signalingServer.StopActiveSessionsAsync();
         await _signalingServer.DisposeAsync();
         IsReceiving = false;
         HasReceivedFrame = false;
+        var old = ReceivedFrameBitmap;
         ReceivedFrameBitmap = null;
+        old?.Dispose();
         _sessionStartedUtc = null;
         ReceiverStatusText = "Server stopped";
         QrCountdownText = "Not active";
@@ -286,85 +404,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     {
         IsVideoFullscreenFit = !IsVideoFullscreenFit;
         VideoStretchMode = IsVideoFullscreenFit ? Avalonia.Media.Stretch.Uniform : Avalonia.Media.Stretch.UniformToFill;
-    }
-
-    private async Task HandleReceiverSessionStartAsync(SignalingPeerContext peer, StreamConfig cfg)
-    {
-        await DisposeReceiverWebRtcAsync();
-        var rtc = new WebRtcMediaSession(_logger);
-        _receiverWebRtc = rtc;
-
-        rtc.IceCandidateGenerated += candJson =>
-        {
-            _ = _signalingServer.SendAsync(peer, SignalingTypes.IceCandidate, System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(candJson));
-        };
-
-        rtc.FrameReceived += frame =>
-        {
-            if (frame.Flags != ReassembledFrame.FlagJpegVideo)
-                return;
-            Dispatcher.UIThread.Post(() =>
-            {
-                try
-                {
-                    using var ms = new MemoryStream(frame.Payload);
-                    var bmp = new Bitmap(ms);
-                    var old = ReceivedFrameBitmap;
-                    ReceivedFrameBitmap = bmp;
-                    HasReceivedFrame = true;
-                    old?.Dispose();
-                }
-                catch { }
-            });
-        };
-
-        rtc.StatsUpdated += stats =>
-        {
-            Dispatcher.UIThread.Post(() =>
-            {
-                ActiveStatsText = $"Resolution: {stats.ResolutionLabel} | FPS: {stats.ActualFps:0.0} | Bitrate: {stats.BitrateKbps:0} kbps | Duration: {stats.Duration:mm\\:ss}";
-            });
-        };
-
-        Dispatcher.UIThread.Post(() =>
-        {
-            _sessionStartedUtc = DateTimeOffset.UtcNow;
-            ReceiverStatusText = $"Encrypted WebRTC stream from {peer.PeerDisplayName} ({cfg.Width}×{cfg.Height} @ {cfg.TargetFps} FPS)";
-            ActiveSessionLabel = $"Receiving from {peer.PeerDisplayName} (DTLS Encrypted)";
-            StatusMessage = $"Authorized WebRTC session with {peer.PeerDisplayName}";
-        });
-    }
-
-    private async Task HandleReceiverSdpOrIceAsync(SignalingPeerContext peer, string type, string payloadJson)
-    {
-        if (_receiverWebRtc is null)
-            return;
-
-        try
-        {
-            if (type == SignalingTypes.SdpOffer)
-            {
-                var answerJson = await _receiverWebRtc.HandleOfferAndCreateAnswerSdpJsonAsync(payloadJson);
-                await _signalingServer.SendAsync(peer, SignalingTypes.SdpAnswer, System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(answerJson));
-            }
-            else if (type == SignalingTypes.IceCandidate)
-            {
-                _receiverWebRtc.AddIceCandidateJson(payloadJson);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.Warn("WebRTC", $"Receiver negotiation error: {ex.Message}");
-        }
-    }
-
-    private async Task DisposeReceiverWebRtcAsync()
-    {
-        if (_receiverWebRtc is not null)
-        {
-            await _receiverWebRtc.DisposeAsync();
-            _receiverWebRtc = null;
-        }
     }
 
     [RelayCommand]
@@ -391,7 +430,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         using var ms = new MemoryStream(pngBytes);
         QrCodeBitmap = new Bitmap(ms);
         UpdateCountdownsAndDuration();
-        _logger.Info("Pairing", "Generated fresh single-use QR pairing code");
+        _logger.Info("Pairing", $"Generated fresh QR code for {hosts[0]}:{port}");
     }
 
     [RelayCommand]
@@ -402,7 +441,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         ActiveInviteCode = issue.DisplayCode;
         _inviteExpiresAtUtc = issue.ExpiresAtUtc;
         UpdateCountdownsAndDuration();
-        // Never log the plaintext invitation code!
         _logger.Info("Pairing", "Generated fresh single-use invitation code");
     }
 
@@ -449,8 +487,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         var port = 48210;
         var method = PairingMethod.Lan;
         string? qrToken = null;
-        string? inviteCode = null;
+        string? inviteCode = string.IsNullOrWhiteSpace(InviteCodeInput) ? null : InviteCodeInput.Trim();
 
+        // 1. QR URI pasted
         if (!string.IsNullOrWhiteSpace(QrUriInput))
         {
             var qrParsed = QrPairingService.ParseUri(QrUriInput);
@@ -464,6 +503,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             qrToken = qrParsed.Payload.Token;
             method = PairingMethod.QrCode;
         }
+        // 2. Manual IP entered (optionally with Invitation Code)
         else if (!string.IsNullOrWhiteSpace(ManualIpInput))
         {
             var parsed = ManualIpValidator.Parse(ManualIpInput);
@@ -474,15 +514,30 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             }
             host = parsed.Host;
             port = parsed.Port;
-            method = !string.IsNullOrWhiteSpace(InviteCodeInput) ? PairingMethod.InvitationCode : PairingMethod.ManualIp;
-            inviteCode = string.IsNullOrWhiteSpace(InviteCodeInput) ? null : InviteCodeInput.Trim();
+            method = inviteCode is not null ? PairingMethod.InvitationCode : PairingMethod.ManualIp;
         }
+        // 3. Discovered LAN peer selected
         else if (SelectedPeer is not null)
         {
             host = SelectedPeer.PrimaryHost;
             port = SelectedPeer.SignalingPort;
-            method = !string.IsNullOrWhiteSpace(InviteCodeInput) ? PairingMethod.InvitationCode : SelectedPeer.DiscoverySource;
-            inviteCode = string.IsNullOrWhiteSpace(InviteCodeInput) ? null : InviteCodeInput.Trim();
+            method = inviteCode is not null ? PairingMethod.InvitationCode : SelectedPeer.DiscoverySource;
+        }
+        // 4. Invitation Code only -> auto-lookup across discovered LAN peers!
+        else if (inviteCode is not null)
+        {
+            if (!InvitationCodeService.IsValidFormat(inviteCode))
+            {
+                ShowError(ErrorCatalog.InviteInvalid());
+                return;
+            }
+            var foundPeer = await TryLocateReceiverByInviteCodeAsync(inviteCode);
+            if (foundPeer is not null)
+            {
+                IsCasting = true;
+                return;
+            }
+            return;
         }
         else
         {
@@ -496,21 +551,60 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             return;
         }
 
+        await ConnectAndStreamToEndpointAsync(host, port, method, qrToken, inviteCode);
+    }
+
+    private async Task<DiscoveredDevice?> TryLocateReceiverByInviteCodeAsync(string inviteCode)
+    {
+        await _discovery.RefreshAsync();
+        var candidates = _discovery.Registry.GetDevices()
+            .Where(d => d.Availability == DeviceAvailability.Online && !string.IsNullOrWhiteSpace(d.PrimaryHost))
+            .ToArray();
+
+        if (candidates.Length == 0)
+        {
+            ShowError(ErrorCatalog.ReceiverNotLocatedForCode());
+            return null;
+        }
+
+        StatusMessage = $"Searching {candidates.Length} local device(s) for invitation code...";
+        foreach (var candidate in candidates)
+        {
+            var ok = await ConnectAndStreamToEndpointAsync(candidate.PrimaryHost, candidate.SignalingPort, PairingMethod.InvitationCode, null, inviteCode, suppressFailureBanner: true);
+            if (ok) return candidate;
+        }
+
+        ShowError(ErrorCatalog.ReceiverNotLocatedForCode());
+        return null;
+    }
+
+    private async Task<bool> ConnectAndStreamToEndpointAsync(
+        string host,
+        int port,
+        PairingMethod method,
+        string? qrToken,
+        string? inviteCode,
+        bool suppressFailureBanner = false)
+    {
         _connectCts = new CancellationTokenSource();
         IsConnecting = true;
-        StatusMessage = $"Checking reachability for {host}:{port}...";
+        StatusMessage = $"Connecting to {host}:{port}...";
 
         try
         {
             var probe = await ManualIpValidator.ProbeTcpAsync(host, port, TimeSpan.FromSeconds(4), _connectCts.Token);
             if (!probe.IsReachable)
             {
-                ShowError(probe.Error ?? ErrorCatalog.EndpointUnreachable(host, port));
-                return;
+                if (!suppressFailureBanner)
+                    ShowError(probe.Error ?? ErrorCatalog.EndpointUnreachable(host, port));
+                return false;
             }
 
             _activeClient = new LocalSignalingClient(_identity, DeviceName, _logger);
-            _activeClient.ErrorReceived += err => Dispatcher.UIThread.Post(() => ShowError(err));
+            _activeClient.ErrorReceived += err => Dispatcher.UIThread.Post(() =>
+            {
+                if (!suppressFailureBanner) ShowError(err);
+            });
             _activeClient.SessionStopped += reason => Dispatcher.UIThread.Post(() =>
             {
                 IsCasting = false;
@@ -525,9 +619,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             var decision = await _activeClient.RequestPairingAsync(method, qrToken, inviteCode, _connectCts.Token);
             if (!decision.Approved)
             {
-                ShowError(decision.Error ?? ErrorCatalog.PairingRejected(decision.Reason));
+                if (!suppressFailureBanner)
+                    ShowError(decision.Error ?? ErrorCatalog.PairingRejected(decision.Reason));
                 await CleanupClientAsync();
-                return;
+                return false;
             }
 
             var dims = SelectedResolution.Split('x');
@@ -544,72 +639,104 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             var started = await _activeClient.StartSessionAsync(config, _connectCts.Token);
             if (!started)
             {
-                ShowError(ErrorCatalog.UnauthenticatedSession());
+                if (!suppressFailureBanner)
+                    ShowError(ErrorCatalog.UnauthenticatedSession());
                 await CleanupClientAsync();
-                return;
+                return false;
             }
 
-            // Start real encrypted WebRTC DTLS-SCTP media session
-            _senderWebRtc = new WebRtcMediaSession(_logger);
-            _senderWebRtc.IceCandidateGenerated += candJson =>
+            if (!_activeClient.HasFrameCipher)
             {
-                if (_activeClient is not null)
-                    _ = _activeClient.SendAsync(SignalingTypes.IceCandidate, System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(candJson));
-            };
-            _senderWebRtc.StatsUpdated += stats =>
-            {
-                Dispatcher.UIThread.Post(() =>
-                {
-                    ActiveStatsText = $"Resolution: {stats.ResolutionLabel} | FPS: {stats.ActualFps:0.0} | Bitrate: {stats.BitrateKbps:0} kbps | Duration: {stats.Duration:mm\\:ss}";
-                });
-                if (_activeClient is not null)
-                    _ = _activeClient.SendStatsAsync(stats);
-            };
-            _activeClient.SdpOrIceReceived += (type, payloadJson) =>
-            {
-                if (_senderWebRtc is null) return;
-                if (type == SignalingTypes.SdpAnswer)
-                    _senderWebRtc.ApplyAnswerSdpJson(payloadJson);
-                else if (type == SignalingTypes.IceCandidate)
-                    _senderWebRtc.AddIceCandidateJson(payloadJson);
-            };
-
-            var offerJson = await _senderWebRtc.CreateOfferSdpJsonAsync();
-            await _activeClient.SendAsync(SignalingTypes.SdpOffer, System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(offerJson), _connectCts.Token);
-
-            var opened = await _senderWebRtc.WaitForChannelOpenAsync(TimeSpan.FromSeconds(10), _connectCts.Token);
-            if (!opened)
-            {
-                ShowError(ErrorCatalog.EndpointUnreachable(host, port));
+                if (!suppressFailureBanner)
+                    ShowError(ErrorCatalog.MalformedSignaling("Peer did not negotiate AES-256-GCM session encryption."));
                 await CleanupClientAsync();
-                return;
+                return false;
             }
 
             IsCasting = true;
             _sessionStartedUtc = DateTimeOffset.UtcNow;
-            ActiveSessionLabel = $"Casting LIVE (DTLS Encrypted) to {peer.DisplayName} ({config.Width}×{config.Height} @ {config.TargetFps} FPS)";
-            StatusMessage = "Live encrypted screen mirroring active over local LAN";
+            ActiveSessionLabel = $"Casting LIVE (AES-256-GCM) to {peer.DisplayName} ({config.Width}×{config.Height} @ {config.TargetFps} FPS)";
+            StatusMessage = $"Live encrypted screen casting active → {peer.DisplayName}";
 
             _streamLoopCts = new CancellationTokenSource();
             var winCap = _captureSource as WindowsScreenCaptureSource;
             _ = Task.Run(() => RunScreenStreamLoopAsync(winCap, config, _streamLoopCts.Token));
+            return true;
         }
         catch (OperationCanceledException)
         {
             StatusMessage = "Connection attempt cancelled";
             await CleanupClientAsync();
+            return false;
         }
         catch (Exception ex)
         {
-            ShowError(ErrorCatalog.EndpointUnreachable(host, port));
+            if (!suppressFailureBanner)
+                ShowError(ErrorCatalog.EndpointUnreachable(host, port));
             _logger.Warn("Cast", $"Connection failed: {ex.Message}");
             await CleanupClientAsync();
+            return false;
         }
         finally
         {
             IsConnecting = false;
             _connectCts?.Dispose();
             _connectCts = null;
+        }
+    }
+
+    private async Task RunScreenStreamLoopAsync(WindowsScreenCaptureSource? capturer, StreamConfig config, CancellationToken token)
+    {
+        if (capturer is null)
+            return;
+
+        var frameDelayMs = Math.Max(33, 1000 / Math.Clamp(config.TargetFps, 10, 30));
+        var quality = 58L;
+        var windowStart = DateTimeOffset.UtcNow;
+        long windowFrames = 0;
+        long windowBytes = 0;
+
+        while (!token.IsCancellationRequested && _activeClient is not null && _activeClient.IsConnected)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var frame = capturer.CaptureFrameJpeg(config.CaptureSourceId, config.Width, config.Height, quality);
+            if (frame is not null)
+            {
+                var ok = await _activeClient.SendEncryptedVideoFrameAsync(frame.Value.JpegBytes, frame.Value.Width, frame.Value.Height, token);
+                if (!ok) break;
+
+                windowFrames++;
+                windowBytes += frame.Value.JpegBytes.Length;
+
+                var now = DateTimeOffset.UtcNow;
+                var elapsed = (now - windowStart).TotalSeconds;
+                if (elapsed >= 1.0)
+                {
+                    var fps = windowFrames / elapsed;
+                    var kbps = (windowBytes * 8.0 / 1000.0) / elapsed;
+                    var dur = _sessionStartedUtc is { } s ? now - s : TimeSpan.Zero;
+                    windowFrames = 0;
+                    windowBytes = 0;
+                    windowStart = now;
+
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        ActiveStatsText = $"Resolution: {frame.Value.Width}×{frame.Value.Height} | FPS: {fps:0.0} | Bitrate: {kbps:0} kbps | Duration: {dur:mm\\:ss}";
+                    });
+                }
+
+                if (sw.ElapsedMilliseconds > frameDelayMs * 1.4 && quality > 38)
+                    quality -= 4;
+                else if (sw.ElapsedMilliseconds < frameDelayMs * 0.6 && quality < 72)
+                    quality += 2;
+            }
+
+            var wait = frameDelayMs - (int)sw.ElapsedMilliseconds;
+            if (wait > 0)
+            {
+                try { await Task.Delay(wait, token); }
+                catch (OperationCanceledException) { break; }
+            }
         }
     }
 
@@ -705,9 +832,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         foreach (var addr in LanDiscoveryService.GetLocalAddresses())
             LocalAddresses.Add(addr);
 
-        NetworkSummary = LocalAddresses.Count > 0
-            ? $"LAN Ready ({LocalAddresses.First().IpAddress})"
-            : "No Local LAN IP";
+        var primaryIp = LocalAddresses.FirstOrDefault(a => !a.IsIpv6)?.IpAddress;
+        var activePort = IsReceiving ? _signalingServer.ListeningPort : SignalingPort;
+        PrimaryEndpointText = primaryIp is not null ? $"{primaryIp}:{activePort}" : $"127.0.0.1:{activePort}";
+        NetworkSummary = primaryIp is not null ? $"Wi-Fi/LAN: {primaryIp}:{activePort}" : "No Local LAN IP";
 
         var bt = _bluetoothProvider.GetStatus();
         BluetoothSummary = bt.IsEnabled ? "Bluetooth Ready" : (bt.IsSupported ? "Bluetooth Off" : "Bluetooth Unavailable");
@@ -755,41 +883,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             var left = _inviteExpiresAtUtc - now;
             InviteCountdownText = left > TimeSpan.Zero ? $"Expires in {(int)left.TotalSeconds}s" : "Expired — regenerate";
         }
-        if (_sessionStartedUtc is { } started && (IsCasting || (IsReceiving && ActiveSessionLabel != "No active session")))
-        {
-            var elapsed = now - started;
-            ActiveStatsText = $"Mode: {(IsCasting ? "Sender" : "Receiver")} | Duration: {elapsed:mm\\:ss} | Protocol: v1 (offline LAN)";
-        }
-    }
-
-    private async Task RunScreenStreamLoopAsync(WindowsScreenCaptureSource? capturer, StreamConfig config, CancellationToken token)
-    {
-        if (capturer is null)
-            return;
-
-        var frameDelayMs = Math.Max(16, 1000 / Math.Clamp(config.TargetFps, 10, 60));
-        var quality = 62L;
-        while (!token.IsCancellationRequested && _senderWebRtc is not null && _senderWebRtc.IsDataChannelOpen)
-        {
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var frame = capturer.CaptureFrameJpeg(config.CaptureSourceId, config.Width, config.Height, quality);
-            if (frame is not null)
-            {
-                _senderWebRtc.TrySendVideoFrame(frame.Value.JpegBytes, frame.Value.Width, frame.Value.Height);
-                // Simple adaptive quality based on capture+send frame budget (US-10)
-                if (sw.ElapsedMilliseconds > frameDelayMs * 1.4 && quality > 40)
-                    quality -= 4;
-                else if (sw.ElapsedMilliseconds < frameDelayMs * 0.6 && quality < 78)
-                    quality += 2;
-            }
-
-            var wait = frameDelayMs - (int)sw.ElapsedMilliseconds;
-            if (wait > 0)
-            {
-                try { await Task.Delay(wait, token); }
-                catch (OperationCanceledException) { break; }
-            }
-        }
     }
 
     private async Task CleanupClientAsync()
@@ -799,11 +892,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             await _streamLoopCts.CancelAsync();
             _streamLoopCts.Dispose();
             _streamLoopCts = null;
-        }
-        if (_senderWebRtc is not null)
-        {
-            await _senderWebRtc.DisposeAsync();
-            _senderWebRtc = null;
         }
         if (_activeClient is not null)
         {
@@ -816,7 +904,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     {
         _uiTimer.Stop();
         await CleanupClientAsync();
-        await DisposeReceiverWebRtcAsync();
         await _signalingServer.DisposeAsync();
         await _discovery.DisposeAsync();
         _identity.Dispose();
