@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/windows/">
+    <Project Path="windows/UniversalCast.Core.Tests/UniversalCast.Core.Tests.csproj" />
+    <Project Path="windows/UniversalCast.Core/UniversalCast.Core.csproj" />
+    <Project Path="windows/UniversalCast.Desktop/UniversalCast.Desktop.csproj" />
+    <Project Path="windows/UniversalCast.Platform.Windows/UniversalCast.Platform.Windows.csproj" />
+  </Folder>
+</Solution>

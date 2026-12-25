@@ -1,0 +1,222 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace UniversalCast.Core.Models;
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum PlatformKind
+{
+    Windows,
+    Android,
+    Unknown
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum PairingMethod
+{
+    Lan,
+    Bluetooth,
+    QrCode,
+    InvitationCode,
+    ManualIp
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum DeviceAvailability
+{
+    Online,
+    Busy,
+    Offline
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum SessionState
+{
+    Idle,
+    Discovering,
+    PairingPending,
+    AwaitingApproval,
+    Negotiating,
+    Streaming,
+    Reconnecting,
+    Error
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum SessionRole
+{
+    None,
+    Sender,
+    Receiver
+}
+
+public sealed record DiscoveredDevice
+{
+    public required string DeviceId { get; init; }
+    public required string DisplayName { get; init; }
+    public PlatformKind Platform { get; init; } = PlatformKind.Unknown;
+    public IReadOnlyList<string> HostAddresses { get; init; } = [];
+    public int SignalingPort { get; init; } = 48210;
+    public string FingerprintPreview { get; init; } = string.Empty;
+    public IReadOnlyList<string> Capabilities { get; init; } = [];
+    public DeviceAvailability Availability { get; init; } = DeviceAvailability.Online;
+    public PairingMethod DiscoverySource { get; init; } = PairingMethod.Lan;
+    public DateTimeOffset LastSeenUtc { get; init; } = DateTimeOffset.UtcNow;
+
+    public string PrimaryHost => HostAddresses.Count > 0 ? HostAddresses[0] : string.Empty;
+}
+
+public sealed record TrustedDevice
+{
+    public required string DeviceId { get; init; }
+    public required string DisplayName { get; init; }
+    public PlatformKind Platform { get; init; } = PlatformKind.Unknown;
+    public required string PublicKeySpkiBase64 { get; init; }
+    public required string FingerprintHex { get; init; }
+    public PairingMethod PairedVia { get; init; }
+    public DateTimeOffset PairedAtUtc { get; init; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset LastConnectedUtc { get; init; } = DateTimeOffset.UtcNow;
+}
+
+public sealed record StreamConfig
+{
+    public int Width { get; init; } = 1280;
+    public int Height { get; init; } = 720;
+    public int TargetFps { get; init; } = 30;
+    public int MaxBitrateKbps { get; init; } = 4000;
+    public bool AudioEnabled { get; init; } = false;
+    public string VideoCodec { get; init; } = "VP8";
+    public string? CaptureSourceId { get; init; }
+    public string CaptureSourceName { get; init; } = "Primary Display";
+
+    public static StreamConfig Baseline720p => new() { Width = 1280, Height = 720, TargetFps = 30, MaxBitrateKbps = 4000 };
+    public static StreamConfig FullHd1080p => new() { Width = 1920, Height = 1080, TargetFps = 30, MaxBitrateKbps = 8000 };
+}
+
+public sealed record SessionStats
+{
+    public int ActualWidth { get; init; }
+    public int ActualHeight { get; init; }
+    public double ActualFps { get; init; }
+    public double BitrateKbps { get; init; }
+    public double RttMs { get; init; }
+    public long FramesTransferred { get; init; }
+    public TimeSpan Duration { get; init; }
+    public string ResolutionLabel => ActualWidth > 0 && ActualHeight > 0 ? $"{ActualWidth}×{ActualHeight}" : "—";
+}
+
+public sealed record CaptureSourceInfo(
+    string SourceId,
+    string DisplayName,
+    bool IsPrimary,
+    bool IsWindow,
+    int Width,
+    int Height,
+    bool IsSupported = true);
+
+public sealed record BluetoothStatus(
+    bool IsSupported,
+    bool IsEnabled,
+    bool HasPermission,
+    string StatusMessage);
+
+public sealed record LocalAddressInfo(
+    string InterfaceName,
+    string IpAddress,
+    string InterfaceType,
+    bool IsIpv6);
+
+public sealed record AppSettings
+{
+    public string DeviceName { get; init; } = Environment.MachineName;
+    public int SignalingPort { get; init; } = 48210;
+    public PairingMethod PreferredPairingMethod { get; init; } = PairingMethod.Lan;
+    public int DefaultWidth { get; init; } = 1280;
+    public int DefaultHeight { get; init; } = 720;
+    public int DefaultFps { get; init; } = 30;
+    public bool DefaultAudioEnabled { get; init; } = false;
+    public int PairingCodeTimeoutSeconds { get; init; } = 120;
+    public bool RequireApprovalForUnknownDevices { get; init; } = true;
+    public bool AutoAcceptTrustedDevices { get; init; } = false;
+    public int MaxReconnectAttempts { get; init; } = 3;
+
+    public static AppSettings CreateSafeDefaults(string? deviceName = null) => new()
+    {
+        DeviceName = string.IsNullOrWhiteSpace(deviceName) ? Environment.MachineName : deviceName.Trim(),
+        SignalingPort = 48210,
+        PreferredPairingMethod = PairingMethod.Lan,
+        DefaultWidth = 1280,
+        DefaultHeight = 720,
+        DefaultFps = 30,
+        DefaultAudioEnabled = false,
+        PairingCodeTimeoutSeconds = 120,
+        RequireApprovalForUnknownDevices = true,
+        AutoAcceptTrustedDevices = false,
+        MaxReconnectAttempts = 3
+    };
+}
+
+public sealed record PairingRequestInfo
+{
+    public required string RequestId { get; init; }
+    public required string PeerDeviceId { get; init; }
+    public required string PeerDisplayName { get; init; }
+    public PlatformKind PeerPlatform { get; init; } = PlatformKind.Unknown;
+    public required string PeerFingerprintHex { get; init; }
+    public required string PeerPublicKeySpkiBase64 { get; init; }
+    public PairingMethod Method { get; init; }
+    public bool IsPreviouslyTrusted { get; init; }
+    public DateTimeOffset RequestedAtUtc { get; init; } = DateTimeOffset.UtcNow;
+}
+
+public sealed record PairingDecision(
+    bool Approved,
+    bool RememberAsTrusted,
+    string Reason = "");
+
+public sealed record ErrorInfo(
+    string Code,
+    string Title,
+    string Message,
+    string Guidance,
+    bool Retryable = true);
+
+public sealed record SignalingMessage
+{
+    [JsonPropertyName("v")]
+    public int Version { get; init; } = 1;
+
+    [JsonPropertyName("type")]
+    public required string Type { get; init; }
+
+    [JsonPropertyName("id")]
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
+
+    [JsonPropertyName("ts")]
+    public long TimestampMs { get; init; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    [JsonPropertyName("nonce")]
+    public string Nonce { get; init; } = string.Empty;
+
+    [JsonPropertyName("payload")]
+    public JsonElement Payload { get; init; }
+}
+
+public static class SignalingTypes
+{
+    public const string Hello = "hello";
+    public const string PairRequest = "pair_request";
+    public const string PairChallenge = "pair_challenge";
+    public const string PairDecision = "pair_decision";
+    public const string PairRevoke = "pair_revoke";
+    public const string SessionStart = "session_start";
+    public const string SessionReady = "session_ready";
+    public const string SessionStop = "session_stop";
+    public const string SdpOffer = "sdp_offer";
+    public const string SdpAnswer = "sdp_answer";
+    public const string IceCandidate = "ice_candidate";
+    public const string StatsReport = "stats_report";
+    public const string Ping = "ping";
+    public const string Pong = "pong";
+    public const string Error = "error";
+}
