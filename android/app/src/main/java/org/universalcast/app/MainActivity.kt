@@ -7,7 +7,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
+import android.view.KeyEvent
+import org.universalcast.app.diagnostics.SafeFileLogger
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -83,6 +86,21 @@ class MainActivity : ComponentActivity() {
         val trustStore = TrustStore(this)
         val settingsRepo = SettingsRepository(this)
         val btManager = BluetoothDiscoveryManager(this)
+        val fileLogger = SafeFileLogger(this)
+        fileLogger.info("App", "UniversalCast v${UpdateChecker.CURRENT_VERSION} started (log: ${fileLogger.currentLogPath})")
+
+        fun dispatchAndroidMediaKey(action: String) {
+            val code = when (action.lowercase()) {
+                "play_pause", "play", "pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+                "prev", "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                else -> return
+            }
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+            fileLogger.info("Media", "Dispatched media key: $action")
+        }
 
         // Single-use QR token & invitation code state on receiver side
         var activeQrToken = ""
@@ -148,10 +166,11 @@ class MainActivity : ComponentActivity() {
 
             fun startInAppUpdate(upd: UpdateInfo) {
                 if (isDownloadingUpdate) return
+                // STRICT in-app only — NEVER route the user out to GitHub browser!
                 if (upd.androidAssetUrl.isBlank()) {
-                    if (upd.releaseUrl.isNotBlank()) {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.releaseUrl)))
-                    }
+                    updateCheckStatus = "In-app update unavailable: no .apk asset attached on release v${upd.latestVersion} yet."
+                    statusMessage = updateCheckStatus
+                    fileLogger.warn("Updates", updateCheckStatus)
                     return
                 }
                 isDownloadingUpdate = true
@@ -169,16 +188,14 @@ class MainActivity : ComponentActivity() {
                         runOnUiThread {
                             isDownloadingUpdate = false
                             if (apkFile != null) {
-                                updateCheckStatus = "Launching installer for v${upd.latestVersion}..."
+                                updateCheckStatus = "Installing v${upd.latestVersion} in-app..."
                                 val ok = UpdateChecker.installDownloadedApk(this@MainActivity, apkFile)
                                 if (!ok) {
-                                    updateCheckStatus = "Enable 'Install unknown apps' for UniversalCast and tap again."
+                                    updateCheckStatus = "Enable 'Install unknown apps' for UniversalCast, then tap Install again."
                                 }
                             } else {
-                                updateCheckStatus = "In-app download failed. Opening release page..."
-                                if (upd.releaseUrl.isNotBlank()) {
-                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.releaseUrl)))
-                                }
+                                updateCheckStatus = "In-app download failed. Check connection and retry."
+                                fileLogger.error("Updates", "APK download failed for v${upd.latestVersion}")
                             }
                         }
                     }
@@ -215,9 +232,12 @@ class MainActivity : ComponentActivity() {
                     val svcIntent = Intent(this@MainActivity, ScreenCaptureService::class.java)
                         .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                         .putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
+                        .putExtra(ScreenCaptureService.EXTRA_NATIVE_RES, settings.preserveNativeResolution)
                     ContextCompat.startForegroundService(this@MainActivity, svcIntent)
                     isCasting = true
-                    statusMessage = "CASTING LIVE (AES-256-GCM encrypted)!"
+                    val resMode = if (settings.preserveNativeResolution) "NATIVE 1:1" else "1280p"
+                    statusMessage = "CASTING LIVE ($resMode · AES-256-GCM)!"
+                    fileLogger.info("Cast", statusMessage)
                 } else {
                     statusMessage = "Screen capture permission denied."
                     stopCasting()
@@ -266,6 +286,13 @@ class MainActivity : ComponentActivity() {
                             lastEndpoint = Triple(host, port, signalingClient?.remotePeerName ?: "$host:$port")
                             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                             mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                        }
+                    },
+                    onRemoteMediaControl = { action ->
+                        if (settings.allowRemoteMediaControl) {
+                            runOnUiThread { dispatchAndroidMediaKey(action) }
+                        } else {
+                            fileLogger.warn("Security", "Blocked remote media control (disabled in Settings)")
                         }
                     },
                     onClosed = { reason ->
@@ -458,9 +485,17 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onDiagnostic = { diag ->
+                        fileLogger.info("Server", diag)
                         runOnUiThread {
                             statusMessage = diag
                             rxSessionText = diag
+                        }
+                    },
+                    onRemoteMediaControl = { action ->
+                        if (settings.allowRemoteMediaControl) {
+                            runOnUiThread { dispatchAndroidMediaKey(action) }
+                        } else {
+                            fileLogger.warn("Security", "Blocked remote media control (disabled in Settings)")
                         }
                     }
                 )
@@ -739,6 +774,38 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 "Settings" -> {
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text("Quality, Remote Control & Hub", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("Full Native Mobile Resolution (1:1)", fontSize = 12.sp, color = primaryTextColor)
+                                                    Switch(checked = settings.preserveNativeResolution, onCheckedChange = {
+                                                        val next = settings.copy(preserveNativeResolution = it); settingsRepo.save(next); settings = next
+                                                    })
+                                                }
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("Allow Receiver Media Play/Pause", fontSize = 12.sp, color = primaryTextColor)
+                                                    Switch(checked = settings.allowRemoteMediaControl, onCheckedChange = {
+                                                        val next = settings.copy(allowRemoteMediaControl = it); settingsRepo.save(next); settings = next
+                                                    })
+                                                }
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("Allow Remote Device Control (opt-in)", fontSize = 12.sp, color = primaryTextColor)
+                                                    Switch(checked = settings.allowRemoteDeviceControl, onCheckedChange = {
+                                                        val next = settings.copy(allowRemoteDeviceControl = it); settingsRepo.save(next); settings = next
+                                                    })
+                                                }
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("Enable Hub Server Mode", fontSize = 12.sp, color = primaryTextColor)
+                                                    Switch(checked = settings.hubServerModeEnabled, onCheckedChange = {
+                                                        val next = settings.copy(hubServerModeEnabled = it); settingsRepo.save(next); settings = next
+                                                    })
+                                                }
+                                                Text("Log file: ${fileLogger.currentLogPath}", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = Color(0xFF94A3B8))
+                                            }
+                                        }
+                                    }
                                     item {
                                         Card(modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

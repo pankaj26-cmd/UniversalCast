@@ -12,14 +12,19 @@ enum class AppUiTheme(val label: String) {
 data class AndroidAppSettings(
     val deviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}",
     val signalingPort: Int = 48210,
-    val defaultWidth: Int = 1280,
-    val defaultHeight: Int = 720,
+    val defaultWidth: Int = 1920,
+    val defaultHeight: Int = 1080,
     val defaultFps: Int = 30,
     val audioEnabled: Boolean = false,
     val pairingTimeoutSeconds: Int = 120,
     val requireApprovalForUnknown: Boolean = true,
     val autoAcceptTrusted: Boolean = false,
-    val uiTheme: AppUiTheme = AppUiTheme.SPATIAL_GLASS
+    val uiTheme: AppUiTheme = AppUiTheme.SPATIAL_GLASS,
+    val preserveNativeResolution: Boolean = true,
+    val allowRemoteMediaControl: Boolean = false,
+    val allowRemoteDeviceControl: Boolean = false,
+    val hubServerModeEnabled: Boolean = false,
+    val remoteRelayUrl: String = ""
 )
 
 /**
@@ -38,7 +43,12 @@ class SettingsRepository(context: Context) {
         pairingTimeoutSeconds = prefs.getInt("pairing_timeout", 120).coerceIn(30, 600),
         requireApprovalForUnknown = prefs.getBoolean("require_approval", true),
         autoAcceptTrusted = prefs.getBoolean("auto_accept_trusted", false),
-        uiTheme = runCatching { AppUiTheme.valueOf(prefs.getString("ui_theme", AppUiTheme.SPATIAL_GLASS.name)!!) }.getOrDefault(AppUiTheme.SPATIAL_GLASS)
+        uiTheme = runCatching { AppUiTheme.valueOf(prefs.getString("ui_theme", AppUiTheme.SPATIAL_GLASS.name)!!) }.getOrDefault(AppUiTheme.SPATIAL_GLASS),
+        preserveNativeResolution = prefs.getBoolean("preserve_native_res", true),
+        allowRemoteMediaControl = prefs.getBoolean("allow_media_ctrl", false),
+        allowRemoteDeviceControl = prefs.getBoolean("allow_device_ctrl", false),
+        hubServerModeEnabled = prefs.getBoolean("hub_server_mode", false),
+        remoteRelayUrl = prefs.getString("remote_relay_url", "") ?: ""
     )
 
     fun save(settings: AndroidAppSettings): Result<Unit> {
@@ -59,6 +69,11 @@ class SettingsRepository(context: Context) {
             .putBoolean("require_approval", settings.requireApprovalForUnknown)
             .putBoolean("auto_accept_trusted", settings.autoAcceptTrusted)
             .putString("ui_theme", settings.uiTheme.name)
+            .putBoolean("preserve_native_res", settings.preserveNativeResolution)
+            .putBoolean("allow_media_ctrl", settings.allowRemoteMediaControl)
+            .putBoolean("allow_device_ctrl", settings.allowRemoteDeviceControl)
+            .putBoolean("hub_server_mode", settings.hubServerModeEnabled)
+            .putString("remote_relay_url", settings.remoteRelayUrl.trim())
             .apply()
         return Result.success(Unit)
     }

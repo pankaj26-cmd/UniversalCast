@@ -60,6 +60,12 @@ public sealed class LocalSignalingClient : IAsyncDisposable
 
     public async Task<PeerHelloInfo> ConnectAsync(string host, int port, CancellationToken cancellationToken = default)
     {
+        var formattedHost = host.Contains(':') && !host.StartsWith('[') ? $"[{host}]" : host;
+        return await ConnectUriAsync(new Uri($"ws://{formattedHost}:{port}{LocalSignalingServer.PathPrefix}"), cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<PeerHelloInfo> ConnectUriAsync(Uri endpointUri, CancellationToken cancellationToken = default)
+    {
         _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _ws = new ClientWebSocket();
         _ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
@@ -68,10 +74,7 @@ public sealed class LocalSignalingClient : IAsyncDisposable
         _challengeTcs = new TaskCompletionSource<(string, string?)>(TaskCreationOptions.RunContinuationsAsynchronously);
         _lastError = null;
 
-        var formattedHost = host.Contains(':') && !host.StartsWith('[') ? $"[{host}]" : host;
-        var uri = new Uri($"ws://{formattedHost}:{port}{LocalSignalingServer.PathPrefix}");
-
-        await _ws.ConnectAsync(uri, cancellationToken).ConfigureAwait(false);
+        await _ws.ConnectAsync(endpointUri, cancellationToken).ConfigureAwait(false);
         _receiveTask = Task.Run(() => ReceiveLoopAsync(_cts.Token), _cts.Token);
 
         await SendAsync(SignalingTypes.Hello, new
@@ -165,6 +168,15 @@ public sealed class LocalSignalingClient : IAsyncDisposable
 
     public Task StopSessionAsync(string reason = "Stopped by sender", CancellationToken cancellationToken = default)
         => SendAsync(SignalingTypes.SessionStop, new { reason }, cancellationToken);
+
+    public Task SendRemoteMediaControlAsync(string action, CancellationToken cancellationToken = default)
+        => SendAsync(SignalingTypes.RemoteMediaControl, new { action }, cancellationToken);
+
+    public Task SendRemoteInputAsync(string kind, double nx, double ny, string? key = null, CancellationToken cancellationToken = default)
+        => SendAsync(SignalingTypes.RemoteInput, new { kind, nx, ny, key }, cancellationToken);
+
+    public Task JoinHubRoomAsync(string roomId, CancellationToken cancellationToken = default)
+        => SendAsync(SignalingTypes.HubJoinRoom, new { roomId }, cancellationToken);
 
     public Task SendStatsAsync(SessionStats stats, CancellationToken cancellationToken = default)
         => SendAsync(SignalingTypes.StatsReport, stats, cancellationToken);

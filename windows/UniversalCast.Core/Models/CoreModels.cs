@@ -148,21 +148,31 @@ public sealed record AppSettings
     public bool AutoAcceptTrustedDevices { get; init; } = false;
     public int MaxReconnectAttempts { get; init; } = 3;
     public AppTheme SelectedTheme { get; init; } = AppTheme.SpatialGlass;
+    public bool HubServerModeEnabled { get; init; } = false;
+    public string RemoteRelayUrl { get; init; } = string.Empty;
+    public bool AllowRemoteMediaControl { get; init; } = false;
+    public bool AllowRemoteDeviceControl { get; init; } = false;
+    public bool PreserveNativeResolution { get; init; } = true;
 
     public static AppSettings CreateSafeDefaults(string? deviceName = null) => new()
     {
         DeviceName = string.IsNullOrWhiteSpace(deviceName) ? Environment.MachineName : deviceName.Trim(),
         SignalingPort = 48210,
         PreferredPairingMethod = PairingMethod.Lan,
-        DefaultWidth = 1280,
-        DefaultHeight = 720,
+        DefaultWidth = 1920,
+        DefaultHeight = 1080,
         DefaultFps = 30,
         DefaultAudioEnabled = false,
         PairingCodeTimeoutSeconds = 120,
         RequireApprovalForUnknownDevices = true,
         AutoAcceptTrustedDevices = false,
         MaxReconnectAttempts = 3,
-        SelectedTheme = AppTheme.SpatialGlass
+        SelectedTheme = AppTheme.SpatialGlass,
+        HubServerModeEnabled = false,
+        RemoteRelayUrl = string.Empty,
+        AllowRemoteMediaControl = false,
+        AllowRemoteDeviceControl = false,
+        PreserveNativeResolution = true
     };
 }
 
@@ -229,4 +239,8 @@ public static class SignalingTypes
     public const string Ping = "ping";
     public const string Pong = "pong";
     public const string Error = "error";
+    public const string HubJoinRoom = "hub_join_room";
+    public const string HubPeerList = "hub_peer_list";
+    public const string RemoteMediaControl = "remote_media_control";
+    public const string RemoteInput = "remote_input";
 }

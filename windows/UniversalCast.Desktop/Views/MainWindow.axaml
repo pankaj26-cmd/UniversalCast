@@ -257,7 +257,7 @@
                                             <Border Background="#020617" CornerRadius="8" MinHeight="260" BorderBrush="#334155" BorderThickness="1">
                                                 <Grid>
                                                     <TextBlock Text="Waiting for approved encrypted video stream..." Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasReceivedFrame}" />
-                                                    <Image Source="{Binding ReceivedFrameBitmap}" Stretch="{Binding VideoStretchMode}" IsVisible="{Binding HasReceivedFrame}" MaxHeight="420" DoubleTapped="OnVideoDoubleTapped" />
+                                                    <Image Source="{Binding ReceivedFrameBitmap}" RenderOptions.BitmapInterpolationMode="HighQuality" Stretch="{Binding VideoStretchMode}" IsVisible="{Binding HasReceivedFrame}" MaxHeight="420" DoubleTapped="OnVideoDoubleTapped" />
                                                 </Grid>
                                             </Border>
                                             <TextBlock Text="{Binding ActiveSessionLabel}" Foreground="#4ADE80" />
@@ -320,6 +320,14 @@
                                     </Grid>
                                     <CheckBox Content="Always require explicit approval for unknown devices" IsChecked="{Binding SettingsRequireApproval}" />
                                     <CheckBox Content="Auto-accept previously trusted devices (matching ECDSA fingerprint)" IsChecked="{Binding SettingsAutoAcceptTrusted}" />
+                                    <CheckBox Content="Enable Hub Server Mode (anyone connecting can cast &amp; receive via rooms)" IsChecked="{Binding SettingsHubServerMode}" />
+                                    <CheckBox Content="Preserve full native sender resolution (zero downscaling)" IsChecked="{Binding SettingsPreserveNativeRes}" />
+                                    <CheckBox Content="Allow receiver to Play/Pause media on this PC" IsChecked="{Binding SettingsAllowMediaControl}" />
+                                    <CheckBox Content="Allow receiver to control mouse/keyboard on this PC (explicit opt-in)" IsChecked="{Binding SettingsAllowRemoteControl}" />
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="Any-Network Relay Server URL (optional ws:// or wss:// for cross-network)" FontSize="12" Foreground="#94A3B8" />
+                                        <TextBox Text="{Binding SettingsRemoteRelayUrl}" Watermark="wss://your-hub.example.com/ws/v1" />
+                                    </StackPanel>
                                     <StackPanel Orientation="Horizontal" Spacing="12">
                                         <Button Classes="primary" Content="Save Settings" Command="{Binding SaveSettingsCommand}" />
                                         <Button Content="Restore Safe Defaults" Command="{Binding RestoreDefaultSettingsCommand}" />
@@ -368,12 +376,16 @@
 
                         <!-- DIAGNOSTICS VIEW (US-20) -->
                         <StackPanel IsVisible="{Binding IsDiagnosticsTab}" Spacing="16">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock Text="Diagnostics &amp; Safe Logs" FontSize="22" FontWeight="Bold" Foreground="White" VerticalAlignment="Center" />
-                                <Button Grid.Column="1" Content="Clear Logs" Command="{Binding ClearLogsCommand}" />
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                <TextBlock Text="Diagnostics &amp; Safe Logs" FontSize="22" FontWeight="Bold" Foreground="{Binding ThemeText}" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Content="Open Logs Folder" Command="{Binding OpenLogsFolderCommand}" />
+                                <Button Grid.Column="2" Content="Clear Logs" Command="{Binding ClearLogsCommand}" />
                             </Grid>
                             <Border Classes="card">
-                                <TextBlock Text="Pairing codes, QR tokens, nonces, signatures, and screen data are automatically redacted from all logs." FontSize="12" Foreground="#4ADE80" />
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Pairing codes, QR tokens, nonces, signatures, and screen data are automatically redacted from all logs." FontSize="12" Foreground="#4ADE80" />
+                                    <TextBlock Text="{Binding LogFilePathText}" FontFamily="Consolas" FontSize="11" Foreground="#94A3B8" />
+                                </StackPanel>
                             </Border>
                             <Border Classes="card">
                                 <ListBox ItemsSource="{Binding LogLines}" Background="#0F172A" Height="420" FontFamily="Consolas" FontSize="12" />
@@ -396,7 +408,7 @@
         <Grid Grid.RowSpan="3" IsVisible="{Binding IsReceiverFullScreen}" Background="Black">
             <TextBlock Text="Waiting for approved encrypted video stream..." Foreground="#94A3B8" FontSize="16"
                        HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasReceivedFrame}" />
-            <Image Source="{Binding ReceivedFrameBitmap}" Stretch="{Binding VideoStretchMode}"
+            <Image Source="{Binding ReceivedFrameBitmap}" RenderOptions.BitmapInterpolationMode="HighQuality" Stretch="{Binding VideoStretchMode}"
                    IsVisible="{Binding HasReceivedFrame}"
                    HorizontalAlignment="Center" VerticalAlignment="Center"
                    DoubleTapped="OnVideoDoubleTapped" />
@@ -404,6 +416,9 @@
                     HorizontalAlignment="Right" VerticalAlignment="Top" BorderBrush="#334155" BorderThickness="1">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <TextBlock Text="{Binding ActiveStatsText}" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <Button Content="⏮" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="8,4" />
+                    <Button Content="⏯" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" />
+                    <Button Content="⏭" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="8,4" />
                     <Button Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" Padding="10,4" />
                     <Button Classes="primary" Content="Exit Full Screen (Esc)" Command="{Binding ExitReceiverFullScreenCommand}" Padding="10,4" />
                     <Button Classes="danger" Content="Stop" Command="{Binding StopReceiveModeCommand}" Padding="10,4" />

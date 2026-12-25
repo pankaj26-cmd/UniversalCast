@@ -35,6 +35,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private bool _isDownloadingUpdate;
 
     private LocalSignalingClient? _activeClient;
+    private SignalingPeerContext? _activeRxPeer;
     private CancellationTokenSource? _streamLoopCts;
     private CancellationTokenSource? _connectCts;
     private TaskCompletionSource<PairingDecision>? _pendingApprovalTcs;
@@ -124,6 +125,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private int _settingsTimeoutSeconds = 120;
     [ObservableProperty] private bool _settingsRequireApproval = true;
     [ObservableProperty] private bool _settingsAutoAcceptTrusted;
+    [ObservableProperty] private bool _settingsHubServerMode;
+    [ObservableProperty] private string _settingsRemoteRelayUrl = string.Empty;
+    [ObservableProperty] private bool _settingsAllowMediaControl;
+    [ObservableProperty] private bool _settingsAllowRemoteControl;
+    [ObservableProperty] private bool _settingsPreserveNativeRes = true;
+    [ObservableProperty] private string _logFilePathText = string.Empty;
     [ObservableProperty] private AppTheme _settingsSelectedTheme = AppTheme.SpatialGlass;
     [ObservableProperty] private string _settingsFeedback = string.Empty;
 
@@ -200,6 +207,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         _signalingServer.SessionStartRequested += (peer, cfg) =>
         {
+            _activeRxPeer = peer;
             Dispatcher.UIThread.Post(() =>
             {
                 _sessionStartedUtc = DateTimeOffset.UtcNow;
@@ -282,6 +290,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             });
         };
 
+        _signalingServer.RemoteMediaControlRequested += (_, action) =>
+        {
+            if (WindowsRemoteControl.ExecuteMediaAction(action))
+                _logger.Info("RemoteControl", $"Executed media action: {action}");
+        };
+
+        _signalingServer.RemoteInputRequested += (_, payload) =>
+        {
+            WindowsRemoteControl.ExecuteRemoteInput(payload);
+        };
+
         _signalingServer.SecurityAlert += err =>
         {
             Dispatcher.UIThread.Post(() => ShowError(err));
@@ -296,6 +315,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         // Start discovery AND receiver listener automatically so this PC is immediately reachable
         _discovery.Start();
         StartReceiveServerInternal(navigateToReceive: false);
+        LogFilePathText = $"Parallel log file: {_logger.CurrentLogFilePath}";
         _ = CheckForUpdatesAsync();
         _ = RunLaunchSplashAsync();
         _logger.Info("App", $"UniversalCast v{UpdateChecker.CurrentAppVersion} ready ({DeviceName}, endpoint={PrimaryEndpointText}, fp={_identity.FingerprintPreview})");
@@ -340,13 +360,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         if (string.IsNullOrWhiteSpace(_updateWindowsAssetUrl))
         {
-            OpenExternalUrl(string.IsNullOrWhiteSpace(_updateReleaseUrl) ? GitHubReleasesUrl : _updateReleaseUrl);
+            // Stay STRICTLY in-app — never route the user out to GitHub!
+            UpdateBannerText = "No .exe installer attached on this GitHub Release yet (in-app update only).";
+            UpdateCheckStatus = "In-app download unavailable: latest GitHub Release has no .exe asset uploaded yet.";
+            _logger.Warn("Updates", "Skipped external redirect because release has no .exe asset.");
             return;
         }
 
         _isDownloadingUpdate = true;
         UpdateBannerText = "Downloading update inside app... 0%";
-        UpdateCheckStatus = "Downloading update... 0%";
+        UpdateCheckStatus = "Downloading update inside app... 0%";
         var tempExe = Path.Combine(Path.GetTempPath(), $"UniversalCast-update-{Guid.NewGuid():N}.exe");
         var downloaded = await _updateChecker.DownloadFileWithProgressAsync(
             _updateWindowsAssetUrl,
@@ -354,14 +377,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             pct => Dispatcher.UIThread.Post(() =>
             {
                 UpdateBannerText = $"Downloading update inside app... {pct}%";
-                UpdateCheckStatus = $"Downloading update... {pct}%";
+                UpdateCheckStatus = $"Downloading update inside app... {pct}%";
             }));
 
         _isDownloadingUpdate = false;
         if (downloaded is null)
         {
-            UpdateCheckStatus = "In-app download failed — opening release page fallback.";
-            OpenExternalUrl(string.IsNullOrWhiteSpace(_updateReleaseUrl) ? GitHubReleasesUrl : _updateReleaseUrl);
+            UpdateBannerText = "In-app download failed — check internet and retry.";
+            UpdateCheckStatus = "In-app download failed. Stayed in app (no browser redirect).";
             return;
         }
 
@@ -374,6 +397,36 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             UpdateCheckStatus = $"Downloaded update to {downloaded} — run it to finish updating.";
         }
+    }
+
+    [RelayCommand]
+    private async Task SendReceiverMediaActionAsync(string action)
+    {
+        if (_activeRxPeer is not null)
+        {
+            await _signalingServer.SendAsync(_activeRxPeer, SignalingTypes.RemoteMediaControl, new { action });
+            StatusMessage = $"Sent media control: {action}";
+        }
+        else if (_activeClient is not null && _activeClient.IsConnected)
+        {
+            await _activeClient.SendRemoteMediaControlAsync(action);
+            StatusMessage = $"Sent media control: {action}";
+        }
+    }
+
+    [RelayCommand]
+    private void OpenLogsFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(_logger.LogDirectory);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = _logger.LogDirectory,
+                UseShellExecute = true
+            });
+        }
+        catch { }
     }
 
     private static void OpenExternalUrl(string url)
@@ -1050,7 +1103,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             PairingCodeTimeoutSeconds = SettingsTimeoutSeconds,
             RequireApprovalForUnknownDevices = SettingsRequireApproval,
             AutoAcceptTrustedDevices = SettingsAutoAcceptTrusted,
-            SelectedTheme = SettingsSelectedTheme
+            SelectedTheme = SettingsSelectedTheme,
+            HubServerModeEnabled = SettingsHubServerMode,
+            RemoteRelayUrl = SettingsRemoteRelayUrl,
+            AllowRemoteMediaControl = SettingsAllowMediaControl,
+            AllowRemoteDeviceControl = SettingsAllowRemoteControl,
+            PreserveNativeResolution = SettingsPreserveNativeRes
         };
 
         var (ok, err) = LocalSettingsStore.ValidateSettings(candidate);
@@ -1101,6 +1159,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         SettingsTimeoutSeconds = s.PairingCodeTimeoutSeconds;
         SettingsRequireApproval = s.RequireApprovalForUnknownDevices;
         SettingsAutoAcceptTrusted = s.AutoAcceptTrustedDevices;
+        SettingsHubServerMode = s.HubServerModeEnabled;
+        SettingsRemoteRelayUrl = s.RemoteRelayUrl;
+        SettingsAllowMediaControl = s.AllowRemoteMediaControl;
+        SettingsAllowRemoteControl = s.AllowRemoteDeviceControl;
+        SettingsPreserveNativeRes = s.PreserveNativeResolution;
         SettingsSelectedTheme = s.SelectedTheme;
         ApplyThemePalette(s.SelectedTheme);
         AudioEnabled = s.DefaultAudioEnabled;

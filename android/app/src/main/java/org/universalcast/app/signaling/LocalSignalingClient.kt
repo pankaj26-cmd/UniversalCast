@@ -28,6 +28,7 @@ class LocalSignalingClient(
     private val onPairRejected: (String) -> Unit,
     private val onSessionReady: () -> Unit,
     private val onVideoFrameReceived: (EncryptedVideoFrame) -> Unit = {},
+    private val onRemoteMediaControl: (String) -> Unit = {},
     private val onClosed: (reason: String) -> Unit
 ) {
     private val client = OkHttpClient.Builder()
@@ -138,6 +139,10 @@ class LocalSignalingClient(
                         onClosed(payload.optString("reason", "Stopped by receiver"))
                         disconnect()
                     }
+                    "remote_media_control" -> {
+                        val action = payload.optString("action")
+                        if (action.isNotBlank()) onRemoteMediaControl(action)
+                    }
                     "error" -> {
                         val msg = payload.optString("message", payload.optString("title", "Signaling error"))
                         onPairRejected(msg)
@@ -190,6 +195,14 @@ class LocalSignalingClient(
             .put("nonce", Base64.getEncoder().encodeToString(nonce))
             .put("payload", payload)
         webSocket?.send(envelope.toString())
+    }
+
+    fun sendRemoteMediaControl(action: String) {
+        send("remote_media_control", JSONObject().put("action", action))
+    }
+
+    fun sendRemoteTap(nx: Double, ny: Double) {
+        send("remote_input", JSONObject().put("kind", "tap").put("nx", nx).put("ny", ny))
     }
 
     fun stopSession(reason: String = "Stopped by Android user") {

@@ -50,7 +50,8 @@ class LocalSignalingServer(
     private val onSessionStarted: (peerName: String, width: Int, height: Int, fps: Int) -> Unit,
     private val onVideoFrameReceived: (EncryptedVideoFrame) -> Unit,
     private val onSessionStopped: (reason: String) -> Unit,
-    private val onDiagnostic: (String) -> Unit = {}
+    private val onDiagnostic: (String) -> Unit = {},
+    private val onRemoteMediaControl: (String) -> Unit = {}
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
@@ -344,6 +345,13 @@ class LocalSignalingServer(
                             }
 
                             "ping" -> sendJson("pong", JSONObject().put("echoTs", msg.optLong("ts")))
+
+                            "remote_media_control" -> {
+                                if (authenticated && approved) {
+                                    val action = payload.optString("action")
+                                    if (action.isNotBlank()) onRemoteMediaControl(action)
+                                }
+                            }
                         }
                     }
                 }
@@ -369,7 +377,7 @@ class LocalSignalingServer(
             var length = (b1 and 0x7F).toLong()
             if (length == 126L) length = input.readUnsignedShort().toLong()
             else if (length == 127L) length = input.readLong()
-            val maxAllowed = if (opcode == 0x2 || opcode == 0x0) 4 * 1024 * 1024L else 256 * 1024L
+            val maxAllowed = if (opcode == 0x2 || opcode == 0x0) 8 * 1024 * 1024L else 256 * 1024L
             if (length < 0 || length > maxAllowed) throw IOException("Frame exceeds limit: $length")
             val mask = if (masked) ByteArray(4).also { input.readFully(it) } else null
             val data = ByteArray(length.toInt())

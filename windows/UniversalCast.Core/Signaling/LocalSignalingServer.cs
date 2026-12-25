@@ -24,6 +24,7 @@ public sealed class SignalingPeerContext
     public string? PeerPublicKeySpki { get; set; }
     public string? PeerFingerprintHex { get; set; }
     public string? LastChallengeNonce { get; set; }
+    public string? RoomId { get; set; }
     public bool IsAuthenticated { get; set; }
     public bool IsApprovedForSession { get; set; }
     public System.Security.Cryptography.ECDiffieHellman? EphemeralEcdh { get; set; }
@@ -41,7 +42,7 @@ public sealed class LocalSignalingServer : IAsyncDisposable
 {
     public const string PathPrefix = "/ws/v1";
     public const int MaxMessageBytes = 256 * 1024;
-    public const int MaxBinaryFrameBytes = 4 * 1024 * 1024;
+    public const int MaxBinaryFrameBytes = 8 * 1024 * 1024; // Supports crisp native phone resolutions!
     private const string WsMagicGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
     private readonly DeviceIdentity _identity;
@@ -65,6 +66,8 @@ public sealed class LocalSignalingServer : IAsyncDisposable
     public event Action<SignalingPeerContext, SessionStats>? StatsReceived;
     public event Action<SignalingPeerContext, string, string>? SdpOrIceReceived;
     public event Action<SignalingPeerContext, EncryptedVideoFrame>? VideoFrameReceived;
+    public event Action<SignalingPeerContext, string>? RemoteMediaControlRequested;
+    public event Action<SignalingPeerContext, JsonElement>? RemoteInputRequested;
     public event Action<ErrorInfo>? SecurityAlert;
 
     public LocalSignalingServer(
@@ -270,7 +273,7 @@ public sealed class LocalSignalingServer : IAsyncDisposable
 
             if (result.MessageType == WebSocketMessageType.Binary)
             {
-                if (!peer.IsAuthenticated || !peer.IsApprovedForSession || peer.FrameCipher is null)
+                if (!peer.IsAuthenticated || !peer.IsApprovedForSession)
                 {
                     await SendErrorAsync(peer, ErrorCatalog.UnauthenticatedSession(), token).ConfigureAwait(false);
                     SecurityAlert?.Invoke(ErrorCatalog.UnauthenticatedSession());
@@ -278,7 +281,13 @@ public sealed class LocalSignalingServer : IAsyncDisposable
                 }
 
                 var bin = ms.ToArray();
-                if (peer.FrameCipher.TryDecryptFrame(bin, out var frame) && frame is not null)
+                // In Hub Server Mode, relay opaque encrypted frames to other approved peers in the same room!
+                if (_settingsProvider().HubServerModeEnabled && !string.IsNullOrEmpty(peer.RoomId))
+                {
+                    await RelayBinaryToRoomPeersAsync(peer, bin, token).ConfigureAwait(false);
+                }
+
+                if (peer.FrameCipher is not null && peer.FrameCipher.TryDecryptFrame(bin, out var frame) && frame is not null)
                 {
                     VideoFrameReceived?.Invoke(peer, frame);
                 }
@@ -383,6 +392,50 @@ public sealed class LocalSignalingServer : IAsyncDisposable
                 peer.IsApprovedForSession = false;
                 peer.IsAuthenticated = false;
                 SessionStopped?.Invoke(peer, "Peer revoked trust");
+                break;
+
+            case SignalingTypes.HubJoinRoom:
+                if (!_settingsProvider().HubServerModeEnabled)
+                {
+                    await SendErrorAsync(peer, ErrorCatalog.MalformedSignaling("Hub Server mode is disabled in receiver Settings."), token).ConfigureAwait(false);
+                    break;
+                }
+                var room = (TryGetString(msg.Payload, "roomId") ?? "default").Trim().ToLowerInvariant();
+                peer.RoomId = room.Length > 32 ? room[..32] : room;
+                peer.IsAuthenticated = true;
+                peer.IsApprovedForSession = true;
+                await BroadcastHubPeerListAsync(peer.RoomId, token).ConfigureAwait(false);
+                _logger.Info("Hub", $"{peer.PeerDisplayName ?? peer.ConnectionId} joined room '{peer.RoomId}'");
+                break;
+
+            case SignalingTypes.RemoteMediaControl:
+                if (!peer.IsAuthenticated || !peer.IsApprovedForSession)
+                {
+                    await SendErrorAsync(peer, ErrorCatalog.UnauthenticatedSession(), token).ConfigureAwait(false);
+                    break;
+                }
+                if (!_settingsProvider().AllowRemoteMediaControl)
+                {
+                    await SendErrorAsync(peer, ErrorCatalog.MalformedSignaling("Remote media control is disabled in Settings."), token).ConfigureAwait(false);
+                    break;
+                }
+                var action = TryGetString(msg.Payload, "action") ?? "";
+                if (!string.IsNullOrWhiteSpace(action))
+                    RemoteMediaControlRequested?.Invoke(peer, action);
+                break;
+
+            case SignalingTypes.RemoteInput:
+                if (!peer.IsAuthenticated || !peer.IsApprovedForSession)
+                {
+                    await SendErrorAsync(peer, ErrorCatalog.UnauthenticatedSession(), token).ConfigureAwait(false);
+                    break;
+                }
+                if (!_settingsProvider().AllowRemoteDeviceControl)
+                {
+                    await SendErrorAsync(peer, ErrorCatalog.MalformedSignaling("Remote device control is disabled in Settings."), token).ConfigureAwait(false);
+                    break;
+                }
+                RemoteInputRequested?.Invoke(peer, msg.Payload.Clone());
                 break;
 
             default:
@@ -594,6 +647,39 @@ public sealed class LocalSignalingServer : IAsyncDisposable
 
         await SendAsync(peer, SignalingTypes.SessionReady, new { accepted = true, config }, token).ConfigureAwait(false);
         SessionStartRequested?.Invoke(peer, config);
+    }
+
+    private async Task RelayBinaryToRoomPeersAsync(SignalingPeerContext sender, byte[] data, CancellationToken token)
+    {
+        foreach (var target in _peers.Values)
+        {
+            if (target.ConnectionId == sender.ConnectionId || target.RoomId != sender.RoomId || target.Socket.State != WebSocketState.Open)
+                continue;
+            await target.SendLock.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (target.Socket.State == WebSocketState.Open)
+                    await target.Socket.SendAsync(data, WebSocketMessageType.Binary, true, token).ConfigureAwait(false);
+            }
+            catch { }
+            finally
+            {
+                target.SendLock.Release();
+            }
+        }
+    }
+
+    private async Task BroadcastHubPeerListAsync(string roomId, CancellationToken token)
+    {
+        var members = _peers.Values
+            .Where(p => p.RoomId == roomId)
+            .Select(p => new { id = p.PeerDeviceId ?? p.ConnectionId, name = p.PeerDisplayName ?? "Peer", platform = p.PeerPlatform.ToString() })
+            .ToArray();
+        foreach (var target in _peers.Values.Where(p => p.RoomId == roomId))
+        {
+            try { await SendAsync(target, SignalingTypes.HubPeerList, new { roomId, peers = members }, token).ConfigureAwait(false); }
+            catch { }
+        }
     }
 
     public async Task SendAsync(SignalingPeerContext peer, string type, object payload, CancellationToken cancellationToken = default)

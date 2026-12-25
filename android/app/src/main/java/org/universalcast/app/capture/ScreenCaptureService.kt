@@ -64,21 +64,32 @@ class ScreenCaptureService : Service() {
         }
 
         if (resultCode == Activity.RESULT_OK && dataIntent != null) {
-            startProjection(resultCode, dataIntent)
+            val nativeRes = intent?.getBooleanExtra(EXTRA_NATIVE_RES, true) ?: true
+            startProjection(resultCode, dataIntent, nativeRes)
         }
 
         return START_NOT_STICKY
     }
 
-    private fun startProjection(resultCode: Int, data: Intent) {
+    private fun startProjection(resultCode: Int, data: Intent, preserveNativeRes: Boolean) {
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val proj = mpm.getMediaProjection(resultCode, data) ?: return
         mediaProjection = proj
 
         val metrics = resources.displayMetrics
-        val scale = minOf(1.0, 960.0 / maxOf(metrics.widthPixels, metrics.heightPixels).toDouble())
-        val width = maxOf(320, (metrics.widthPixels * scale).toInt() and 0xFFFE)
-        val height = maxOf(240, (metrics.heightPixels * scale).toInt() and 0xFFFE)
+        val wm = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+        val (fullW, fullH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val b = wm.maximumWindowMetrics.bounds
+            b.width() to b.height()
+        } else {
+            metrics.widthPixels to metrics.heightPixels
+        }
+
+        // Default: FULL NATIVE 1:1 mobile resolution with ZERO downscaling and high JPEG quality!
+        val scale = if (preserveNativeRes) 1.0 else minOf(1.0, 1280.0 / maxOf(fullW, fullH).toDouble())
+        val width = maxOf(320, (fullW * scale).toInt() and 0xFFFE)
+        val height = maxOf(240, (fullH * scale).toInt() and 0xFFFE)
+        val jpegQuality = if (preserveNativeRes) 86 else 70
 
         val thread = HandlerThread("uc-mp-capture").apply { start() }
         workerThread = thread
@@ -99,7 +110,7 @@ class ScreenCaptureService : Service() {
             val img = ir.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
                 val now = System.currentTimeMillis()
-                if (now - lastFrameMs < 65L) return@setOnImageAvailableListener // ~15 FPS smooth baseline
+                if (now - lastFrameMs < 50L) return@setOnImageAvailableListener // up to ~20 FPS smooth
                 lastFrameMs = now
 
                 val plane = img.planes[0]
@@ -110,8 +121,8 @@ class ScreenCaptureService : Service() {
                 val bmp = Bitmap.createBitmap(width + rowPadding / pixelStride, height, Bitmap.Config.ARGB_8888)
                 bmp.copyPixelsFromBuffer(buffer)
                 val cropped = if (rowPadding > 0) Bitmap.createBitmap(bmp, 0, 0, width, height) else bmp
-                val baos = ByteArrayOutputStream(32 * 1024)
-                cropped.compress(Bitmap.CompressFormat.JPEG, 58, baos)
+                val baos = ByteArrayOutputStream(128 * 1024)
+                cropped.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos)
                 if (cropped !== bmp) cropped.recycle()
                 bmp.recycle()
                 frameListener?.invoke(baos.toByteArray(), width, height)
@@ -163,6 +174,7 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP = "org.universalcast.app.STOP_CAPTURE"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
+        const val EXTRA_NATIVE_RES = "native_res"
 
         @Volatile var frameListener: ((ByteArray, Int, Int) -> Unit)? = null
         @Volatile var onStoppedBySystem: (() -> Unit)? = null

@@ -143,7 +143,12 @@ public sealed class LocalSettingsStore : IDisposable
             MaxReconnectAttempts = map.TryGetValue("MaxReconnectAttempts", out var r) && int.TryParse(r, out var retries) && retries is >= 0 and <= 10
                 ? retries : defaults.MaxReconnectAttempts,
             SelectedTheme = map.TryGetValue("SelectedTheme", out var th) && Enum.TryParse<AppTheme>(th, true, out var parsedTh)
-                ? parsedTh : defaults.SelectedTheme
+                ? parsedTh : defaults.SelectedTheme,
+            HubServerModeEnabled = map.TryGetValue("HubServerModeEnabled", out var hub) && bool.TryParse(hub, out var hubVal) && hubVal,
+            RemoteRelayUrl = map.TryGetValue("RemoteRelayUrl", out var relay) ? relay : string.Empty,
+            AllowRemoteMediaControl = map.TryGetValue("AllowRemoteMediaControl", out var med) && bool.TryParse(med, out var medVal) && medVal,
+            AllowRemoteDeviceControl = map.TryGetValue("AllowRemoteDeviceControl", out var ctrl) && bool.TryParse(ctrl, out var ctrlVal) && ctrlVal,
+            PreserveNativeResolution = !map.TryGetValue("PreserveNativeResolution", out var nat) || !bool.TryParse(nat, out var natVal) || natVal
         };
     }
 
@@ -189,7 +194,12 @@ public sealed class LocalSettingsStore : IDisposable
             ["RequireApprovalForUnknownDevices"] = settings.RequireApprovalForUnknownDevices.ToString(),
             ["AutoAcceptTrustedDevices"] = settings.AutoAcceptTrustedDevices.ToString(),
             ["MaxReconnectAttempts"] = settings.MaxReconnectAttempts.ToString(),
-            ["SelectedTheme"] = settings.SelectedTheme.ToString()
+            ["SelectedTheme"] = settings.SelectedTheme.ToString(),
+            ["HubServerModeEnabled"] = settings.HubServerModeEnabled.ToString(),
+            ["RemoteRelayUrl"] = settings.RemoteRelayUrl.Trim(),
+            ["AllowRemoteMediaControl"] = settings.AllowRemoteMediaControl.ToString(),
+            ["AllowRemoteDeviceControl"] = settings.AllowRemoteDeviceControl.ToString(),
+            ["PreserveNativeResolution"] = settings.PreserveNativeResolution.ToString()
         };
 
         lock (_dbLock)
