@@ -96,6 +96,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private bool _hasReceivedFrame;
     [ObservableProperty] private Avalonia.Media.Stretch _videoStretchMode = Avalonia.Media.Stretch.Uniform;
     [ObservableProperty] private bool _isVideoFullscreenFit = true;
+    [ObservableProperty] private bool _isReceiverFullScreen;
+
+    public event Action<bool>? FullScreenRequested;
 
     // Pending Approval Modal (US-15)
     [ObservableProperty] private bool _isApprovalDialogOpen;
@@ -235,6 +238,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             Dispatcher.UIThread.Post(() =>
             {
+                if (IsReceiverFullScreen) ExitReceiverFullScreen();
                 _sessionStartedUtc = null;
                 HasReceivedFrame = false;
                 var old = ReceivedFrameBitmap;
@@ -457,6 +461,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     {
         IsVideoFullscreenFit = !IsVideoFullscreenFit;
         VideoStretchMode = IsVideoFullscreenFit ? Avalonia.Media.Stretch.Uniform : Avalonia.Media.Stretch.UniformToFill;
+    }
+
+    [RelayCommand]
+    private void ToggleReceiverFullScreen()
+    {
+        IsReceiverFullScreen = !IsReceiverFullScreen;
+        FullScreenRequested?.Invoke(IsReceiverFullScreen);
+    }
+
+    [RelayCommand]
+    private void ExitReceiverFullScreen()
+    {
+        if (!IsReceiverFullScreen) return;
+        IsReceiverFullScreen = false;
+        FullScreenRequested?.Invoke(false);
     }
 
     [RelayCommand]

@@ -249,14 +249,15 @@
 
                                     <Border Classes="card">
                                         <StackPanel Spacing="8">
-                                            <Grid ColumnDefinitions="*,Auto">
+                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                                                 <TextBlock Text="Live Receiver Viewport" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
                                                 <Button Grid.Column="1" Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" />
+                                                <Button Grid.Column="2" Classes="primary" Content="Full Screen (F11)" Command="{Binding ToggleReceiverFullScreenCommand}" />
                                             </Grid>
                                             <Border Background="#020617" CornerRadius="8" MinHeight="260" BorderBrush="#334155" BorderThickness="1">
                                                 <Grid>
                                                     <TextBlock Text="Waiting for approved encrypted video stream..." Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasReceivedFrame}" />
-                                                    <Image Source="{Binding ReceivedFrameBitmap}" Stretch="{Binding VideoStretchMode}" IsVisible="{Binding HasReceivedFrame}" MaxHeight="420" />
+                                                    <Image Source="{Binding ReceivedFrameBitmap}" Stretch="{Binding VideoStretchMode}" IsVisible="{Binding HasReceivedFrame}" MaxHeight="420" DoubleTapped="OnVideoDoubleTapped" />
                                                 </Grid>
                                             </Border>
                                             <TextBlock Text="{Binding ActiveSessionLabel}" Foreground="#4ADE80" />
@@ -363,6 +364,25 @@
                 <TextBlock Grid.Column="1" Text="Protocol v1 · MIT License · ₹0 Cloud" FontSize="11" Foreground="#64748B" />
             </Grid>
         </Border>
+
+        <!-- True Fullscreen Receiver Overlay (F11 to toggle, Esc to exit, double-click video) -->
+        <Grid Grid.RowSpan="3" IsVisible="{Binding IsReceiverFullScreen}" Background="Black">
+            <TextBlock Text="Waiting for approved encrypted video stream..." Foreground="#94A3B8" FontSize="16"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasReceivedFrame}" />
+            <Image Source="{Binding ReceivedFrameBitmap}" Stretch="{Binding VideoStretchMode}"
+                   IsVisible="{Binding HasReceivedFrame}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                   DoubleTapped="OnVideoDoubleTapped" />
+            <Border Background="#CC0B1120" CornerRadius="10" Padding="10,6" Margin="16"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" BorderBrush="#334155" BorderThickness="1">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding ActiveStatsText}" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <Button Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" Padding="10,4" />
+                    <Button Classes="primary" Content="Exit Full Screen (Esc)" Command="{Binding ExitReceiverFullScreenCommand}" Padding="10,4" />
+                    <Button Classes="danger" Content="Stop" Command="{Binding StopReceiveModeCommand}" Padding="10,4" />
+                </StackPanel>
+            </Border>
+        </Grid>
 
         <!-- Explicit Receiver Approval Modal Overlay (US-15) -->
         <Border Grid.RowSpan="3" IsVisible="{Binding IsApprovalDialogOpen}" Background="#CC020617">

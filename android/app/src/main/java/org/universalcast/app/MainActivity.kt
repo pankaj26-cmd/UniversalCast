@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
             var showQrScanner by remember { mutableStateOf(false) }
             var receivedBitmap by remember { mutableStateOf<Bitmap?>(null) }
             var fitMode by remember { mutableStateOf(true) }
+            var isRxFullScreen by remember { mutableStateOf(false) }
             var rxSessionText by remember { mutableStateOf("Waiting for incoming connection...") }
             var pendingApproval by remember { mutableStateOf<Pair<IncomingPairingRequest, (PairingDecision) -> Unit>?>(null) }
             var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -554,6 +555,7 @@ class MainActivity : ComponentActivity() {
                                                     Text("Live Screen Viewport", fontWeight = FontWeight.SemiBold, color = Color.White)
                                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                         OutlinedButton(onClick = { fitMode = !fitMode }) { Text(if (fitMode) "Fit" else "Fill") }
+                                                        OutlinedButton(onClick = { isRxFullScreen = true }) { Text("Full") }
                                                         if (receivedBitmap != null) {
                                                             OutlinedButton(onClick = { signalingServer?.stopAllSessions("Disconnected by receiver") }) { Text("Stop") }
                                                         }
@@ -671,6 +673,30 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    // Full-screen Receiver Video Overlay
+                    if (isRxFullScreen) {
+                        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                            val bmp = receivedBitmap
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "Fullscreen mirrored screen",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = if (fitMode) ContentScale.Fit else ContentScale.Crop
+                                )
+                            } else {
+                                Text(rxSessionText, color = Color(0xFF94A3B8), modifier = Modifier.align(Alignment.Center))
+                            }
+                            Row(
+                                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(onClick = { fitMode = !fitMode }) { Text(if (fitMode) "Fit" else "Fill", color = Color.White) }
+                                Button(onClick = { isRxFullScreen = false }) { Text("Exit") }
                             }
                         }
                     }

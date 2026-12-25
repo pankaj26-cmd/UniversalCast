@@ -18,7 +18,7 @@ data class UpdateInfo(
  * Checks GitHub Releases periodically and keeps showing an update banner until installed.
  */
 object UpdateChecker {
-    const val CURRENT_VERSION = "0.2.2"
+    const val CURRENT_VERSION = "0.2.3"
     const val DEFAULT_FEED_URL = "https://api.github.com/repos/pankaj26-cmd/UniversalCast/releases/latest"
 
     private val client = OkHttpClient.Builder()
