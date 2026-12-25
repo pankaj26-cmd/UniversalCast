@@ -54,9 +54,17 @@
             </Border>
 
             <!-- Content Area -->
-            <Grid Grid.Column="1" RowDefinitions="Auto,*">
+            <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*">
+                <!-- Persistent Update Notification Banner (re-checks until latest installed) -->
+                <Border Grid.Row="0" IsVisible="{Binding IsUpdateBannerVisible}" Background="#0C4A6E" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="10" Margin="20,16,20,0" Padding="12">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{Binding UpdateBannerText}" TextWrapping="Wrap" Foreground="#E0F2FE" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="primary" Content="Download Update" Command="{Binding OpenUpdateDownloadCommand}" Margin="12,0,0,0" />
+                    </Grid>
+                </Border>
+
                 <!-- Contextual Error Banner (US-20) -->
-                <Border Grid.Row="0" IsVisible="{Binding IsErrorBannerVisible}" Background="#450A0A" BorderBrush="#DC2626" BorderThickness="1" CornerRadius="10" Margin="20,16,20,0" Padding="14">
+                <Border Grid.Row="1" IsVisible="{Binding IsErrorBannerVisible}" Background="#450A0A" BorderBrush="#DC2626" BorderThickness="1" CornerRadius="10" Margin="20,16,20,0" Padding="14">
                     <Grid ColumnDefinitions="*,Auto">
                         <StackPanel Spacing="3">
                             <TextBlock Text="{Binding ErrorBannerTitle}" FontWeight="Bold" Foreground="#FCA5A5" />
@@ -68,7 +76,7 @@
                 </Border>
 
                 <!-- Pages -->
-                <ScrollViewer Grid.Row="1" Padding="20">
+                <ScrollViewer Grid.Row="2" Padding="20">
                     <StackPanel Spacing="18">
                         <!-- DASHBOARD (US-01, US-02) -->
                         <StackPanel IsVisible="{Binding IsDashboardTab}" Spacing="18">

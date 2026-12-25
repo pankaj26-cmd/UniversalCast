@@ -48,8 +48,11 @@ import org.universalcast.app.signaling.IncomingPairingRequest
 import org.universalcast.app.signaling.LocalSignalingClient
 import org.universalcast.app.signaling.LocalSignalingServer
 import org.universalcast.app.signaling.PairingDecision
+import android.net.Uri
 import org.universalcast.app.storage.SettingsRepository
 import org.universalcast.app.ui.QrScannerOverlay
+import org.universalcast.app.updates.UpdateChecker
+import org.universalcast.app.updates.UpdateInfo
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.URLEncoder
@@ -99,6 +102,7 @@ class MainActivity : ComponentActivity() {
             var fitMode by remember { mutableStateOf(true) }
             var rxSessionText by remember { mutableStateOf("Waiting for incoming connection...") }
             var pendingApproval by remember { mutableStateOf<Pair<IncomingPairingRequest, (PairingDecision) -> Unit>?>(null) }
+            var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
             var settingsName by remember { mutableStateOf(settings.deviceName) }
             var settingsPort by remember { mutableStateOf(settings.signalingPort.toString()) }
             val btStatus = remember { btManager.getStatus() }
@@ -270,6 +274,18 @@ class MainActivity : ComponentActivity() {
                 activeInviteConsumed = false
             }
 
+            // Silent non-blocking update check on launch (keeps notifying until latest version installed)
+            LaunchedEffect(Unit) {
+                while (true) {
+                    UpdateChecker.checkInBackground { info ->
+                        if (info != null && info.isUpdateAvailable) {
+                            runOnUiThread { availableUpdate = info }
+                        }
+                    }
+                    delay(6 * 60 * 60 * 1000L) // Re-check every 6 hours while app stays open
+                }
+            }
+
             // Countdown timer for QR & Invitation Code
             LaunchedEffect(Unit) {
                 while (true) {
@@ -404,6 +420,29 @@ class MainActivity : ComponentActivity() {
                                 Text("${settings.deviceName} · ${localIps.firstOrNull() ?: "No IP"}:$serverPort", color = Color(0xFF94A3B8), fontSize = 12.sp)
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(statusMessage, color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                availableUpdate?.let { upd ->
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = CardDefaults.cardColors(containerColor = Color(0xFF0C4A6E))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Update v${upd.latestVersion} available", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
+                                                Text("Installed: v${upd.currentVersion} — reminder stays until updated", color = Color(0xFFE0F2FE), fontSize = 11.sp)
+                                            }
+                                            Button(onClick = {
+                                                if (upd.releaseUrl.isNotBlank()) {
+                                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.releaseUrl)))
+                                                }
+                                            }) { Text("Download") }
+                                        }
+                                    }
+                                }
                             }
 
                             when (activeTab) {

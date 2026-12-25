@@ -11,6 +11,7 @@ using UniversalCast.Core.Security;
 using UniversalCast.Core.Signaling;
 using UniversalCast.Core.Storage;
 using UniversalCast.Core.Streaming;
+using UniversalCast.Core.Updates;
 using UniversalCast.Platform.Windows;
 
 namespace UniversalCast.Desktop.ViewModels;
@@ -26,7 +27,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private readonly LocalSignalingServer _signalingServer;
     private readonly IScreenCaptureSource _captureSource;
     private readonly IBluetoothDiscoveryProvider _bluetoothProvider;
+    private readonly UpdateChecker _updateChecker;
     private readonly DispatcherTimer _uiTimer;
+    private DateTimeOffset _lastUpdateCheckUtc = DateTimeOffset.MinValue;
+    private string _updateReleaseUrl = string.Empty;
 
     private LocalSignalingClient? _activeClient;
     private CancellationTokenSource? _streamLoopCts;
@@ -52,6 +56,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _errorBannerTitle = string.Empty;
     [ObservableProperty] private string _errorBannerMessage = string.Empty;
     [ObservableProperty] private string _errorBannerGuidance = string.Empty;
+    [ObservableProperty] private bool _isUpdateBannerVisible;
+    [ObservableProperty] private string _updateBannerText = string.Empty;
 
     public bool IsDashboardTab => SelectedTab == "Dashboard";
     public bool IsCastTab => SelectedTab == "Cast";
@@ -125,6 +131,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _inviteService = new InvitationCodeService();
         _captureSource = new WindowsScreenCaptureSource();
         _bluetoothProvider = new WindowsBluetoothDiscoveryProvider();
+        _updateChecker = new UpdateChecker(_logger);
 
         var settings = _store.LoadSettings();
         ApplySettingsToFields(settings);
@@ -259,7 +266,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         // Start discovery AND receiver listener automatically so this PC is immediately reachable
         _discovery.Start();
         StartReceiveServerInternal(navigateToReceive: false);
-        _logger.Info("App", $"UniversalCast ready ({DeviceName}, endpoint={PrimaryEndpointText}, fp={_identity.FingerprintPreview})");
+        _ = CheckForUpdatesAsync();
+        _logger.Info("App", $"UniversalCast v{UpdateChecker.CurrentAppVersion} ready ({DeviceName}, endpoint={PrimaryEndpointText}, fp={_identity.FingerprintPreview})");
     }
 
     partial void OnSelectedTabChanged(string value)
@@ -286,6 +294,39 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [RelayCommand] private void Navigate(string tab) => SelectedTab = tab;
 
     [RelayCommand] private void DismissError() => IsErrorBannerVisible = false;
+
+    [RelayCommand]
+    private void OpenUpdateDownload()
+    {
+        if (string.IsNullOrWhiteSpace(_updateReleaseUrl))
+            return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = _updateReleaseUrl,
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    [RelayCommand]
+    private async Task CheckForUpdatesAsync()
+    {
+        _lastUpdateCheckUtc = DateTimeOffset.UtcNow;
+        var info = await _updateChecker.CheckForUpdateAsync();
+        if (info is not null && info.IsUpdateAvailable)
+        {
+            _updateReleaseUrl = info.ReleaseUrl;
+            Dispatcher.UIThread.Post(() =>
+            {
+                UpdateBannerText = $"Update available: v{info.LatestVersion} (installed: v{info.CurrentVersion}). This reminder stays visible until updated.";
+                IsUpdateBannerVisible = true;
+            });
+            _logger.Info("Updates", $"Newer version v{info.LatestVersion} detected (current v{info.CurrentVersion})");
+        }
+    }
 
     [RelayCommand]
     private void SelectPeerAndCast(DiscoveredDevice? device)
@@ -882,6 +923,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             var left = _inviteExpiresAtUtc - now;
             InviteCountdownText = left > TimeSpan.Zero ? $"Expires in {(int)left.TotalSeconds}s" : "Expired — regenerate";
+        }
+        // Re-check for updates every 6 hours until latest version is installed (non-blocking, silent when offline)
+        if ((now - _lastUpdateCheckUtc) > TimeSpan.FromHours(6))
+        {
+            _ = CheckForUpdatesAsync();
         }
     }
 
