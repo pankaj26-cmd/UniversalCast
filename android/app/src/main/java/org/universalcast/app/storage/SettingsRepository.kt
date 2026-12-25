@@ -3,6 +3,12 @@ package org.universalcast.app.storage
 import android.content.Context
 import android.os.Build
 
+enum class AppUiTheme(val label: String) {
+    SPATIAL_GLASS("Spatial Glass"),
+    DAYLIGHT_CRISP("Daylight Crisp"),
+    STAGE_FOCUS("Stage Focus")
+}
+
 data class AndroidAppSettings(
     val deviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}",
     val signalingPort: Int = 48210,
@@ -12,7 +18,8 @@ data class AndroidAppSettings(
     val audioEnabled: Boolean = false,
     val pairingTimeoutSeconds: Int = 120,
     val requireApprovalForUnknown: Boolean = true,
-    val autoAcceptTrusted: Boolean = false
+    val autoAcceptTrusted: Boolean = false,
+    val uiTheme: AppUiTheme = AppUiTheme.SPATIAL_GLASS
 )
 
 /**
@@ -30,7 +37,8 @@ class SettingsRepository(context: Context) {
         audioEnabled = prefs.getBoolean("audio_enabled", false),
         pairingTimeoutSeconds = prefs.getInt("pairing_timeout", 120).coerceIn(30, 600),
         requireApprovalForUnknown = prefs.getBoolean("require_approval", true),
-        autoAcceptTrusted = prefs.getBoolean("auto_accept_trusted", false)
+        autoAcceptTrusted = prefs.getBoolean("auto_accept_trusted", false),
+        uiTheme = runCatching { AppUiTheme.valueOf(prefs.getString("ui_theme", AppUiTheme.SPATIAL_GLASS.name)!!) }.getOrDefault(AppUiTheme.SPATIAL_GLASS)
     )
 
     fun save(settings: AndroidAppSettings): Result<Unit> {
@@ -50,6 +58,7 @@ class SettingsRepository(context: Context) {
             .putInt("pairing_timeout", settings.pairingTimeoutSeconds.coerceIn(30, 600))
             .putBoolean("require_approval", settings.requireApprovalForUnknown)
             .putBoolean("auto_accept_trusted", settings.autoAcceptTrusted)
+            .putString("ui_theme", settings.uiTheme.name)
             .apply()
         return Result.success(Unit)
     }

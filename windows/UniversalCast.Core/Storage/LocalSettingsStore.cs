@@ -141,7 +141,9 @@ public sealed class LocalSettingsStore : IDisposable
             RequireApprovalForUnknownDevices = !map.TryGetValue("RequireApprovalForUnknownDevices", out var req) || !bool.TryParse(req, out var reqVal) || reqVal,
             AutoAcceptTrustedDevices = map.TryGetValue("AutoAcceptTrustedDevices", out var auto) && bool.TryParse(auto, out var autoVal) && autoVal,
             MaxReconnectAttempts = map.TryGetValue("MaxReconnectAttempts", out var r) && int.TryParse(r, out var retries) && retries is >= 0 and <= 10
-                ? retries : defaults.MaxReconnectAttempts
+                ? retries : defaults.MaxReconnectAttempts,
+            SelectedTheme = map.TryGetValue("SelectedTheme", out var th) && Enum.TryParse<AppTheme>(th, true, out var parsedTh)
+                ? parsedTh : defaults.SelectedTheme
         };
     }
 
@@ -186,7 +188,8 @@ public sealed class LocalSettingsStore : IDisposable
             ["PairingCodeTimeoutSeconds"] = settings.PairingCodeTimeoutSeconds.ToString(),
             ["RequireApprovalForUnknownDevices"] = settings.RequireApprovalForUnknownDevices.ToString(),
             ["AutoAcceptTrustedDevices"] = settings.AutoAcceptTrustedDevices.ToString(),
-            ["MaxReconnectAttempts"] = settings.MaxReconnectAttempts.ToString()
+            ["MaxReconnectAttempts"] = settings.MaxReconnectAttempts.ToString(),
+            ["SelectedTheme"] = settings.SelectedTheme.ToString()
         };
 
         lock (_dbLock)

@@ -12,6 +12,14 @@ public enum PlatformKind
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
+public enum AppTheme
+{
+    SpatialGlass,
+    DaylightCrisp,
+    StageFocus
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum PairingMethod
 {
     Lan,
@@ -139,6 +147,7 @@ public sealed record AppSettings
     public bool RequireApprovalForUnknownDevices { get; init; } = true;
     public bool AutoAcceptTrustedDevices { get; init; } = false;
     public int MaxReconnectAttempts { get; init; } = 3;
+    public AppTheme SelectedTheme { get; init; } = AppTheme.SpatialGlass;
 
     public static AppSettings CreateSafeDefaults(string? deviceName = null) => new()
     {
@@ -152,7 +161,8 @@ public sealed record AppSettings
         PairingCodeTimeoutSeconds = 120,
         RequireApprovalForUnknownDevices = true,
         AutoAcceptTrustedDevices = false,
-        MaxReconnectAttempts = 3
+        MaxReconnectAttempts = 3,
+        SelectedTheme = AppTheme.SpatialGlass
     };
 }
 

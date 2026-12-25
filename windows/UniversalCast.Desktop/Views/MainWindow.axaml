@@ -5,30 +5,29 @@
         x:Class="UniversalCast.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="UniversalCast — Offline Screen Mirroring"
+        Icon="/Assets/universalcast.ico"
         Width="1120" Height="740"
         MinWidth="860" MinHeight="600"
-        Background="#0F172A"
+        Background="{Binding ThemeBg}"
         WindowStartupLocation="CenterScreen">
 
     <Grid RowDefinitions="Auto,*,Auto">
         <!-- Top Status Bar -->
-        <Border Grid.Row="0" Background="#0B1120" BorderBrush="#1E293B" BorderThickness="0,0,0,1" Padding="18,12">
+        <Border Grid.Row="0" Background="{Binding ThemeChrome}" BorderBrush="{Binding ThemeBorder}" BorderThickness="0,0,0,1" Padding="18,12">
             <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Border Background="#0284C7" CornerRadius="8" Width="32" Height="32">
-                        <TextBlock Text="UC" Foreground="White" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
+                    <Image Source="/Assets/castpulse.png" Width="34" Height="34" />
                     <StackPanel>
-                        <TextBlock Text="UniversalCast" FontWeight="Bold" FontSize="16" Foreground="White" />
-                        <TextBlock Text="{Binding DeviceName}" FontSize="11" Foreground="#94A3B8" />
+                        <TextBlock Text="UniversalCast" FontWeight="Bold" FontSize="16" Foreground="{Binding ThemeText}" />
+                        <TextBlock Text="{Binding DeviceName}" FontSize="11" Foreground="{Binding ThemeMuted}" />
                     </StackPanel>
                 </StackPanel>
 
-                <Border Grid.Column="2" Background="#1E293B" CornerRadius="16" Padding="12,5" Margin="8,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding NetworkSummary}" FontSize="12" Foreground="#38BDF8" />
+                <Border Grid.Column="2" Background="{Binding ThemeCard}" BorderBrush="{Binding ThemeBorder}" BorderThickness="1" CornerRadius="16" Padding="12,5" Margin="8,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding NetworkSummary}" FontSize="12" Foreground="{Binding ThemeHighlight}" />
                 </Border>
-                <Border Grid.Column="3" Background="#1E293B" CornerRadius="16" Padding="12,5" Margin="8,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding BluetoothSummary}" FontSize="12" Foreground="#CBD5E1" />
+                <Border Grid.Column="3" Background="{Binding ThemeCard}" BorderBrush="{Binding ThemeBorder}" BorderThickness="1" CornerRadius="16" Padding="12,5" Margin="8,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding BluetoothSummary}" FontSize="12" Foreground="{Binding ThemeText}" />
                 </Border>
                 <Border Grid.Column="4" Background="#052E16" BorderBrush="#16A34A" BorderThickness="1" CornerRadius="16" Padding="12,5" Margin="4,0,0,0" VerticalAlignment="Center">
                     <TextBlock Text="Offline LAN · No Cloud" FontSize="12" Foreground="#4ADE80" />
@@ -39,7 +38,7 @@
         <!-- Main Body -->
         <Grid Grid.Row="1" ColumnDefinitions="210,*">
             <!-- Navigation Rail -->
-            <Border Grid.Column="0" Background="#0B1120" BorderBrush="#1E293B" BorderThickness="0,0,1,0" Padding="12">
+            <Border Grid.Column="0" Background="{Binding ThemeChrome}" BorderBrush="{Binding ThemeBorder}" BorderThickness="0,0,1,0" Padding="12">
                 <StackPanel Spacing="6">
                     <Button Classes="nav" Content="Dashboard" Command="{Binding NavigateCommand}" CommandParameter="Dashboard" />
                     <Button Classes="nav" Content="Cast My Screen" Command="{Binding NavigateCommand}" CommandParameter="Cast" />
@@ -271,7 +270,20 @@
 
                         <!-- SETTINGS VIEW (US-15, US-16) -->
                         <StackPanel IsVisible="{Binding IsSettingsTab}" Spacing="16">
-                            <TextBlock Text="Settings &amp; Trusted Devices" FontSize="22" FontWeight="Bold" Foreground="White" />
+                            <TextBlock Text="Settings &amp; Trusted Devices" FontSize="22" FontWeight="Bold" Foreground="{Binding ThemeText}" />
+
+                            <!-- Appearance / UI Theme Selector -->
+                            <Border Classes="card" Background="{Binding ThemeCard}" BorderBrush="{Binding ThemeBorder}">
+                                <StackPanel Spacing="10">
+                                    <TextBlock Text="Appearance — Choose UI Theme" FontWeight="SemiBold" Foreground="{Binding ThemeText}" />
+                                    <TextBlock Text="Switches instantly and saves locally across restarts." FontSize="12" Foreground="{Binding ThemeMuted}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <Button Content="Spatial Glass" Command="{Binding SelectThemeCommand}" CommandParameter="{x:Static models:AppTheme.SpatialGlass}" Classes="primary" />
+                                        <Button Content="Daylight Crisp (Light)" Command="{Binding SelectThemeCommand}" CommandParameter="{x:Static models:AppTheme.DaylightCrisp}" />
+                                        <Button Content="Stage Focus" Command="{Binding SelectThemeCommand}" CommandParameter="{x:Static models:AppTheme.StageFocus}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
 
                             <Border Classes="card">
                                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
@@ -422,15 +434,13 @@
             </Border>
         </Border>
         <!-- Launch Splash Animation (2.3 seconds on startup) -->
-        <Grid Grid.RowSpan="3" IsVisible="{Binding IsSplashVisible}" Opacity="{Binding SplashOpacity}" Background="#0B1120">
+        <Grid Grid.RowSpan="3" IsVisible="{Binding IsSplashVisible}" Opacity="{Binding SplashOpacity}" Background="{Binding ThemeBg}">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16">
-                <Border Background="#0284C7" CornerRadius="22" Width="92" Height="92" HorizontalAlignment="Center">
-                    <TextBlock Text="UC" Foreground="White" FontSize="38" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
-                <TextBlock Text="UniversalCast" FontSize="34" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" />
-                <TextBlock Text="Free · Offline-First · Open Source Screen Mirroring" FontSize="14" Foreground="#94A3B8" HorizontalAlignment="Center" />
-                <ProgressBar IsIndeterminate="True" Width="220" Height="4" Foreground="#38BDF8" Background="#1E293B" Margin="0,8,0,0" />
-                <TextBlock Text="{Binding InstalledVersionText}" FontSize="12" Foreground="#64748B" HorizontalAlignment="Center" />
+                <Image Source="/Assets/castpulse.png" Width="96" Height="96" HorizontalAlignment="Center" />
+                <TextBlock Text="UniversalCast" FontSize="34" FontWeight="Bold" Foreground="{Binding ThemeText}" HorizontalAlignment="Center" />
+                <TextBlock Text="Free · Offline-First · Open Source Screen Mirroring" FontSize="14" Foreground="{Binding ThemeMuted}" HorizontalAlignment="Center" />
+                <ProgressBar IsIndeterminate="True" Width="220" Height="4" Foreground="{Binding ThemeHighlight}" Background="{Binding ThemeCard}" Margin="0,8,0,0" />
+                <TextBlock Text="{Binding InstalledVersionText}" FontSize="12" Foreground="{Binding ThemeMuted}" HorizontalAlignment="Center" />
             </StackPanel>
         </Grid>
     </Grid>

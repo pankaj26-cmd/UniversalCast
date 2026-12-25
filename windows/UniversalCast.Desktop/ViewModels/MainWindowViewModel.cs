@@ -124,7 +124,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private int _settingsTimeoutSeconds = 120;
     [ObservableProperty] private bool _settingsRequireApproval = true;
     [ObservableProperty] private bool _settingsAutoAcceptTrusted;
+    [ObservableProperty] private AppTheme _settingsSelectedTheme = AppTheme.SpatialGlass;
     [ObservableProperty] private string _settingsFeedback = string.Empty;
+
+    // Live theme brush strings (instant switch without restart!)
+    [ObservableProperty] private string _themeBg = "#0A0F1C";
+    [ObservableProperty] private string _themeChrome = "#0D1426";
+    [ObservableProperty] private string _themeCard = "#141D33";
+    [ObservableProperty] private string _themeBorder = "#2A3958";
+    [ObservableProperty] private string _themeText = "#F8FAFC";
+    [ObservableProperty] private string _themeMuted = "#A5B4CE";
+    [ObservableProperty] private string _themeAccent = "#0D9488";
+    [ObservableProperty] private string _themeAccentFg = "#FFFFFF";
+    [ObservableProperty] private string _themeHighlight = "#2DD4BF";
+
+    public IReadOnlyList<AppTheme> ThemeOptions { get; } = [AppTheme.SpatialGlass, AppTheme.DaylightCrisp, AppTheme.StageFocus];
 
     public ObservableCollection<DiscoveredDevice> DiscoveredDevices { get; } = [];
     public ObservableCollection<LocalAddressInfo> LocalAddresses { get; } = [];
@@ -961,6 +975,65 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     }
 
     [RelayCommand]
+    private void SelectTheme(AppTheme theme)
+    {
+        SettingsSelectedTheme = theme;
+        ApplyThemePalette(theme);
+        var current = _store.LoadSettings() with { SelectedTheme = theme };
+        _store.SaveSettings(current);
+        StatusMessage = $"UI theme switched to {theme}";
+        _logger.Info("Theme", $"Switched UI theme to {theme}");
+    }
+
+    private void ApplyThemePalette(AppTheme theme)
+    {
+        switch (theme)
+        {
+            case AppTheme.DaylightCrisp:
+                ThemeBg = "#F4F6FB";
+                ThemeChrome = "#FFFFFF";
+                ThemeCard = "#FFFFFF";
+                ThemeBorder = "#CBD5E1";
+                ThemeText = "#0F172A";
+                ThemeMuted = "#475569";
+                ThemeAccent = "#312E81";
+                ThemeAccentFg = "#FFFFFF";
+                ThemeHighlight = "#0D9488";
+                if (Avalonia.Application.Current is not null)
+                    Avalonia.Application.Current.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
+                break;
+
+            case AppTheme.StageFocus:
+                ThemeBg = "#05070D";
+                ThemeChrome = "#080C15";
+                ThemeCard = "#0E1420";
+                ThemeBorder = "#1E293B";
+                ThemeText = "#F8FAFC";
+                ThemeMuted = "#94A3B8";
+                ThemeAccent = "#0D9488";
+                ThemeAccentFg = "#FFFFFF";
+                ThemeHighlight = "#5EEAD4";
+                if (Avalonia.Application.Current is not null)
+                    Avalonia.Application.Current.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
+                break;
+
+            default: // SpatialGlass
+                ThemeBg = "#0A0F1C";
+                ThemeChrome = "#0D1426";
+                ThemeCard = "#141D33";
+                ThemeBorder = "#2A3958";
+                ThemeText = "#F8FAFC";
+                ThemeMuted = "#A5B4CE";
+                ThemeAccent = "#4F46E5";
+                ThemeAccentFg = "#FFFFFF";
+                ThemeHighlight = "#2DD4BF";
+                if (Avalonia.Application.Current is not null)
+                    Avalonia.Application.Current.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
+                break;
+        }
+    }
+
+    [RelayCommand]
     private void SaveSettings()
     {
         if (!int.TryParse(SettingsSignalingPort, out var port))
@@ -976,7 +1049,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             PreferredPairingMethod = SettingsPreferredPairing,
             PairingCodeTimeoutSeconds = SettingsTimeoutSeconds,
             RequireApprovalForUnknownDevices = SettingsRequireApproval,
-            AutoAcceptTrustedDevices = SettingsAutoAcceptTrusted
+            AutoAcceptTrustedDevices = SettingsAutoAcceptTrusted,
+            SelectedTheme = SettingsSelectedTheme
         };
 
         var (ok, err) = LocalSettingsStore.ValidateSettings(candidate);
@@ -1027,6 +1101,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         SettingsTimeoutSeconds = s.PairingCodeTimeoutSeconds;
         SettingsRequireApproval = s.RequireApprovalForUnknownDevices;
         SettingsAutoAcceptTrusted = s.AutoAcceptTrustedDevices;
+        SettingsSelectedTheme = s.SelectedTheme;
+        ApplyThemePalette(s.SelectedTheme);
         AudioEnabled = s.DefaultAudioEnabled;
     }
 

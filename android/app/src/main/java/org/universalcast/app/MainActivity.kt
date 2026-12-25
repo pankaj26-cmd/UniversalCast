@@ -60,7 +60,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import org.universalcast.app.storage.AppUiTheme
 import org.universalcast.app.storage.SettingsRepository
+import androidx.compose.ui.res.painterResource
 import org.universalcast.app.ui.QrScannerOverlay
 import org.universalcast.app.updates.UpdateChecker
 import org.universalcast.app.updates.UpdateInfo
@@ -490,18 +492,43 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Color(0xFF38BDF8),
-                    background = Color(0xFF0F172A),
-                    surface = Color(0xFF1E293B)
+            val uiColorScheme = when (settings.uiTheme) {
+                AppUiTheme.DAYLIGHT_CRISP -> lightColorScheme(
+                    primary = Color(0xFF312E81),
+                    secondary = Color(0xFF0D9488),
+                    background = Color(0xFFF4F6FB),
+                    surface = Color(0xFFFFFFFF),
+                    onBackground = Color(0xFF0F172A),
+                    onSurface = Color(0xFF0F172A)
                 )
-            ) {
+                AppUiTheme.STAGE_FOCUS -> darkColorScheme(
+                    primary = Color(0xFF5EEAD4),
+                    secondary = Color(0xFF0D9488),
+                    background = Color(0xFF05070D),
+                    surface = Color(0xFF0E1420),
+                    onBackground = Color(0xFFF8FAFC),
+                    onSurface = Color(0xFFF8FAFC)
+                )
+                AppUiTheme.SPATIAL_GLASS -> darkColorScheme(
+                    primary = Color(0xFF2DD4BF),
+                    secondary = Color(0xFF4F46E5),
+                    background = Color(0xFF0A0F1C),
+                    surface = Color(0xFF141D33),
+                    onBackground = Color(0xFFF8FAFC),
+                    onSurface = Color(0xFFF8FAFC)
+                )
+            }
+            val bgColor = uiColorScheme.background
+            val barColor = if (settings.uiTheme == AppUiTheme.DAYLIGHT_CRISP) Color(0xFFFFFFFF) else Color(0xFF0B1120)
+            val primaryTextColor = uiColorScheme.onBackground
+            val accentColor = uiColorScheme.primary
+
+            MaterialTheme(colorScheme = uiColorScheme) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Scaffold(
-                        containerColor = Color(0xFF0F172A),
+                        containerColor = bgColor,
                         bottomBar = {
-                            NavigationBar(containerColor = Color(0xFF0B1120)) {
+                            NavigationBar(containerColor = barColor) {
                                 listOf("Dashboard", "Cast", "Receive", "Settings").forEach { tab ->
                                     NavigationBarItem(
                                         selected = activeTab == tab,
@@ -715,7 +742,32 @@ class MainActivity : ComponentActivity() {
                                     item {
                                         Card(modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Text("App Updates", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                                Text("Appearance — UI Theme", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
+                                                Text("Active: ${settings.uiTheme.label}", fontSize = 12.sp, color = accentColor)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    AppUiTheme.entries.forEach { t ->
+                                                        if (settings.uiTheme == t) {
+                                                            Button(onClick = {
+                                                                val next = settings.copy(uiTheme = t)
+                                                                settingsRepo.save(next)
+                                                                settings = next
+                                                            }) { Text(t.label.substringBefore(" "), fontSize = 12.sp) }
+                                                        } else {
+                                                            OutlinedButton(onClick = {
+                                                                val next = settings.copy(uiTheme = t)
+                                                                settingsRepo.save(next)
+                                                                settings = next
+                                                            }) { Text(t.label.substringBefore(" "), fontSize = 12.sp) }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text("App Updates", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
                                                 Text(updateCheckStatus, fontSize = 12.sp, color = Color(0xFF94A3B8))
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Button(onClick = {
@@ -904,18 +956,17 @@ class MainActivity : ComponentActivity() {
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier.size(88.dp).background(Color(0xFF0284C7), RoundedCornerShape(22.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("UC", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Bold)
-                                }
+                                Image(
+                                    painter = painterResource(id = R.drawable.castpulse_logo),
+                                    contentDescription = "UniversalCast Icon",
+                                    modifier = Modifier.size(96.dp)
+                                )
                                 Text("UniversalCast", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
                                 Text("Free · Offline-First · Open Source", color = Color(0xFF94A3B8), fontSize = 14.sp)
                                 Spacer(modifier = Modifier.height(6.dp))
                                 LinearProgressIndicator(
                                     modifier = Modifier.width(200.dp),
-                                    color = Color(0xFF38BDF8),
+                                    color = Color(0xFF2DD4BF),
                                     trackColor = Color(0xFF1E293B)
                                 )
                                 Text("v${UpdateChecker.CURRENT_VERSION}", color = Color(0xFF64748B), fontSize = 12.sp)
