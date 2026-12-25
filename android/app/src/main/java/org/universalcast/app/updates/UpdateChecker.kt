@@ -10,35 +10,51 @@ data class UpdateInfo(
     val latestVersion: String,
     val releaseUrl: String,
     val releaseNotes: String,
-    val isUpdateAvailable: Boolean
+    val isUpdateAvailable: Boolean,
+    val statusMessage: String = ""
 )
 
 /**
  * Optional, non-blocking update checker (never blocks offline LAN casting).
- * Checks GitHub Releases periodically and keeps showing an update banner until installed.
+ * Distinguishes UpToDate, UpdateAvailable, 404 (no public release yet), 401/403 (private/rate-limit), and offline.
  */
 object UpdateChecker {
-    const val CURRENT_VERSION = "0.2.3"
+    const val CURRENT_VERSION = "0.2.4"
     const val DEFAULT_FEED_URL = "https://api.github.com/repos/pankaj26-cmd/UniversalCast/releases/latest"
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
-    fun checkInBackground(onResult: (UpdateInfo?) -> Unit) {
+    fun checkInBackground(onResult: (UpdateInfo) -> Unit) {
         Thread({
             val info = try {
                 val req = Request.Builder()
                     .url(DEFAULT_FEED_URL)
                     .header("User-Agent", "UniversalCast-Android/$CURRENT_VERSION")
+                    .header("Accept", "application/vnd.github+json")
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) null
-                    else parseReleaseJson(resp.body?.string().orEmpty(), CURRENT_VERSION)
+                    when (resp.code) {
+                        404 -> UpdateInfo(
+                            CURRENT_VERSION, CURRENT_VERSION, "", "", false,
+                            "Installed v$CURRENT_VERSION. No public GitHub Release published yet (make repo public or publish a release tag)."
+                        )
+                        401, 403 -> UpdateInfo(
+                            CURRENT_VERSION, CURRENT_VERSION, "", "", false,
+                            "Installed v$CURRENT_VERSION. Update feed returned HTTP ${resp.code} (private repo or rate-limited)."
+                        )
+                        in 200..299 -> parseReleaseJson(resp.body?.string().orEmpty(), CURRENT_VERSION)
+                            ?: UpdateInfo(CURRENT_VERSION, CURRENT_VERSION, "", "", false, "Installed v$CURRENT_VERSION. Invalid update response.")
+                        else -> UpdateInfo(CURRENT_VERSION, CURRENT_VERSION, "", "", false, "Installed v$CURRENT_VERSION. Update server HTTP ${resp.code}.")
+                    }
                 }
             } catch (_: Exception) {
-                null // Offline LAN — stay completely silent
+                UpdateInfo(
+                    CURRENT_VERSION, CURRENT_VERSION, "", "", false,
+                    "Offline — cannot reach update server (installed v$CURRENT_VERSION). LAN casting still works."
+                )
             }
             onResult(info)
         }, "uc-update-check").apply { isDaemon = true; start() }
@@ -52,12 +68,15 @@ object UpdateChecker {
             val latestParts = normalizeVersion(rawTag)
             val currentParts = normalizeVersion(currentVersion)
             val isNewer = compareVersions(latestParts, currentParts) > 0
+            val latestStr = latestParts.joinToString(".")
+            val curStr = currentParts.joinToString(".")
             UpdateInfo(
-                currentVersion = currentParts.joinToString("."),
-                latestVersion = latestParts.joinToString("."),
+                currentVersion = curStr,
+                latestVersion = latestStr,
                 releaseUrl = obj.optString("html_url"),
                 releaseNotes = obj.optString("body").take(240),
-                isUpdateAvailable = isNewer
+                isUpdateAvailable = isNewer,
+                statusMessage = if (isNewer) "Update available: v$latestStr (installed: v$curStr)." else "You are up to date (v$curStr)."
             )
         }
     } catch (_: Exception) {

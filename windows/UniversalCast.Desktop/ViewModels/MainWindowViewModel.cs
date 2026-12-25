@@ -323,24 +323,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _lastUpdateCheckUtc = DateTimeOffset.UtcNow;
         UpdateCheckStatus = "Checking for updates...";
         var info = await _updateChecker.CheckForUpdateAsync();
-        if (info is not null && info.IsUpdateAvailable)
+        if (info.IsUpdateAvailable)
         {
             _updateReleaseUrl = info.ReleaseUrl;
             Dispatcher.UIThread.Post(() =>
             {
                 UpdateBannerText = $"Update available: v{info.LatestVersion} (installed: v{info.CurrentVersion}). This reminder stays visible until updated.";
-                UpdateCheckStatus = $"Update available: v{info.LatestVersion} (installed: v{info.CurrentVersion}).";
+                UpdateCheckStatus = info.StatusMessage;
                 IsUpdateBannerVisible = true;
             });
             _logger.Info("Updates", $"Newer version v{info.LatestVersion} detected (current v{info.CurrentVersion})");
         }
-        else if (info is not null)
-        {
-            UpdateCheckStatus = $"You are up to date (v{info.CurrentVersion}).";
-        }
         else
         {
-            UpdateCheckStatus = $"Offline or release feed unavailable (installed: v{UpdateChecker.CurrentAppVersion}).";
+            UpdateCheckStatus = info.StatusMessage;
+            _logger.Info("Updates", info.StatusMessage);
         }
     }
 
@@ -760,25 +757,53 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private async Task RunScreenStreamLoopAsync(WindowsScreenCaptureSource? capturer, StreamConfig config, CancellationToken token)
     {
         if (capturer is null)
+        {
+            Dispatcher.UIThread.Post(() => ShowError(ErrorCatalog.CapturePermissionDenied("Windows")));
             return;
+        }
 
-        var frameDelayMs = Math.Max(33, 1000 / Math.Clamp(config.TargetFps, 10, 30));
-        var quality = 58L;
+        var frameDelayMs = Math.Max(45, 1000 / Math.Clamp(config.TargetFps, 10, 20));
+        var quality = 55L;
         var windowStart = DateTimeOffset.UtcNow;
         long windowFrames = 0;
+        long totalFrames = 0;
         long windowBytes = 0;
+        var consecutiveNulls = 0;
 
-        while (!token.IsCancellationRequested && _activeClient is not null && _activeClient.IsConnected)
+        try
         {
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var frame = capturer.CaptureFrameJpeg(config.CaptureSourceId, config.Width, config.Height, quality);
-            if (frame is not null)
+            while (!token.IsCancellationRequested && _activeClient is not null && _activeClient.IsConnected)
             {
-                var ok = await _activeClient.SendEncryptedVideoFrameAsync(frame.Value.JpegBytes, frame.Value.Width, frame.Value.Height, token);
-                if (!ok) break;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var frame = capturer.CaptureFrameJpeg(config.CaptureSourceId, config.Width, config.Height, quality);
+                if (frame is null)
+                {
+                    consecutiveNulls++;
+                    if (consecutiveNulls == 3)
+                    {
+                        _logger.Warn("Cast", "Screen capture returned empty frames — check display access.");
+                        Dispatcher.UIThread.Post(() => StatusMessage = "Capture returned empty frames — check selected display.");
+                    }
+                    await Task.Delay(200, token);
+                    continue;
+                }
 
+                consecutiveNulls = 0;
+                var ok = await _activeClient.SendEncryptedVideoFrameAsync(frame.Value.JpegBytes, frame.Value.Width, frame.Value.Height, token);
+                if (!ok)
+                {
+                    _logger.Warn("Cast", "Failed sending encrypted frame — connection closed.");
+                    break;
+                }
+
+                totalFrames++;
                 windowFrames++;
                 windowBytes += frame.Value.JpegBytes.Length;
+
+                if (totalFrames == 1)
+                {
+                    _logger.Info("Cast", $"Sent first encrypted frame ({frame.Value.Width}×{frame.Value.Height}, {frame.Value.JpegBytes.Length / 1024} KB)");
+                }
 
                 var now = DateTimeOffset.UtcNow;
                 var elapsed = (now - windowStart).TotalSeconds;
@@ -799,16 +824,24 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
                 if (sw.ElapsedMilliseconds > frameDelayMs * 1.4 && quality > 38)
                     quality -= 4;
-                else if (sw.ElapsedMilliseconds < frameDelayMs * 0.6 && quality < 72)
+                else if (sw.ElapsedMilliseconds < frameDelayMs * 0.6 && quality < 70)
                     quality += 2;
-            }
 
-            var wait = frameDelayMs - (int)sw.ElapsedMilliseconds;
-            if (wait > 0)
-            {
-                try { await Task.Delay(wait, token); }
-                catch (OperationCanceledException) { break; }
+                var wait = frameDelayMs - (int)sw.ElapsedMilliseconds;
+                if (wait > 0)
+                    await Task.Delay(wait, token);
             }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            _logger.Error("Cast", "Screen streaming loop failed", ex);
+            Dispatcher.UIThread.Post(() =>
+            {
+                IsCasting = false;
+                ShowError(new ErrorInfo("STREAM_ERROR", "Screen streaming stopped", ex.Message,
+                    "Verify the receiver is still open and on the same Wi-Fi LAN, then reconnect."));
+            });
         }
     }
 

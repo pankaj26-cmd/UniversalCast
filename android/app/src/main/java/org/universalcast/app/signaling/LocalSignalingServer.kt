@@ -49,7 +49,8 @@ class LocalSignalingServer(
     private val onApprovalNeeded: (IncomingPairingRequest, (PairingDecision) -> Unit) -> Unit,
     private val onSessionStarted: (peerName: String, width: Int, height: Int, fps: Int) -> Unit,
     private val onVideoFrameReceived: (EncryptedVideoFrame) -> Unit,
-    private val onSessionStopped: (reason: String) -> Unit
+    private val onSessionStopped: (reason: String) -> Unit,
+    private val onDiagnostic: (String) -> Unit = {}
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
@@ -171,21 +172,60 @@ class LocalSignalingServer(
                     .put("protocolVersion", 1)
             )
 
-            // 2. Receive loop
+            // 2. Receive loop (with full RFC 6455 fragmented message reassembly)
+            var fragOpcode = 0
+            var fragBuffer: ByteArrayOutputStream? = null
+            var rxFrames = 0L
+
             while (running.get() && !socket.isClosed) {
                 val frame = readWsFrame(dataIn) ?: break
-                when (frame.opcode) {
+                val effectiveOpcode: Int
+                val messagePayload: ByteArray
+
+                if (frame.opcode == 0x8 || frame.opcode == 0x9 || frame.opcode == 0xA) {
+                    effectiveOpcode = frame.opcode
+                    messagePayload = frame.payload
+                } else if (!frame.fin) {
+                    if (frame.opcode != 0x0) {
+                        fragOpcode = frame.opcode
+                        fragBuffer = ByteArrayOutputStream(frame.payload.size * 2)
+                    }
+                    fragBuffer?.write(frame.payload)
+                    continue
+                } else if (frame.opcode == 0x0 && fragBuffer != null) {
+                    fragBuffer.write(frame.payload)
+                    effectiveOpcode = fragOpcode
+                    messagePayload = fragBuffer.toByteArray()
+                    fragBuffer = null
+                    fragOpcode = 0
+                } else {
+                    effectiveOpcode = frame.opcode
+                    messagePayload = frame.payload
+                }
+
+                when (effectiveOpcode) {
                     0x8 -> break // Close
-                    0x9 -> writeWsFrame(rawOut, writeLock, 0xA, frame.payload) // Ping -> Pong
+                    0x9 -> writeWsFrame(rawOut, writeLock, 0xA, messagePayload) // Ping -> Pong
                     0x2 -> { // Binary AES-256-GCM video frame
                         if (!authenticated || !approved || frameCipher == null) {
-                            sendError("SESSION_UNAUTHORIZED", "Authentication required", "Blocked unauthenticated media frame.")
+                            val msg = "Blocked binary frame (auth=$authenticated, approved=$approved, cipher=${frameCipher != null})"
+                            onDiagnostic(msg)
+                            sendError("SESSION_UNAUTHORIZED", "Authentication required", msg)
                             break
                         }
-                        frameCipher.decryptFrame(frame.payload)?.let(onVideoFrameReceived)
+                        val decrypted = frameCipher.decryptFrame(messagePayload)
+                        if (decrypted == null) {
+                            onDiagnostic("Frame decrypt failed (${messagePayload.size} bytes)")
+                        } else {
+                            rxFrames++
+                            if (rxFrames == 1L) {
+                                onDiagnostic("First frame received: ${decrypted.width}×${decrypted.height} (${decrypted.payload.size / 1024} KB)")
+                            }
+                            onVideoFrameReceived(decrypted)
+                        }
                     }
                     0x1 -> { // Text JSON signaling
-                        val msg = try { JSONObject(String(frame.payload, Charsets.UTF_8)) } catch (_: Exception) {
+                        val msg = try { JSONObject(String(messagePayload, Charsets.UTF_8)) } catch (_: Exception) {
                             sendError("SIGNALING_MALFORMED", "Invalid JSON", "Malformed signaling message blocked.")
                             continue
                         }
@@ -253,7 +293,12 @@ class LocalSignalingServer(
                                 if (peerEcdhPub.isNotBlank() && ephemeralEcdh != null) {
                                     frameCipher = try {
                                         SessionFrameCipher.deriveFromEcdh(ephemeralEcdh, peerEcdhPub, lastChallenge)
-                                    } catch (_: Exception) { null }
+                                    } catch (e: Exception) {
+                                        onDiagnostic("ECDH derivation failed: ${e.message}")
+                                        null
+                                    }
+                                } else {
+                                    onDiagnostic("Peer omitted ECDH public key")
                                 }
                                 authenticated = true
 
@@ -303,7 +348,8 @@ class LocalSignalingServer(
                     }
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            onDiagnostic("Connection error: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
             activeSockets.remove(socket)
             try { socket.close() } catch (_: Exception) {}
@@ -311,26 +357,27 @@ class LocalSignalingServer(
         }
     }
 
-    private data class WsFrame(val opcode: Int, val payload: ByteArray)
+    private data class WsFrame(val fin: Boolean, val opcode: Int, val payload: ByteArray)
 
     private fun readWsFrame(input: DataInputStream): WsFrame? {
         return try {
             val b0 = input.readUnsignedByte()
+            val fin = (b0 and 0x80) != 0
             val opcode = b0 and 0x0F
             val b1 = input.readUnsignedByte()
             val masked = (b1 and 0x80) != 0
             var length = (b1 and 0x7F).toLong()
             if (length == 126L) length = input.readUnsignedShort().toLong()
             else if (length == 127L) length = input.readLong()
-            val maxAllowed = if (opcode == 0x2) 4 * 1024 * 1024L else 256 * 1024L
-            if (length < 0 || length > maxAllowed) throw IOException("Frame exceeds limit")
+            val maxAllowed = if (opcode == 0x2 || opcode == 0x0) 4 * 1024 * 1024L else 256 * 1024L
+            if (length < 0 || length > maxAllowed) throw IOException("Frame exceeds limit: $length")
             val mask = if (masked) ByteArray(4).also { input.readFully(it) } else null
             val data = ByteArray(length.toInt())
             input.readFully(data)
             if (mask != null) {
                 for (i in data.indices) data[i] = (data[i].toInt() xor mask[i and 3].toInt()).toByte()
             }
-            WsFrame(opcode, data)
+            WsFrame(fin, opcode, data)
         } catch (_: Exception) {
             null
         }

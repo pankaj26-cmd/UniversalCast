@@ -49,6 +49,12 @@ import org.universalcast.app.signaling.LocalSignalingClient
 import org.universalcast.app.signaling.LocalSignalingServer
 import org.universalcast.app.signaling.PairingDecision
 import android.net.Uri
+import android.view.WindowManager
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import org.universalcast.app.storage.SettingsRepository
 import org.universalcast.app.ui.QrScannerOverlay
 import org.universalcast.app.updates.UpdateChecker
@@ -99,8 +105,25 @@ class MainActivity : ComponentActivity() {
             var isConnecting by remember { mutableStateOf(false) }
             var showQrScanner by remember { mutableStateOf(false) }
             var receivedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+            var rxFrameCount by remember { mutableLongStateOf(0L) }
             var fitMode by remember { mutableStateOf(true) }
             var isRxFullScreen by remember { mutableStateOf(false) }
+
+            // True immersive fullscreen (hides status/nav bars) + keep screen awake while casting/receiving
+            LaunchedEffect(isRxFullScreen, isCasting, receivedBitmap != null) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (isRxFullScreen) {
+                    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+                if (isRxFullScreen || isCasting || receivedBitmap != null) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
             var rxSessionText by remember { mutableStateOf("Waiting for incoming connection...") }
             var pendingApproval by remember { mutableStateOf<Pair<IncomingPairingRequest, (PairingDecision) -> Unit>?>(null) }
             var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -280,8 +303,11 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 while (true) {
                     UpdateChecker.checkInBackground { info ->
-                        if (info != null && info.isUpdateAvailable) {
-                            runOnUiThread { availableUpdate = info }
+                        runOnUiThread {
+                            if (info.isUpdateAvailable) {
+                                availableUpdate = info
+                            }
+                            updateCheckStatus = info.statusMessage
                         }
                     }
                     delay(6 * 60 * 60 * 1000L) // Re-check every 6 hours while app stays open
@@ -351,14 +377,30 @@ class MainActivity : ComponentActivity() {
                     onVideoFrameReceived = { frame ->
                         val bmp = BitmapFactory.decodeByteArray(frame.payload, 0, frame.payload.size)
                         if (bmp != null) {
-                            runOnUiThread { receivedBitmap = bmp }
+                            runOnUiThread {
+                                rxFrameCount++
+                                receivedBitmap = bmp
+                                rxSessionText = "LIVE ${frame.width}×${frame.height} · Frame #$rxFrameCount"
+                            }
+                        } else {
+                            runOnUiThread {
+                                statusMessage = "Received frame but JPEG decode failed (${frame.payload.size} B)"
+                            }
                         }
                     },
                     onSessionStopped = { reason ->
                         runOnUiThread {
                             receivedBitmap = null
+                            rxFrameCount = 0L
+                            isRxFullScreen = false
                             rxSessionText = "Session ended ($reason) — ready on :$serverPort"
                             statusMessage = "Receiver idle: $reason"
+                        }
+                    },
+                    onDiagnostic = { diag ->
+                        runOnUiThread {
+                            statusMessage = diag
+                            rxSessionText = diag
                         }
                     }
                 )
@@ -562,7 +604,13 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 }
                                                 Box(
-                                                    modifier = Modifier.fillMaxWidth().height(220.dp).background(Color(0xFF020617), RoundedCornerShape(8.dp)),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(220.dp)
+                                                        .background(Color(0xFF020617), RoundedCornerShape(8.dp))
+                                                        .pointerInput(Unit) {
+                                                            detectTapGestures(onDoubleTap = { isRxFullScreen = !isRxFullScreen })
+                                                        },
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     val bmp = receivedBitmap
@@ -607,14 +655,10 @@ class MainActivity : ComponentActivity() {
                                                         updateCheckStatus = "Checking for updates..."
                                                         UpdateChecker.checkInBackground { info ->
                                                             runOnUiThread {
-                                                                if (info != null && info.isUpdateAvailable) {
+                                                                if (info.isUpdateAvailable) {
                                                                     availableUpdate = info
-                                                                    updateCheckStatus = "Update v${info.latestVersion} available!"
-                                                                } else if (info != null) {
-                                                                    updateCheckStatus = "You are up to date (v${info.currentVersion})."
-                                                                } else {
-                                                                    updateCheckStatus = "Offline or update feed unavailable (v${UpdateChecker.CURRENT_VERSION})."
                                                                 }
+                                                                updateCheckStatus = info.statusMessage
                                                             }
                                                         }
                                                     }) { Text("Check for Updates") }
@@ -677,9 +721,16 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Full-screen Receiver Video Overlay
+                    // True Full-Screen Receiver Video Overlay (double-tap to toggle, edge-to-edge black)
                     if (isRxFullScreen) {
-                        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black)
+                                .pointerInput(Unit) {
+                                    detectTapGestures(onDoubleTap = { isRxFullScreen = false })
+                                }
+                        ) {
                             val bmp = receivedBitmap
                             if (bmp != null) {
                                 Image(
@@ -693,8 +744,12 @@ class MainActivity : ComponentActivity() {
                             }
                             Row(
                                 modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                if (rxFrameCount > 0) {
+                                    Text("#$rxFrameCount", color = Color(0xFF4ADE80), fontSize = 11.sp)
+                                }
                                 OutlinedButton(onClick = { fitMode = !fitMode }) { Text(if (fitMode) "Fit" else "Fill", color = Color.White) }
                                 Button(onClick = { isRxFullScreen = false }) { Text("Exit") }
                             }
