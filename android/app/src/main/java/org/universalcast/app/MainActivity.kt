@@ -134,12 +134,24 @@ class MainActivity : ComponentActivity() {
                     am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
                 }
                 "seek_back", "rewind" -> {
-                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND))
-                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_REWIND))
+                    val didSeek = org.universalcast.app.media.MediaSeekService.seekBy(this@MainActivity, -10_000L)
+                    if (!didSeek) {
+                        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND))
+                        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_REWIND))
+                        if (!org.universalcast.app.media.MediaSeekService.isEnabled(this@MainActivity)) {
+                            runOnUiThread { statusMessage = "For ±10s seek in YouTube/VLC, tap 'Enable Media Seek' in Settings." }
+                        }
+                    }
                 }
                 "seek_forward", "fast_forward" -> {
-                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD))
-                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD))
+                    val didSeek = org.universalcast.app.media.MediaSeekService.seekBy(this@MainActivity, 10_000L)
+                    if (!didSeek) {
+                        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD))
+                        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD))
+                        if (!org.universalcast.app.media.MediaSeekService.isEnabled(this@MainActivity)) {
+                            runOnUiThread { statusMessage = "For ±10s seek in YouTube/VLC, tap 'Enable Media Seek' in Settings." }
+                        }
+                    }
                 }
                 "next" -> {
                     am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT))
@@ -988,10 +1000,15 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onRemoteMediaControl = { action ->
-                        if (settings.allowRemoteMediaControl) runOnUiThread { dispatchAndroidMediaKey(action) }
+                        if (settingsRepo.load().allowRemoteMediaControl) {
+                            runOnUiThread { dispatchAndroidMediaKey(action) }
+                        } else {
+                            fileLogger.warn("Security", "Blocked remote media control '$action' (disabled in Settings)")
+                            runOnUiThread { statusMessage = "Blocked '$action' — turn ON 'Allow Media Play/Pause & Volume' in Settings." }
+                        }
                     },
                     onRemoteFileListRequested = { path ->
-                        if (!settings.allowRemoteFileAccess) {
+                        if (!settingsRepo.load().allowRemoteFileAccess) {
                             signalingClient?.sendRemoteFileListResponse(
                                 JSONObject().put("path", path).put("parentPath", "").put("allowed", false)
                                     .put("error", "Remote file access disabled in Settings.").put("items", org.json.JSONArray())
@@ -1092,7 +1109,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onRemoteMediaControl = { action ->
-                        if (settings.allowRemoteMediaControl) {
+                        if (settingsRepo.load().allowRemoteMediaControl) {
                             when (action.lowercase()) {
                                 "mic_mute" -> runOnUiThread { isSenderMicMuted = true; ScreenCaptureService.isMicMuted = true; statusMessage = "Sender mic muted by receiver" }
                                 "mic_unmute" -> runOnUiThread { isSenderMicMuted = false; ScreenCaptureService.isMicMuted = false; statusMessage = "Sender mic unmuted by receiver" }
@@ -1486,10 +1503,11 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onRemoteMediaControl = { action ->
-                        if (settings.allowRemoteMediaControl) {
+                        if (settingsRepo.load().allowRemoteMediaControl) {
                             runOnUiThread { dispatchAndroidMediaKey(action) }
                         } else {
-                            fileLogger.warn("Security", "Blocked remote media control (disabled in Settings)")
+                            fileLogger.warn("Security", "Blocked remote media control '$action' (disabled in Settings)")
+                            runOnUiThread { statusMessage = "Blocked '$action' — turn ON 'Allow Media Play/Pause & Volume' in Settings." }
                         }
                     },
                     onRemoteFileListRequested = { path, reply ->
@@ -1644,10 +1662,14 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onRemoteMediaControl = { action ->
-                        if (settings.allowRemoteMediaControl) runOnUiThread { dispatchAndroidMediaKey(action) }
+                        if (settingsRepo.load().allowRemoteMediaControl) {
+                            runOnUiThread { dispatchAndroidMediaKey(action) }
+                        } else {
+                            runOnUiThread { statusMessage = "Blocked '$action' — turn ON 'Allow Media Play/Pause & Volume' in Settings." }
+                        }
                     },
                     onRemoteFileListRequested = { path, reply ->
-                        if (!settings.allowRemoteFileAccess) {
+                        if (!settingsRepo.load().allowRemoteFileAccess) {
                             reply(JSONObject().put("path", path).put("parentPath", "").put("allowed", false).put("error", "Remote file access disabled in Settings.").put("items", org.json.JSONArray()))
                         } else {
                             reply(RemoteFileHelper.toJson(RemoteFileHelper.listDirectory(path, this@MainActivity)))
@@ -2233,6 +2255,17 @@ class MainActivity : ComponentActivity() {
                                                     Switch(checked = settings.allowRemoteMediaControl, onCheckedChange = {
                                                         val next = settings.copy(allowRemoteMediaControl = it); settingsRepo.save(next); settings = next
                                                     })
+                                                }
+                                                val seekGranted = org.universalcast.app.media.MediaSeekService.isEnabled(this@MainActivity)
+                                                OutlinedButton(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    onClick = {
+                                                        try {
+                                                            startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                                        } catch (_: Exception) {}
+                                                    }
+                                                ) {
+                                                    Text(if (seekGranted) "✓ Media Seek (±10s) Active" else "Enable Media Seek (±10s for YouTube/VLC)")
                                                 }
                                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                                     Text("Allow Browse, Play & Transfer Files", fontSize = 12.sp, color = primaryTextColor)

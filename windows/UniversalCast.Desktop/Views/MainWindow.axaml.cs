@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using UniversalCast.Desktop.ViewModels;
 
 namespace UniversalCast.Desktop.Views;
@@ -18,7 +19,7 @@ public partial class MainWindow : Window
                 vm.FullScreenRequested += ApplyFullScreen;
             }
         };
-        KeyDown += OnWindowKeyDown;
+        AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
     }
 
     private void ApplyFullScreen(bool enable)

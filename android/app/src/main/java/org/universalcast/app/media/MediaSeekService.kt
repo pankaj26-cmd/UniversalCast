@@ -1,0 +1,62 @@
+package org.universalcast.app.media
+
+import android.content.ComponentName
+import android.content.Context
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.os.SystemClock
+import android.provider.Settings
+import android.service.notification.NotificationListenerService
+
+/**
+ * Lightweight NotificationListenerService used strictly locally to obtain active
+ * MediaSession controllers for real ±10s seeking (YouTube, VLC, Spotify, Chrome, MX Player, etc.).
+ * Never reads, stores, or transmits any notification text.
+ * © 2026 Pankaj (pankaj26-cmd) · MIT License
+ */
+class MediaSeekService : NotificationListenerService() {
+    companion object {
+        fun isEnabled(context: Context): Boolean {
+            val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+                ?: return false
+            val cn = ComponentName(context, MediaSeekService::class.java).flattenToString()
+            return flat.contains(cn, ignoreCase = true)
+        }
+
+        /**
+         * Seeks the currently playing or most recent active MediaSession by deltaMs (e.g. +10_000L / -10_000L).
+         * Returns true if a live session handled seekTo().
+         */
+        fun seekBy(context: Context, deltaMs: Long): Boolean {
+            if (!isEnabled(context)) return false
+            return try {
+                val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+                    ?: return false
+                val sessions = msm.getActiveSessions(ComponentName(context, MediaSeekService::class.java))
+                if (sessions.isEmpty()) return false
+
+                // Prefer actively PLAYING session; otherwise pick first session with a PlaybackState
+                val controller: MediaController = sessions.firstOrNull {
+                    it.playbackState?.state == PlaybackState.STATE_PLAYING
+                } ?: sessions.firstOrNull { it.playbackState != null } ?: sessions.first()
+
+                val pb = controller.playbackState ?: return false
+                var currentPos = pb.position
+                if (pb.state == PlaybackState.STATE_PLAYING && pb.lastPositionUpdateTime > 0L) {
+                    val elapsed = (SystemClock.elapsedRealtime() - pb.lastPositionUpdateTime).coerceAtLeast(0L)
+                    currentPos += (elapsed * pb.playbackSpeed).toLong()
+                }
+                val duration = controller.metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+                val rawTarget = (currentPos + deltaMs).coerceAtLeast(0L)
+                val target = if (duration > 0L) rawTarget.coerceAtMost(duration) else rawTarget
+                controller.transportControls.seekTo(target)
+                true
+            } catch (_: SecurityException) {
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+}

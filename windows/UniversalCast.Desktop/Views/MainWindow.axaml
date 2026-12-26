@@ -4,7 +4,7 @@
         xmlns:models="using:UniversalCast.Core.Models"
         x:Class="UniversalCast.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Title="UniversalCast v2.3.3 — Free P2P Screen Mirroring, Chat &amp; Files"
+        Title="UniversalCast v2.3.4 — Free P2P Screen Mirroring, Chat &amp; Files"
         Icon="/Assets/universalcast.ico"
         Width="1160" Height="760"
         MinWidth="820" MinHeight="560"
