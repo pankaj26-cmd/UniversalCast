@@ -136,7 +136,7 @@
         <div id="status" class="muted" style="color:var(--hi);font-weight:600;">Connecting to Cloudflare Durable Object room...</div>
         <div class="stage" id="stage">
           <div class="stage-hint" id="stageHint">Waiting for sender to start streaming...</div>
-          <video id="video" autoplay playsinline></video>
+          <video id="video" autoplay playsinline muted></video>
           <canvas id="liveCanvas"></canvas>
         </div>
         <div id="statsLine" class="muted" style="font-size:11.5px;">Mode: Idle · Viewers: 0</div>
@@ -195,7 +195,10 @@
 
   <script>
     const RELAY_BASE = 'wss://universalcast-relay.universalcast-relay.workers.dev';
-    const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+    const ICE = [
+      { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
+      { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' }
+    ];
     const params = new URLSearchParams(location.search);
     const codeEl = document.getElementById('roomCode');
     const nameEl = document.getElementById('displayName');
@@ -223,6 +226,7 @@
     let role = 'viewer', micOn = false, speakerMuted = false, webrtcVideoActive = false;
     let viewerCount = 0, rxFrameCount = 0, fpsWindowTs = Date.now(), drawBusy = false, pendingBlob = null;
     let mediaRec = null, vnChunks = [], rxFileMeta = null, rxFileParts = [], rxBytes = 0;
+    let pendingIce = [], lastOfferSdp = '', statsTimer = null;
 
     const getCode = () => codeEl.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
     const setStatus = m => { statusEl.textContent = m; };
@@ -369,16 +373,35 @@
         statsEl.textContent = statsEl.textContent.replace(/Viewers: \d+/, `Viewers: ${viewerCount}`);
       } else if (t === 'system' && msg.text) {
         if (!webrtcVideoActive) setStatus(msg.text);
-      } else if (t === 'offer' && role === 'viewer' && pc && msg.data) {
+      } else if (t === 'offer' && role === 'viewer' && pc && msg.data && msg.data.sdp) {
+        if (msg.data.sdp === lastOfferSdp && pc.currentRemoteDescription) return;
+        lastOfferSdp = msg.data.sdp;
         pc.setRemoteDescription(msg.data)
-          .then(() => pc.createAnswer())
-          .then(ans => pc.setLocalDescription(ans).then(() => sendSig({ type: 'answer', data: ans })))
-          .then(() => setStatus('WebRTC answer sent — connecting crisp P2P video...'))
+          .then(async () => {
+            while (pendingIce.length > 0) {
+              const c = pendingIce.shift();
+              try { await pc.addIceCandidate(c); } catch {}
+            }
+            const ans = await pc.createAnswer();
+            await pc.setLocalDescription(ans);
+            sendSig({ type: 'answer', data: ans });
+            setStatus('WebRTC answer sent — connecting crisp 30 FPS P2P video...');
+          })
           .catch(() => {});
       } else if (t === 'answer' && role === 'sender' && pc && msg.data && !pc.currentRemoteDescription) {
-        pc.setRemoteDescription(msg.data).then(() => setStatus('Viewer connected — negotiating P2P...')).catch(() => {});
+        pc.setRemoteDescription(msg.data).then(async () => {
+          while (pendingIce.length > 0) {
+            const c = pendingIce.shift();
+            try { await pc.addIceCandidate(c); } catch {}
+          }
+          setStatus('Viewer connected — negotiating P2P...');
+        }).catch(() => {});
       } else if (t === 'ice' && pc && msg.data) {
-        pc.addIceCandidate(msg.data).catch(() => {});
+        if (pc.currentRemoteDescription) {
+          pc.addIceCandidate(msg.data).catch(() => {});
+        } else {
+          pendingIce.push(msg.data);
+        }
       }
     }
 
@@ -504,26 +527,49 @@
 
     function createPeer() {
       stopMediaOnly();
+      pendingIce = [];
+      lastOfferSdp = '';
       pc = new RTCPeerConnection({ iceServers: ICE });
       pc.onicecandidate = e => { if (e.candidate) sendSig({ type: 'ice', data: e.candidate }); };
       pc.ontrack = e => {
-        if (e.streams[0]) {
-          webrtcVideoActive = true;
-          canvasEl.style.display = 'none';
-          videoEl.style.display = 'block';
-          stageHint.style.display = 'none';
-          videoEl.srcObject = e.streams[0];
-          videoEl.muted = speakerMuted;
-          setStatus('LIVE — Direct WebRTC P2P encrypted (DTLS-SRTP)!');
-          statsEl.textContent = `Mode: WebRTC P2P Direct · Viewers: ${viewerCount}`;
-        }
+        const stream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
+        videoEl.srcObject = stream;
+        videoEl.muted = true; // Guarantee instant autoplay on Brave/Chrome/Safari mobile!
+        canvasEl.style.display = 'none';
+        videoEl.style.display = 'block';
+        stageHint.style.display = 'none';
+        videoEl.play().catch(() => {
+          videoEl.controls = true;
+          setStatus('Tap Play on video to start stream.');
+        });
+        statsEl.textContent = `Mode: WebRTC P2P (${pc.connectionState}) · Waiting for first video frame... · Viewers: ${viewerCount}`;
+      };
+      videoEl.onplaying = () => {
+        webrtcVideoActive = true;
+        stageHint.style.display = 'none';
+        setStatus('LIVE — Direct WebRTC P2P encrypted (30 FPS HD)!');
       };
       pc.ondatachannel = e => setupDc(e.channel);
       pc.onconnectionstatechange = () => {
-        if (pc && (pc.connectionState === 'connected' || pc.connectionState === 'failed')) {
-          setStatus(`WebRTC: ${pc.connectionState}`);
+        if (!pc) return;
+        const st = pc.connectionState;
+        if (st === 'connected') {
+          setStatus('LIVE — Direct WebRTC P2P connected (30 FPS HD)!');
+        } else if (st === 'failed') {
+          webrtcVideoActive = false;
+          setStatus('Direct P2P blocked by mobile/corporate NAT — check relay or retry.');
+          statsEl.textContent = `Mode: WebRTC P2P FAILED (NAT blocked) · Viewers: ${viewerCount}`;
+        } else {
+          statsEl.textContent = `Mode: WebRTC P2P (${st}) · ${videoEl.videoWidth || 0}×${videoEl.videoHeight || 0} · Viewers: ${viewerCount}`;
         }
       };
+      if (statsTimer) clearInterval(statsTimer);
+      statsTimer = setInterval(() => {
+        if (pc && videoEl.videoWidth > 0) {
+          webrtcVideoActive = true;
+          statsEl.textContent = `Mode: WebRTC P2P (${pc.connectionState}) · ${videoEl.videoWidth}×${videoEl.videoHeight} crisp · Viewers: ${viewerCount}`;
+        }
+      }, 1500);
     }
 
     async function startSender() {
@@ -720,6 +766,7 @@
       setStatus(`Copied link: ${url}`);
     }
     function stopMediaOnly() {
+      if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
       micOn = false;
       stopLiveMicStreaming();
       try { watchWs?.close(); } catch {} watchWs = null;

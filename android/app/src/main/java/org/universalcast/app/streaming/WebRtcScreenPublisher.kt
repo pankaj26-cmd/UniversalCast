@@ -43,6 +43,8 @@ class WebRtcScreenPublisher(
     @Volatile private var videoSource: VideoSource? = null
     @Volatile private var videoTrack: VideoTrack? = null
     private val stopped = AtomicBoolean(false)
+    private val pendingRemoteIce = mutableListOf<IceCandidate>()
+    @Volatile private var hasRemoteAnswer = false
 
     fun start(mediaProjectionData: Intent, relayBaseUrl: String, roomCode: String) {
         stopped.set(false)
@@ -128,15 +130,29 @@ class WebRtcScreenPublisher(
                     val msg = try { JSONObject(text) } catch (_: Exception) { return }
                     when (msg.optString("type")) {
                         "viewer_joined" -> {
-                            onStatus("Browser viewer joined — starting P2P HD video...")
-                            createOfferAndSend()
+                            val state = pc?.connectionState()
+                            if (state != PeerConnection.PeerConnectionState.CONNECTED && state != PeerConnection.PeerConnectionState.CONNECTING) {
+                                onStatus("Browser viewer joined — starting P2P HD video...")
+                                createOfferAndSend()
+                            }
                         }
                         "answer" -> {
                             val data = msg.optJSONObject("data") ?: return
                             val sdp = data.optString("sdp")
                             if (sdp.isNotBlank()) {
                                 pc?.setRemoteDescription(
-                                    NoopSdpObserver(),
+                                    object : SdpObserver {
+                                        override fun onSetSuccess() {
+                                            hasRemoteAnswer = true
+                                            synchronized(pendingRemoteIce) {
+                                                pendingRemoteIce.forEach { pc?.addIceCandidate(it) }
+                                                pendingRemoteIce.clear()
+                                            }
+                                        }
+                                        override fun onCreateSuccess(p0: SessionDescription?) {}
+                                        override fun onCreateFailure(p0: String?) {}
+                                        override fun onSetFailure(p0: String?) {}
+                                    },
                                     SessionDescription(SessionDescription.Type.ANSWER, sdp)
                                 )
                             }
@@ -145,13 +161,16 @@ class WebRtcScreenPublisher(
                             val c = msg.optJSONObject("data") ?: return
                             val cand = c.optString("candidate")
                             if (cand.isNotBlank()) {
-                                pc?.addIceCandidate(
-                                    IceCandidate(
-                                        c.optString("sdpMid", "0"),
-                                        c.optInt("sdpMLineIndex", 0),
-                                        cand
-                                    )
+                                val ice = IceCandidate(
+                                    c.optString("sdpMid", "0"),
+                                    c.optInt("sdpMLineIndex", 0),
+                                    cand
                                 )
+                                if (hasRemoteAnswer) {
+                                    pc?.addIceCandidate(ice)
+                                } else {
+                                    synchronized(pendingRemoteIce) { pendingRemoteIce.add(ice) }
+                                }
                             }
                         }
                     }
@@ -174,10 +193,17 @@ class WebRtcScreenPublisher(
         if (stopped.get()) return
 
         try { pc?.close(); pc?.dispose() } catch (_: Exception) {}
+        hasRemoteAnswer = false
+        synchronized(pendingRemoteIce) { pendingRemoteIce.clear() }
         val iceServers = listOf(
             PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
             PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer()
+            PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
+            PeerConnection.IceServer.builder(listOf(
+                "turn:openrelay.metered.ca:80",
+                "turn:openrelay.metered.ca:443",
+                "turn:openrelay.metered.ca:443?transport=tcp"
+            )).setUsername("openrelayproject").setPassword("openrelayproject").createIceServer()
         )
         val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
