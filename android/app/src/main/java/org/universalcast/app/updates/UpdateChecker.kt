@@ -25,7 +25,7 @@ data class UpdateInfo(
  * Never blocks offline LAN casting.
  */
 object UpdateChecker {
-    const val CURRENT_VERSION = "2.0.0"
+    const val CURRENT_VERSION = "2.0.1"
     const val DEFAULT_FEED_URL = "https://api.github.com/repos/pankaj26-cmd/UniversalCast/releases/latest"
     private const val HTML_LATEST_URL = "https://github.com/pankaj26-cmd/UniversalCast/releases/latest"
     private const val DOWNLOAD_BASE = "https://github.com/pankaj26-cmd/UniversalCast/releases/download"
