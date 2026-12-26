@@ -4,7 +4,7 @@
         xmlns:models="using:UniversalCast.Core.Models"
         x:Class="UniversalCast.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Title="UniversalCast v2.3.1 — Free P2P Screen Mirroring, Chat &amp; Files"
+        Title="UniversalCast v2.3.2 — Free P2P Screen Mirroring, Chat &amp; Files"
         Icon="/Assets/universalcast.ico"
         Width="1160" Height="760"
         MinWidth="820" MinHeight="560"
@@ -647,25 +647,29 @@
                    IsVisible="{Binding HasReceivedFrame}"
                    HorizontalAlignment="Center" VerticalAlignment="Center"
                    DoubleTapped="OnVideoDoubleTapped" />
-            <Border Background="#CC0B1120" CornerRadius="10" Padding="10,6" Margin="16"
-                    HorizontalAlignment="Right" VerticalAlignment="Top" BorderBrush="#334155" BorderThickness="1">
-                <WrapPanel Orientation="Horizontal" MaxWidth="1100">
-                    <TextBlock Text="{Binding ActiveStatsText}" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,8,4" />
-                    <Button Content="⏮" ToolTip.Tip="Previous track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="8,4" Margin="0,0,5,4" />
-                    <Button Content="⏯" ToolTip.Tip="Play / Pause" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" Margin="0,0,5,4" />
-                    <Button Content="⏭" ToolTip.Tip="Next track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="8,4" Margin="0,0,5,4" />
-                    <Button Content="🔉 -" ToolTip.Tip="Volume Down" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="8,4" Margin="0,0,5,4" />
-                    <Button Content="🔊 +" ToolTip.Tip="Volume Up" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="8,4" Margin="0,0,5,4" />
-                    <Button Content="🔇" ToolTip.Tip="Mute / Unmute" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="8,4" Margin="0,0,5,4" />
-                    <Button Content="🎤 Mic" ToolTip.Tip="Mute/Unmute Sender Mic" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mic_toggle" Padding="8,4" Margin="0,0,5,4" />
-                    <Button Content="{Binding TalkMicButtonText}" Command="{Binding ToggleTalkMicCommand}" Padding="8,4" Margin="0,0,5,4" />
-                    <Button Content="{Binding ChatButtonText}" Command="{Binding ToggleChatCommand}" Padding="8,4" Margin="0,0,5,4" />
-                    <Button Content="{Binding ReceiverAudioButtonText}" Command="{Binding ToggleReceiverAudioMuteCommand}" Padding="9,4" Margin="0,0,5,4" />
-                    <Button Content="📁 Files" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="9,4" Margin="0,0,5,4" />
-                    <Button Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" Padding="10,4" Margin="0,0,5,4" />
-                    <Button Classes="primary" Content="Exit Full Screen (Esc)" Command="{Binding ExitReceiverFullScreenCommand}" Padding="10,4" Margin="0,0,5,4" />
-                    <Button Classes="danger" Content="Stop" Command="{Binding StopReceiveModeCommand}" Padding="10,4" Margin="0,0,5,4" />
-                </WrapPanel>
+            <Border Background="#DD0B1120" CornerRadius="14" Padding="12,8" Margin="18"
+                    HorizontalAlignment="Center" VerticalAlignment="Bottom" BorderBrush="#475569" BorderThickness="1">
+                <StackPanel Spacing="6">
+                    <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" MaxWidth="1180">
+                        <TextBlock Text="{Binding ActiveStatsText}" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,10,4" />
+                        <Button Content="⏮" ToolTip.Tip="Previous track (← / J)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="⏯" ToolTip.Tip="Play / Pause (Space / K)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" Margin="0,0,5,4" />
+                        <Button Content="⏭" ToolTip.Tip="Next track (→ / L)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="🔉 -" ToolTip.Tip="Volume Down (↓)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="🔊 +" ToolTip.Tip="Volume Up (↑)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="🔇" ToolTip.Tip="Mute / Unmute Sender (M)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="🎤 Mic" ToolTip.Tip="Mute/Unmute Sender Mic" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mic_toggle" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="{Binding TalkMicButtonText}" ToolTip.Tip="Two-Way Talk Mic (T)" Command="{Binding ToggleTalkMicCommand}" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="{Binding ChatButtonText}" ToolTip.Tip="Live Chat (C)" Command="{Binding ToggleChatCommand}" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="{Binding ReceiverAudioButtonText}" ToolTip.Tip="Receiver Audio (A)" Command="{Binding ToggleReceiverAudioMuteCommand}" Padding="9,4" Margin="0,0,5,4" />
+                        <Button Content="📁 Files" ToolTip.Tip="Browse Sender Files (B)" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="9,4" Margin="0,0,5,4" />
+                        <Button Content="Fit / Fill" ToolTip.Tip="Toggle Fit / Fill (F)" Command="{Binding ToggleVideoFitCommand}" Padding="10,4" Margin="0,0,5,4" />
+                        <Button Classes="primary" Content="Exit Full Screen (Esc)" Command="{Binding ExitReceiverFullScreenCommand}" Padding="10,4" Margin="0,0,5,4" />
+                        <Button Classes="danger" Content="Stop" ToolTip.Tip="Stop (Ctrl+Shift+S)" Command="{Binding StopReceiveModeCommand}" Padding="10,4" Margin="0,0,5,4" />
+                    </WrapPanel>
+                    <TextBlock Text="Shortcuts: Space/K Play-Pause · ←/→ Prev/Next · ↑/↓ Vol · M Mute · A Audio · T Talk · C Chat · F Fit/Fill · B Files · F11/Esc Fullscreen"
+                               FontSize="10.5" Foreground="#94A3B8" HorizontalAlignment="Center" />
+                </StackPanel>
             </Border>
         </Grid>
 

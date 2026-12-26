@@ -40,15 +40,98 @@ public partial class MainWindow : Window
         if (DataContext is not MainWindowViewModel vm)
             return;
 
+        // Always allow F11 & Escape even inside text boxes
         if (e.Key == Key.F11)
         {
             vm.ToggleReceiverFullScreenCommand.Execute(null);
             e.Handled = true;
+            return;
         }
-        else if (e.Key == Key.Escape && vm.IsReceiverFullScreen)
+        if (e.Key == Key.Escape)
         {
-            vm.ExitReceiverFullScreenCommand.Execute(null);
+            if (vm.IsChatOpen)
+            {
+                vm.CloseChatCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+            if (vm.IsRemoteFilesOpen)
+            {
+                vm.CloseRemoteFilesBrowserCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+            if (vm.IsReceiverFullScreen)
+            {
+                vm.ExitReceiverFullScreenCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+        }
+
+        // Skip single-key shortcuts when typing inside a TextBox or ComboBox
+        if (FocusManager?.GetFocusedElement() is TextBox)
+            return;
+
+        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+
+        if (ctrl && shift && e.Key == Key.S)
+        {
+            vm.StopReceiveModeCommand.Execute(null);
             e.Handled = true;
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case Key.Space:
+            case Key.K:
+                vm.SendReceiverMediaActionCommand.Execute("play_pause");
+                e.Handled = true;
+                break;
+            case Key.Left:
+            case Key.J:
+                vm.SendReceiverMediaActionCommand.Execute("prev");
+                e.Handled = true;
+                break;
+            case Key.Right:
+            case Key.L:
+                vm.SendReceiverMediaActionCommand.Execute("next");
+                e.Handled = true;
+                break;
+            case Key.Up:
+                vm.SendReceiverMediaActionCommand.Execute("vol_up");
+                e.Handled = true;
+                break;
+            case Key.Down:
+                vm.SendReceiverMediaActionCommand.Execute("vol_down");
+                e.Handled = true;
+                break;
+            case Key.M:
+                vm.SendReceiverMediaActionCommand.Execute("mute");
+                e.Handled = true;
+                break;
+            case Key.A:
+                vm.ToggleReceiverAudioMuteCommand.Execute(null);
+                e.Handled = true;
+                break;
+            case Key.T:
+                vm.ToggleTalkMicCommand.Execute(null);
+                e.Handled = true;
+                break;
+            case Key.C:
+                vm.ToggleChatCommand.Execute(null);
+                e.Handled = true;
+                break;
+            case Key.F:
+                vm.ToggleVideoFitCommand.Execute(null);
+                e.Handled = true;
+                break;
+            case Key.B:
+                vm.OpenRemoteFilesBrowserCommand.Execute(null);
+                e.Handled = true;
+                break;
         }
     }
 

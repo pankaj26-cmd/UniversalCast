@@ -1132,10 +1132,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             await _signalingServer.SendAsync(_activeRxPeer, SignalingTypes.RemoteMediaControl, new { action });
             StatusMessage = $"Sent media/volume control: {action}";
         }
+        else if (_bridgeReceiver.HasActiveSession)
+        {
+            await _bridgeReceiver.SendAsync(SignalingTypes.RemoteMediaControl, new { action });
+            StatusMessage = $"Sent media/volume control (relay): {action}";
+        }
         else if (_activeClient is not null && _activeClient.IsConnected)
         {
             await _activeClient.SendRemoteMediaControlAsync(action);
             StatusMessage = $"Sent media/volume control: {action}";
+        }
+        else
+        {
+            StatusMessage = "No active session connected — connect a sender first.";
         }
     }
 
@@ -1172,6 +1181,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             if (_activeRxPeer is not null)
                 await _signalingServer.SendAsync(_activeRxPeer, SignalingTypes.RemoteFileOpen, new { path = entry.Path });
+            else if (_bridgeReceiver.HasActiveSession)
+                await _bridgeReceiver.SendAsync(SignalingTypes.RemoteFileOpen, new { path = entry.Path });
             else if (_activeClient is not null && _activeClient.IsConnected)
                 await _activeClient.RequestRemoteFileOpenAsync(entry.Path);
             else
@@ -1190,6 +1201,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             if (_activeRxPeer is not null)
                 await _signalingServer.SendAsync(_activeRxPeer, SignalingTypes.RemoteFileListRequest, new { path });
+            else if (_bridgeReceiver.HasActiveSession)
+                await _bridgeReceiver.SendAsync(SignalingTypes.RemoteFileListRequest, new { path });
             else if (_activeClient is not null && _activeClient.IsConnected)
                 await _activeClient.RequestRemoteFileListAsync(path);
             else
@@ -1230,6 +1243,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             if (_activeRxPeer is not null)
                 await _signalingServer.SendAsync(_activeRxPeer, SignalingTypes.RemoteFileDownloadRequest, new { path = entry.Path });
+            else if (_bridgeReceiver.HasActiveSession)
+                await _bridgeReceiver.SendAsync(SignalingTypes.RemoteFileDownloadRequest, new { path = entry.Path });
             else if (_activeClient is not null && _activeClient.IsConnected)
                 await _activeClient.RequestRemoteFileDownloadAsync(entry.Path);
             else
