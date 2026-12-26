@@ -193,15 +193,15 @@
                                 </StackPanel>
                             </Border>
 
-                                    <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <Button Classes="primary" Content="Connect &amp; Cast Screen" Command="{Binding ConnectAndCastCommand}" />
-                                        <Button Classes="primary" Content="{Binding ReconnectButtonText}" IsVisible="{Binding CanReconnect}" Command="{Binding ReconnectLastCommand}" />
-                                        <Button Content="{Binding SenderMicButtonText}" Command="{Binding ToggleSenderMicMuteCommand}" />
-                                        <Button Content="{Binding TalkMicButtonText}" ToolTip.Tip="Two-way voice mic talkback" Command="{Binding ToggleTalkMicCommand}" />
-                                        <Button Content="{Binding ChatButtonText}" Command="{Binding ToggleChatCommand}" />
-                                        <Button Content="Test Local Capture" Command="{Binding PreviewLocalCaptureCommand}" />
-                                        <Button Classes="danger" Content="Stop Casting" Command="{Binding CancelOrStopCastCommand}" />
-                                    </StackPanel>
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button Classes="primary" Content="Connect &amp; Cast Screen" Command="{Binding ConnectAndCastCommand}" Margin="0,0,8,6" />
+                                        <Button Classes="primary" Content="{Binding ReconnectButtonText}" IsVisible="{Binding CanReconnect}" Command="{Binding ReconnectLastCommand}" Margin="0,0,8,6" />
+                                        <Button Content="{Binding SenderMicButtonText}" Command="{Binding ToggleSenderMicMuteCommand}" Margin="0,0,8,6" />
+                                        <Button Content="{Binding TalkMicButtonText}" ToolTip.Tip="Two-way voice mic talkback" Command="{Binding ToggleTalkMicCommand}" Margin="0,0,8,6" />
+                                        <Button Content="{Binding ChatButtonText}" Command="{Binding ToggleChatCommand}" Margin="0,0,8,6" />
+                                        <Button Content="Test Local Capture" Command="{Binding PreviewLocalCaptureCommand}" Margin="0,0,8,6" />
+                                        <Button Classes="danger" Content="Stop Casting" Command="{Binding CancelOrStopCastCommand}" Margin="0,0,8,6" />
+                                    </WrapPanel>
 
                                     <Border Classes="card" IsVisible="{Binding HasSenderPreview}">
                                         <StackPanel Spacing="6">
@@ -278,6 +278,7 @@
                                             <TextBlock Text="Invitation Code (No Camera)" FontWeight="SemiBold" Foreground="{Binding ThemeText}" />
                                             <TextBlock Text="{Binding ActiveInviteCode}" FontFamily="Consolas" FontSize="32" FontWeight="Bold" Foreground="{Binding ThemeHighlight}" />
                                             <TextBlock Text="{Binding InviteCountdownText}" FontSize="12" Foreground="{Binding ThemeMuted}" />
+                                            <TextBlock Text="{Binding RelayBridgeStatusText}" FontSize="11" Foreground="#10B981" TextWrapping="Wrap" />
                                             <Button Content="Regenerate Code" Command="{Binding RegenerateInviteCodeCommand}" HorizontalAlignment="Left" />
                                             <Border Height="1" Background="{Binding ThemeBorder}" Margin="0,4" />
                                             <TextBlock Text="Shareable Browser Link (No App Install Needed)" FontWeight="SemiBold" FontSize="12" Foreground="{Binding ThemeText}" />
@@ -297,25 +298,25 @@
                                                 <Button Grid.Column="2" Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" />
                                                 <Button Grid.Column="3" Classes="primary" Content="Full Screen (F11)" Command="{Binding ToggleReceiverFullScreenCommand}" />
                                             </Grid>
-                                            <Border Background="#020617" CornerRadius="8" MinHeight="260" BorderBrush="#334155" BorderThickness="1">
+                                            <Border Background="#020617" CornerRadius="8" MinHeight="200" BorderBrush="#334155" BorderThickness="1">
                                                 <Grid>
                                                     <TextBlock Text="Waiting for approved encrypted video stream..." Foreground="#94A3B8" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasReceivedFrame}" />
-                                                    <Image Source="{Binding ReceivedFrameBitmap}" RenderOptions.BitmapInterpolationMode="HighQuality" Stretch="{Binding VideoStretchMode}" IsVisible="{Binding HasReceivedFrame}" MaxHeight="420" DoubleTapped="OnVideoDoubleTapped" />
+                                                    <Image Source="{Binding ReceivedFrameBitmap}" RenderOptions.BitmapInterpolationMode="HighQuality" Stretch="{Binding VideoStretchMode}" IsVisible="{Binding HasReceivedFrame}" MaxHeight="360" DoubleTapped="OnVideoDoubleTapped" />
                                                 </Grid>
                                             </Border>
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <Button Content="⏮" ToolTip.Tip="Previous track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="9,4" />
-                                                <Button Content="⏯" ToolTip.Tip="Play / Pause" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" />
-                                                <Button Content="⏭" ToolTip.Tip="Next track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="9,4" />
-                                                <Button Content="🔉 -" ToolTip.Tip="Sender Volume Down" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="9,4" />
-                                                <Button Content="🔊 +" ToolTip.Tip="Sender Volume Up" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="9,4" />
-                                                <Button Content="🔇" ToolTip.Tip="Sender Mute" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="9,4" />
-                                                <Button Content="🎤 Sender Mic" ToolTip.Tip="Mute/Unmute Sender Mic" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mic_toggle" Padding="9,4" />
-                                                <Button Content="{Binding TalkMicButtonText}" ToolTip.Tip="Two-way voice mic talkback" Command="{Binding ToggleTalkMicCommand}" Padding="9,4" />
-                                                <Button Content="{Binding ChatButtonText}" Command="{Binding ToggleChatCommand}" Padding="9,4" />
-                                                <Button Content="{Binding ReceiverAudioButtonText}" Command="{Binding ToggleReceiverAudioMuteCommand}" Padding="9,4" />
-                                                <Button Content="📁 Open File" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="10,4" />
-                                            </StackPanel>
+                                            <WrapPanel Orientation="Horizontal">
+                                                <Button Content="⏮" ToolTip.Tip="Previous track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="⏯" ToolTip.Tip="Play / Pause" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" Margin="0,0,5,5" />
+                                                <Button Content="⏭" ToolTip.Tip="Next track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="🔉 -" ToolTip.Tip="Sender Volume Down" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="🔊 +" ToolTip.Tip="Sender Volume Up" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="🔇" ToolTip.Tip="Sender Mute" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="🎤 Sender Mic" ToolTip.Tip="Mute/Unmute Sender Mic" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mic_toggle" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="{Binding TalkMicButtonText}" ToolTip.Tip="Two-way voice mic talkback" Command="{Binding ToggleTalkMicCommand}" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="{Binding ChatButtonText}" Command="{Binding ToggleChatCommand}" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="{Binding ReceiverAudioButtonText}" Command="{Binding ToggleReceiverAudioMuteCommand}" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="📁 Open File" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="10,4" Margin="0,0,5,5" />
+                                            </WrapPanel>
                                             <TextBlock Text="{Binding ActiveSessionLabel}" Foreground="#16A34A" />
                                             <TextBlock Text="{Binding ActiveStatsText}" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                         </StackPanel>
@@ -329,7 +330,7 @@
                                                 <Button Grid.Column="1" Content="{Binding TalkMicButtonText}" Command="{Binding ToggleTalkMicCommand}" Padding="10,5" />
                                                 <Button Grid.Column="2" Classes="primary" Content="{Binding VoiceNoteButtonText}" Command="{Binding ToggleVoiceNoteCommand}" Padding="10,5" />
                                             </Grid>
-                                            <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
+                                            <ScrollViewer MaxHeight="95" VerticalScrollBarVisibility="Auto">
                                                 <ItemsControl ItemsSource="{Binding ChatMessages}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate x:DataType="models:ChatEntry">
@@ -422,12 +423,27 @@
                                         <TextBlock Text="Public Shareable Browser Link URL (optional https:// tunnel for friends without the app)" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                         <TextBox Text="{Binding SettingsPublicShareUrl}" Watermark="https://your-tunnel.trycloudflare.com" />
                                     </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Spacing="12">
-                                        <Button Classes="primary" Content="Save Settings" Command="{Binding SaveSettingsCommand}" />
-                                        <Button Content="Restore Safe Defaults" Command="{Binding RestoreDefaultSettingsCommand}" />
-                                        <Button Content="Start Guided Tour" Command="{Binding OpenGuidedTourCommand}" />
-                                    </StackPanel>
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button Classes="primary" Content="Save Settings" Command="{Binding SaveSettingsCommand}" Margin="0,0,8,6" />
+                                        <Button Content="Restore Safe Defaults" Command="{Binding RestoreDefaultSettingsCommand}" Margin="0,0,8,6" />
+                                        <Button Content="Start Guided Tour" Command="{Binding OpenGuidedTourCommand}" Margin="0,0,8,6" />
+                                        <Button Content="Owner Bug Reports Inbox" Command="{Binding OpenOwnerReportsCommand}" Margin="0,0,8,6" />
+                                    </WrapPanel>
                                     <TextBlock Text="{Binding SettingsFeedback}" Foreground="#4ADE80" FontSize="12" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Report a Bug / Send Screenshot directly to Owner -->
+                            <Border Classes="card">
+                                <StackPanel Spacing="10">
+                                    <TextBlock Text="🐛 Report a Bug / Send Screenshot to Owner" FontWeight="SemiBold" Foreground="{Binding ThemeText}" />
+                                    <TextBlock Text="{Binding BugReportStatus}" FontSize="12" Foreground="{Binding ThemeMuted}" TextWrapping="Wrap" />
+                                    <TextBox Text="{Binding BugReportText}" Watermark="Describe what went wrong (device, Wi-Fi/4G, steps)..." AcceptsReturn="True" Height="76" TextWrapping="Wrap" />
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button Content="📎 Attach Screenshot" Command="{Binding AttachBugScreenshotCommand}" Margin="0,0,8,6" />
+                                        <TextBlock Text="{Binding BugScreenshotLabel}" FontSize="12" Foreground="{Binding ThemeHighlight}" VerticalAlignment="Center" Margin="0,0,12,6" />
+                                        <Button Classes="primary" Content="Send Bug Report" Command="{Binding SubmitBugReportCommand}" Margin="0,0,8,6" />
+                                    </WrapPanel>
                                 </StackPanel>
                             </Border>
 
@@ -510,23 +526,23 @@
                    DoubleTapped="OnVideoDoubleTapped" />
             <Border Background="#CC0B1120" CornerRadius="10" Padding="10,6" Margin="16"
                     HorizontalAlignment="Right" VerticalAlignment="Top" BorderBrush="#334155" BorderThickness="1">
-                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding ActiveStatsText}" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,6,0" />
-                    <Button Content="⏮" ToolTip.Tip="Previous track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="8,4" />
-                    <Button Content="⏯" ToolTip.Tip="Play / Pause" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" />
-                    <Button Content="⏭" ToolTip.Tip="Next track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="8,4" />
-                    <Button Content="🔉 -" ToolTip.Tip="Volume Down" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="8,4" />
-                    <Button Content="🔊 +" ToolTip.Tip="Volume Up" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="8,4" />
-                    <Button Content="🔇" ToolTip.Tip="Mute / Unmute" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="8,4" />
-                    <Button Content="🎤 Mic" ToolTip.Tip="Mute/Unmute Sender Mic" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mic_toggle" Padding="8,4" />
-                    <Button Content="{Binding TalkMicButtonText}" Command="{Binding ToggleTalkMicCommand}" Padding="8,4" />
-                    <Button Content="{Binding ChatButtonText}" Command="{Binding ToggleChatCommand}" Padding="8,4" />
-                    <Button Content="{Binding ReceiverAudioButtonText}" Command="{Binding ToggleReceiverAudioMuteCommand}" Padding="9,4" />
-                    <Button Content="📁 Files" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="9,4" />
-                    <Button Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" Padding="10,4" />
-                    <Button Classes="primary" Content="Exit Full Screen (Esc)" Command="{Binding ExitReceiverFullScreenCommand}" Padding="10,4" />
-                    <Button Classes="danger" Content="Stop" Command="{Binding StopReceiveModeCommand}" Padding="10,4" />
-                </StackPanel>
+                <WrapPanel Orientation="Horizontal" MaxWidth="1100">
+                    <TextBlock Text="{Binding ActiveStatsText}" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,8,4" />
+                    <Button Content="⏮" ToolTip.Tip="Previous track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="8,4" Margin="0,0,5,4" />
+                    <Button Content="⏯" ToolTip.Tip="Play / Pause" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" Margin="0,0,5,4" />
+                    <Button Content="⏭" ToolTip.Tip="Next track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="8,4" Margin="0,0,5,4" />
+                    <Button Content="🔉 -" ToolTip.Tip="Volume Down" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="8,4" Margin="0,0,5,4" />
+                    <Button Content="🔊 +" ToolTip.Tip="Volume Up" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="8,4" Margin="0,0,5,4" />
+                    <Button Content="🔇" ToolTip.Tip="Mute / Unmute" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="8,4" Margin="0,0,5,4" />
+                    <Button Content="🎤 Mic" ToolTip.Tip="Mute/Unmute Sender Mic" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mic_toggle" Padding="8,4" Margin="0,0,5,4" />
+                    <Button Content="{Binding TalkMicButtonText}" Command="{Binding ToggleTalkMicCommand}" Padding="8,4" Margin="0,0,5,4" />
+                    <Button Content="{Binding ChatButtonText}" Command="{Binding ToggleChatCommand}" Padding="8,4" Margin="0,0,5,4" />
+                    <Button Content="{Binding ReceiverAudioButtonText}" Command="{Binding ToggleReceiverAudioMuteCommand}" Padding="9,4" Margin="0,0,5,4" />
+                    <Button Content="📁 Files" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="9,4" Margin="0,0,5,4" />
+                    <Button Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" Padding="10,4" Margin="0,0,5,4" />
+                    <Button Classes="primary" Content="Exit Full Screen (Esc)" Command="{Binding ExitReceiverFullScreenCommand}" Padding="10,4" Margin="0,0,5,4" />
+                    <Button Classes="danger" Content="Stop" Command="{Binding StopReceiveModeCommand}" Padding="10,4" Margin="0,0,5,4" />
+                </WrapPanel>
             </Border>
         </Grid>
 
@@ -623,6 +639,15 @@
                     </Grid>
                 </Grid>
             </Border>
+        </Border>
+
+        <!-- Owner Bug Report Popup Banner -->
+        <Border Grid.RowSpan="3" IsVisible="{Binding IsOwnerReportAlertVisible}" Background="#EE1E1B4B" BorderBrush="#F59E0B" BorderThickness="2" CornerRadius="12" Padding="14,10" Margin="16" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+            <WrapPanel Orientation="Horizontal">
+                <TextBlock Text="{Binding OwnerReportAlertText}" Foreground="#FEF3C7" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,4" />
+                <Button Classes="primary" Content="Review" Command="{Binding OpenOwnerReportsCommand}" Padding="10,4" Margin="0,0,6,4" />
+                <Button Content="Dismiss" Command="{Binding DismissOwnerReportAlertCommand}" Padding="10,4" Margin="0,0,0,4" />
+            </WrapPanel>
         </Border>
 
         <!-- First-Time After Update & Replayable Guided Tour Overlay -->

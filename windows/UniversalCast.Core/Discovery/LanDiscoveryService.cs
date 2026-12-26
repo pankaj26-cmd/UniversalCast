@@ -72,7 +72,7 @@ public sealed class LanDiscoveryService : IAsyncDisposable
     {
         var name = ni.Name;
         var desc = ni.Description;
-        string[] virtualTokens = ["vEthernet", "WSL", "Hyper-V", "VirtualBox", "VMware", "Docker", "Loopback", "Teredo", "isatap", "Bluetooth", "ZeroTier", "Tailscale", "Hamachi"];
+        string[] virtualTokens = ["vEthernet", "WSL", "Hyper-V", "VirtualBox", "VMware", "Docker", "Loopback", "Teredo", "isatap", "Bluetooth", "ZeroTier", "Tailscale", "Hamachi", "Npcap", "Radmin", "WireGuard", "ProtonVPN", "NordLynx"];
         foreach (var token in virtualTokens)
         {
             if (name.Contains(token, StringComparison.OrdinalIgnoreCase) ||

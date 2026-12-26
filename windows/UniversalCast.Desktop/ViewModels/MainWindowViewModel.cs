@@ -153,6 +153,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _chatButtonText = "💬 Chat";
     [ObservableProperty] private bool _isRecordingVoiceNote;
     [ObservableProperty] private string _voiceNoteButtonText = "🎙 Voice Note";
+    [ObservableProperty] private string _relayBridgeStatusText = "Connecting to any-network relay...";
+    [ObservableProperty] private string _bugReportText = string.Empty;
+    [ObservableProperty] private string _bugScreenshotPath = string.Empty;
+    [ObservableProperty] private string _bugScreenshotLabel = "No screenshot attached";
+    [ObservableProperty] private string _bugReportStatus = "Found a bug? Attach a screenshot, describe it, and send directly to the owner.";
+    [ObservableProperty] private bool _isSubmittingBugReport;
+    [ObservableProperty] private int _ownerReportCount;
+    [ObservableProperty] private bool _isOwnerReportAlertVisible;
+    [ObservableProperty] private string _ownerReportAlertText = string.Empty;
+    private string _bugScreenshotBase64 = string.Empty;
+    private string _bugScreenshotMime = "image/png";
+    private int _lastSeenOwnerReportCount;
+    private DateTimeOffset _lastOwnerPollUtc = DateTimeOffset.MinValue;
     private WindowsAudioCapture? _voiceNoteCapture;
     private MemoryStream? _voiceNoteStream;
     private DateTimeOffset _voiceNoteStartedUtc;
@@ -414,7 +427,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             ApprovalHandler = HandleIncomingApprovalAsync
         };
-        _bridgeReceiver.StatusChanged += msg => Dispatcher.UIThread.Post(() => StatusMessage = msg);
+        _bridgeReceiver.StatusChanged += msg => Dispatcher.UIThread.Post(() =>
+        {
+            RelayBridgeStatusText = msg;
+            StatusMessage = msg;
+        });
         _bridgeReceiver.SessionStarted += (peerName, cfg) => Dispatcher.UIThread.Post(() =>
         {
             _sessionStartedUtc = DateTimeOffset.UtcNow;
@@ -796,6 +813,119 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     }
 
     [RelayCommand]
+    private void OpenOwnerReports()
+    {
+        IsOwnerReportAlertVisible = false;
+        var pub = string.IsNullOrWhiteSpace(SettingsPublicShareUrl) ? AppSettings.DefaultPublicRelayUrl : SettingsPublicShareUrl.Trim().TrimEnd('/');
+        OpenExternalUrl($"{pub}/owner/reports");
+    }
+
+    [RelayCommand]
+    private void DismissOwnerReportAlert() => IsOwnerReportAlertVisible = false;
+
+    [RelayCommand]
+    private async Task AttachBugScreenshotAsync()
+    {
+        try
+        {
+            if (Avalonia.Application.Current?.ApplicationLifetime is not Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop ||
+                desktop.MainWindow?.StorageProvider is not { } sp) return;
+            var files = await sp.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
+            {
+                Title = "Select Bug Screenshot",
+                AllowMultiple = false,
+                FileTypeFilter = [Avalonia.Platform.Storage.FilePickerFileTypes.ImageAll]
+            });
+            var file = files.FirstOrDefault();
+            if (file is null) return;
+            await using var stream = await file.OpenReadAsync();
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            if (ms.Length > 3 * 1024 * 1024)
+            {
+                BugReportStatus = "Screenshot is larger than 3 MB — pick a smaller image.";
+                return;
+            }
+            _bugScreenshotBase64 = Convert.ToBase64String(ms.ToArray());
+            var name = file.Name;
+            _bugScreenshotMime = name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
+                ? "image/jpeg" : "image/png";
+            BugScreenshotPath = name;
+            BugScreenshotLabel = $"Attached: {name} ({ms.Length / 1024} KB)";
+        }
+        catch (Exception ex) { BugReportStatus = $"Could not attach screenshot: {ex.Message}"; }
+    }
+
+    [RelayCommand]
+    private async Task SubmitBugReportAsync()
+    {
+        if (IsSubmittingBugReport) return;
+        var desc = (BugReportText ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(desc))
+        {
+            BugReportStatus = "Please write a short description of the issue first.";
+            return;
+        }
+        IsSubmittingBugReport = true;
+        BugReportStatus = "Sending report to owner...";
+        try
+        {
+            var pub = string.IsNullOrWhiteSpace(SettingsPublicShareUrl) ? AppSettings.DefaultPublicRelayUrl : SettingsPublicShareUrl.Trim().TrimEnd('/');
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            var payload = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                appVersion = UpdateChecker.CurrentAppVersion,
+                platform = "Windows",
+                deviceName = DeviceName,
+                description = desc,
+                mimeType = _bugScreenshotMime,
+                screenshotBase64 = _bugScreenshotBase64
+            });
+            using var resp = await http.PostAsync($"{pub}/api/report", new StringContent(payload, System.Text.Encoding.UTF8, "application/json"));
+            if (resp.IsSuccessStatusCode)
+            {
+                BugReportText = string.Empty;
+                _bugScreenshotBase64 = string.Empty;
+                BugScreenshotLabel = "No screenshot attached";
+                BugReportStatus = "✅ Bug report sent! The owner can review it immediately.";
+                _ = PollOwnerReportsAsync();
+            }
+            else
+            {
+                BugReportStatus = $"Could not send report (HTTP {(int)resp.StatusCode}).";
+            }
+        }
+        catch (Exception ex) { BugReportStatus = $"Send failed: {ex.Message}"; }
+        finally { IsSubmittingBugReport = false; }
+    }
+
+    private async Task PollOwnerReportsAsync()
+    {
+        try
+        {
+            var pub = string.IsNullOrWhiteSpace(SettingsPublicShareUrl) ? AppSettings.DefaultPublicRelayUrl : SettingsPublicShareUrl.Trim().TrimEnd('/');
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+            var json = await http.GetStringAsync($"{pub}/api/reports?slim=1");
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("count", out var cEl))
+            {
+                var count = cEl.GetInt32();
+                Dispatcher.UIThread.Post(() =>
+                {
+                    OwnerReportCount = count;
+                    if (count > _lastSeenOwnerReportCount)
+                    {
+                        OwnerReportAlertText = $"🐛 {count} bug report(s) waiting for review in Owner Inbox!";
+                        IsOwnerReportAlertVisible = true;
+                        _lastSeenOwnerReportCount = count;
+                    }
+                });
+            }
+        }
+        catch { }
+    }
+
+    [RelayCommand]
     private void FinishGuidedTour()
     {
         IsGuidedTourOpen = false;
@@ -828,9 +958,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         var primaryIp = LocalAddresses.FirstOrDefault(a => !a.IsIpv6)?.IpAddress ?? "127.0.0.1";
         var port = IsReceiving ? _signalingServer.ListeningPort : SignalingPort;
         var baseUrl = string.IsNullOrWhiteSpace(pub) ? $"http://{primaryIp}:{port}" : pub;
-        var code = ActiveInviteCode.Replace(" ", "").Trim();
-        var hasCode = !string.IsNullOrWhiteSpace(code) && !code.Contains("----");
-        ShareBrowserLink = hasCode ? $"{baseUrl}/cast?code={code}" : $"{baseUrl}/cast";
+        var code = InvitationCodeService.NormalizeCode(ActiveInviteCode);
+        var hasCode = !string.IsNullOrWhiteSpace(code) && ActiveInviteCode != "---- ----";
+        if (!string.IsNullOrWhiteSpace(pub))
+            ShareBrowserLink = hasCode ? $"{baseUrl}/watch?room={code}" : baseUrl;
+        else
+            ShareBrowserLink = hasCode ? $"{baseUrl}/cast?code={ActiveInviteCode.Trim()}" : $"{baseUrl}/cast";
     }
 
     [RelayCommand]
@@ -1336,6 +1469,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             hosts = ["127.0.0.1"];
 
         var settings = _store.LoadSettings();
+        // Keep QR's embedded relay bridge code ALWAYS fresh & registered!
+        if (ActiveInviteCode == "---- ----" || DateTimeOffset.UtcNow >= _inviteExpiresAtUtc.AddSeconds(-15))
+            RegenerateInviteCode();
+        else
+        {
+            var rUrl = string.IsNullOrWhiteSpace(settings.PublicShareBaseUrl) ? AppSettings.DefaultPublicRelayUrl : settings.PublicShareBaseUrl;
+            _bridgeReceiver.Register(rUrl, ActiveInviteCode);
+        }
+
         var port = IsReceiving ? _signalingServer.ListeningPort : settings.SignalingPort;
         var pubRelay = string.IsNullOrWhiteSpace(settings.PublicShareBaseUrl) ? AppSettings.DefaultPublicRelayUrl : settings.PublicShareBaseUrl;
         var bridgeCode = ActiveInviteCode == "---- ----" ? string.Empty : InvitationCodeService.NormalizeCode(ActiveInviteCode);
@@ -2102,6 +2244,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         if ((now - _lastUpdateCheckUtc) > TimeSpan.FromHours(6))
         {
             _ = CheckForUpdatesAsync();
+        }
+        if ((now - _lastOwnerPollUtc) > TimeSpan.FromSeconds(60))
+        {
+            _lastOwnerPollUtc = now;
+            _ = PollOwnerReportsAsync();
         }
     }
 

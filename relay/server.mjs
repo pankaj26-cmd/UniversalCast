@@ -31,6 +31,8 @@ const lastFrames = new Map();   // roomId -> Buffer
 const chatHistory = new Map();  // roomId -> Array<object>
 const commEnabled = new Map();  // roomId -> boolean
 const activeRooms = new Map();  // roomId -> timestamp
+const bugReports = [];          // latest 50 owner-reviewable bug reports (with screenshots)
+const MAX_BUG_REPORTS = 50;
 
 function sanitizeRoom(urlObj) {
   const raw = urlObj.searchParams.get('room') || urlObj.searchParams.get('t') || '';
@@ -259,7 +261,93 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-    res.end(JSON.stringify({ ok: true, version: '1.6.0', rooms: activeRooms.size, bridges: bridgePairs.size, author: 'Pankaj (pankaj26-cmd)' }));
+    res.end(JSON.stringify({ ok: true, version: '1.7.0', rooms: activeRooms.size, bridges: bridgePairs.size, reports: bugReports.length, author: 'Pankaj (pankaj26-cmd)' }));
+    return;
+  }
+
+  // CORS preflight for bug reports API
+  if (req.method === 'OPTIONS' && pathname.startsWith('/api/')) {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type'
+    });
+    res.end();
+    return;
+  }
+
+  // Submit in-app Bug Report (description + optional screenshot image)
+  if (req.method === 'POST' && pathname === '/api/report') {
+    let raw = '';
+    let tooLarge = false;
+    req.on('data', chunk => {
+      raw += chunk.toString('utf8');
+      if (raw.length > 5_000_000) { tooLarge = true; req.destroy(); }
+    });
+    req.on('end', () => {
+      if (tooLarge) return;
+      try {
+        const body = JSON.parse(raw || '{}');
+        const desc = String(body.description || '').trim().slice(0, 2000);
+        if (!desc) {
+          res.writeHead(400, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+          res.end(JSON.stringify({ ok: false, error: 'Please write a short description of the issue.' }));
+          return;
+        }
+        const report = {
+          id: crypto.randomUUID(),
+          ts: Date.now(),
+          appVersion: String(body.appVersion || 'unknown').slice(0, 24),
+          platform: String(body.platform || 'unknown').slice(0, 24),
+          deviceName: String(body.deviceName || 'Device').slice(0, 64),
+          description: desc,
+          mimeType: String(body.mimeType || 'image/png').slice(0, 40),
+          screenshotBase64: String(body.screenshotBase64 || '').slice(0, 4_200_000)
+        };
+        bugReports.unshift(report);
+        if (bugReports.length > MAX_BUG_REPORTS) bugReports.pop();
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+        res.end(JSON.stringify({ ok: true, id: report.id }));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+        res.end(JSON.stringify({ ok: false, error: 'Invalid JSON report payload.' }));
+      }
+    });
+    return;
+  }
+
+  // Owner popup counter & list (used by owner mode inside app + web inbox)
+  if (req.method === 'GET' && pathname === '/api/reports') {
+    const slim = urlObj.searchParams.get('slim') === '1';
+    const items = bugReports.map(r => slim
+      ? { id: r.id, ts: r.ts, appVersion: r.appVersion, platform: r.platform, deviceName: r.deviceName, description: r.description, hasScreenshot: Boolean(r.screenshotBase64) }
+      : r);
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ count: bugReports.length, items }));
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/owner/reports') {
+    const escapeHtml = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const cards = bugReports.length === 0
+      ? '<p style="color:#94a3b8;">No bug reports yet. Reports submitted from Android/Windows appear here instantly.</p>'
+      : bugReports.map(r => `
+        <div style="background:#1e1b4b;border:1px solid #4338ca;border-radius:14px;padding:16px;margin-bottom:14px;">
+          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12px;color:#5eead4;">
+            <strong>${escapeHtml(r.platform)} · v${escapeHtml(r.appVersion)} · ${escapeHtml(r.deviceName)}</strong>
+            <span>${new Date(r.ts).toLocaleString()}</span>
+          </div>
+          <p style="margin:10px 0;white-space:pre-wrap;color:#f8fafc;line-height:1.45;">${escapeHtml(r.description)}</p>
+          ${r.screenshotBase64 ? `<img src="data:${escapeHtml(r.mimeType || 'image/png')};base64,${escapeHtml(r.screenshotBase64)}" style="max-width:100%;max-height:480px;border-radius:10px;border:1px solid #334155;" />` : '<div style="font-size:12px;color:#94a3b8;">(No screenshot attached)</div>'}
+        </div>`).join('');
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>UniversalCast — Owner Bug Reports</title></head>
+      <body style="font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;margin:0;padding:20px;max-width:900px;margin-inline:auto;">
+        <h1 style="margin:0 0 6px;">UniversalCast — Owner Bug Reports (${bugReports.length})</h1>
+        <p style="color:#94a3b8;font-size:13px;margin:0 0 18px;">© 2026 Pankaj (pankaj26-cmd) · Refresh page anytime for new reports.</p>
+        ${cards}
+      </body></html>`;
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(html);
     return;
   }
 
@@ -310,7 +398,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (pathname === '/' || pathname === '/watch') {
+  if (pathname === '/' || pathname === '/watch' || pathname === '/cast') {
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -450,12 +538,18 @@ server.on('upgrade', (req, socket) => {
       safeWrite(pair.receiver, null, readyPkt);
       safeWrite(pair.sender, null, readyPkt);
     } else if (role === 'sender' && (!pair.receiver || pair.receiver.destroyed)) {
-      const waitPkt = encodeWsFrame(0x1, Buffer.from(JSON.stringify({
-        v: 1,
-        type: 'error',
-        payload: { code: 'PEER_OFFLINE', title: 'Receiver not online', message: 'No receiver registered for this code on the relay yet. Open Receive tab on the target phone/PC.', retryable: true }
-      }), 'utf8'));
-      safeWrite(socket, null, waitPkt);
+      // Grace wait up to 5s in case receiver is briefly reconnecting on mobile data!
+      setTimeout(() => {
+        const cur = bridgePairs.get(code);
+        if (!cur || cur.sender !== socket || socket.destroyed) return;
+        if (cur.receiver && !cur.receiver.destroyed) return;
+        const waitPkt = encodeWsFrame(0x1, Buffer.from(JSON.stringify({
+          v: 1,
+          type: 'error',
+          payload: { code: 'PEER_OFFLINE', title: 'Receiver not online', message: 'Receiver code is expired or offline on relay. Tap Regenerate Code on the receiver and retry.', retryable: true }
+        }), 'utf8'));
+        safeWrite(socket, null, waitPkt);
+      }, 5000);
     }
 
     const pingIv = setInterval(() => {
@@ -587,5 +681,5 @@ setInterval(() => {
 }, 60_000).unref();
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`UniversalCast Relay v1.6.0 running on :${PORT} — © 2026 Pankaj (pankaj26-cmd)`);
+  console.log(`UniversalCast Relay v1.7.0 running on :${PORT} — © 2026 Pankaj (pankaj26-cmd)`);
 });

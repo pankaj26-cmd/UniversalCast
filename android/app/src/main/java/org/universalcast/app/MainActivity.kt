@@ -30,6 +30,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -94,6 +96,7 @@ class MainActivity : ComponentActivity() {
     private var signalingServer: LocalSignalingServer? = null
     private var signalingClient: LocalSignalingClient? = null
 
+    @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val trustStore = TrustStore(this)
@@ -185,6 +188,98 @@ class MainActivity : ComponentActivity() {
             var relayCommAllowed by remember { mutableStateOf(true) }
             var showGuidedTour by remember { mutableStateOf(false) }
             var tourStep by remember { mutableIntStateOf(0) }
+            var bugReportText by remember { mutableStateOf("") }
+            var bugScreenshotB64 by remember { mutableStateOf("") }
+            var bugScreenshotLabel by remember { mutableStateOf("No screenshot attached") }
+            var bugReportStatus by remember { mutableStateOf("Found a bug? Attach a screenshot, write what happened, and send to the owner.") }
+            var isSubmittingBug by remember { mutableStateOf(false) }
+            var ownerBugAlertCount by remember { mutableIntStateOf(0) }
+            var lastSeenBugCount by remember { mutableIntStateOf(0) }
+            var showOwnerBugBanner by remember { mutableStateOf(false) }
+
+            val bugImagePicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.GetContent()
+            ) { uri ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                Thread({
+                    try {
+                        contentResolver.openInputStream(uri)?.use { stream ->
+                            val raw = stream.readBytes()
+                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+                            var sample = 1
+                            val maxSrc = maxOf(bounds.outWidth, bounds.outHeight)
+                            while (maxSrc / (sample * 2) >= 1024) sample *= 2
+                            val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                            if (bmp != null) {
+                                val baos = java.io.ByteArrayOutputStream()
+                                bmp.compress(Bitmap.CompressFormat.JPEG, 72, baos)
+                                bmp.recycle()
+                                val bytes = baos.toByteArray()
+                                val b64 = Base64.getEncoder().encodeToString(bytes)
+                                runOnUiThread {
+                                    bugScreenshotB64 = b64
+                                    bugScreenshotLabel = "Attached (${bytes.size / 1024} KB)"
+                                    bugReportStatus = "Screenshot ready — add details & tap Send Bug Report."
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread { bugReportStatus = "Could not read screenshot: ${e.message}" }
+                    }
+                }, "uc-bug-img").apply { isDaemon = true; start() }
+            }
+
+            fun submitBugReport() {
+                if (isSubmittingBug) return
+                val desc = bugReportText.trim()
+                if (desc.isBlank()) {
+                    bugReportStatus = "Please write a short description first."
+                    return
+                }
+                isSubmittingBug = true
+                bugReportStatus = "Sending bug report to owner..."
+                val pub = settings.publicShareBaseUrl.trim().trimEnd('/').ifBlank {
+                    org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                }
+                Thread({
+                    try {
+                        val payload = JSONObject()
+                            .put("appVersion", UpdateChecker.CURRENT_VERSION)
+                            .put("platform", "Android")
+                            .put("deviceName", settings.deviceName)
+                            .put("description", desc)
+                            .put("mimeType", "image/jpeg")
+                            .put("screenshotBase64", bugScreenshotB64)
+                            .toString()
+                        val conn = (java.net.URL("$pub/api/report").openConnection() as java.net.HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 10000
+                            readTimeout = 15000
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/json")
+                        }
+                        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                        val code = conn.responseCode
+                        runOnUiThread {
+                            isSubmittingBug = false
+                            if (code in 200..299) {
+                                bugReportText = ""
+                                bugScreenshotB64 = ""
+                                bugScreenshotLabel = "No screenshot attached"
+                                bugReportStatus = "✅ Bug report sent! The owner can review it immediately."
+                            } else {
+                                bugReportStatus = "Send failed (HTTP $code)."
+                            }
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            isSubmittingBug = false
+                            bugReportStatus = "Send failed: ${e.message}"
+                        }
+                    }
+                }, "uc-bug-send").apply { isDaemon = true; start() }
+            }
 
             fun pushChat(from: String, text: String, isMine: Boolean, audioB64: String = "", durationSec: Int = 0, sampleRate: Int = 16000) {
                 val timeStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
@@ -603,7 +698,7 @@ class MainActivity : ComponentActivity() {
                 val room = roomRaw.trim().uppercase()
                 if (room.isBlank()) return
                 stopRelayViewer()
-                val pub = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                val pub = settings.publicShareBaseUrl.trim().trimEnd('/').ifBlank {
                     org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
                 }
                 val viewer = RelayViewerClient(
@@ -661,7 +756,7 @@ class MainActivity : ComponentActivity() {
             }
 
             fun buildWatchUrl(): String {
-                val pub = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                val pub = settings.publicShareBaseUrl.trim().trimEnd('/').ifBlank {
                     org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
                 }
                 return "$pub/watch?room=$watchToken"
@@ -1155,19 +1250,28 @@ class MainActivity : ComponentActivity() {
             }
 
             fun regenerateQr() {
+                val nowSec = System.currentTimeMillis() / 1000L
+                val pubRelay = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                    org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                }
+                // Always keep embedded relay invite code fresh & registered on the global relay!
+                if (activeInviteNormalized.isBlank() || activeInviteConsumed || nowSec >= activeInviteExpSec - 15L) {
+                    val code = PairingManager.generateInvitationCode()
+                    activeInviteCode = code
+                    activeInviteNormalized = PairingManager.normalizeInviteCode(code)
+                    activeInviteExpSec = nowSec + settings.pairingTimeoutSeconds
+                    activeInviteConsumed = false
+                }
+                activeBridgeRxRef.get()?.register(pubRelay, activeInviteNormalized)
+
                 val tokenBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
                 val token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes)
-                val exp = (System.currentTimeMillis() / 1000L) + settings.pairingTimeoutSeconds
+                val exp = nowSec + settings.pairingTimeoutSeconds
                 activeQrToken = token
                 activeQrExpSec = exp
                 activeQrConsumed = false
                 val hosts = localIps.take(3).joinToString(",").ifBlank { "127.0.0.1" }
-                val pubRelay = settingsPublicUrl.trim().trimEnd('/').ifBlank {
-                    org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
-                }
-                val codeParam = if (activeInviteNormalized.isNotBlank()) {
-                    "&relay=${URLEncoder.encode(pubRelay, "UTF-8")}&code=$activeInviteNormalized"
-                } else ""
+                val codeParam = "&relay=${URLEncoder.encode(pubRelay, "UTF-8")}&code=$activeInviteNormalized"
                 val uri = "universalcast://pair?v=1" +
                     "&id=${URLEncoder.encode(trustStore.deviceId, "UTF-8")}" +
                     "&name=${URLEncoder.encode(settings.deviceName, "UTF-8")}" +
@@ -1190,14 +1294,38 @@ class MainActivity : ComponentActivity() {
                 if (qrBitmap != null) regenerateQr()
             }
 
-            // Refresh Wi-Fi/Hotspot IP & regenerate QR automatically when switching tabs
+            // Refresh Wi-Fi/Hotspot IP, regenerate expired QR/Invite code & poll owner bug inbox
             LaunchedEffect(activeTab) {
                 val refreshed = getLocalIpv4Addresses()
                 val ipChanged = refreshed.firstOrNull() != localIps.firstOrNull()
                 localIps = refreshed
                 isCellularOnly = isOnlyCellularIp()
-                if (activeTab == "Receive" && (ipChanged || qrBitmap == null)) {
+                val nowSec = System.currentTimeMillis() / 1000L
+                val expired = activeInviteNormalized.isBlank() || activeInviteConsumed || nowSec >= activeInviteExpSec - 15L
+                if (activeTab == "Receive" && (ipChanged || qrBitmap == null || expired)) {
                     regenerateQr()
+                }
+            }
+
+            LaunchedEffect(Unit) {
+                while (true) {
+                    delay(60_000L)
+                    val pub = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                        org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                    }
+                    Thread({
+                        try {
+                            val txt = java.net.URL("$pub/api/reports?slim=1").readText()
+                            val count = JSONObject(txt).optInt("count", 0)
+                            if (count > lastSeenBugCount) {
+                                runOnUiThread {
+                                    ownerBugAlertCount = count
+                                    lastSeenBugCount = count
+                                    showOwnerBugBanner = true
+                                }
+                            }
+                        } catch (_: Exception) {}
+                    }, "uc-bug-poll").apply { isDaemon = true; start() }
                 }
             }
 
@@ -1710,7 +1838,11 @@ class MainActivity : ComponentActivity() {
                                                         color = Color(0xFFF59E0B)
                                                     )
                                                 }
-                                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                FlowRow(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
                                                     Button(
                                                         onClick = {
                                                             if (isBrowserCasting && isCasting) {
@@ -1939,7 +2071,11 @@ class MainActivity : ComponentActivity() {
                                                     modifier = Modifier.fillMaxWidth(),
                                                     singleLine = true
                                                 )
-                                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                FlowRow(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
                                                     Button(
                                                         enabled = watchRoomInput.trim().isNotBlank(),
                                                         onClick = { startRelayViewer(watchRoomInput) }
@@ -2128,7 +2264,37 @@ class MainActivity : ComponentActivity() {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Text("Help & Guided Tour", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
                                                 Text("See a quick step-by-step walkthrough of casting, two-way voice mic, chat, and themes.", fontSize = 12.sp, color = mutedTextColor)
-                                                Button(onClick = { tourStep = 0; showGuidedTour = true }) { Text("Start Guided Tour") }
+                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Button(onClick = { tourStep = 0; showGuidedTour = true }) { Text("Start Guided Tour") }
+                                                    OutlinedButton(onClick = {
+                                                        val pub = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                                                            org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                                                        }
+                                                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$pub/owner/reports")))
+                                                    }) { Text("Owner Bug Inbox") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text("🐛 Report a Bug / Send Screenshot", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
+                                                Text(bugReportStatus, fontSize = 12.sp, color = mutedTextColor)
+                                                OutlinedTextField(
+                                                    value = bugReportText,
+                                                    onValueChange = { bugReportText = it },
+                                                    label = { Text("Describe the issue") },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    minLines = 2
+                                                )
+                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    OutlinedButton(onClick = { bugImagePicker.launch("image/*") }) { Text("📎 Attach Screenshot") }
+                                                    Button(enabled = !isSubmittingBug, onClick = { submitBugReport() }) {
+                                                        Text(if (isSubmittingBug) "Sending..." else "Send Bug Report")
+                                                    }
+                                                }
+                                                Text(bugScreenshotLabel, fontSize = 11.sp, color = accentColor)
                                             }
                                         }
                                     }
@@ -2330,6 +2496,27 @@ class MainActivity : ComponentActivity() {
                             },
                             confirmButton = {
                                 TextButton(onClick = { showChatDialog = false }) { Text("Close") }
+                            }
+                        )
+                    }
+
+                    // Owner Bug Report Popup Banner
+                    if (showOwnerBugBanner) {
+                        AlertDialog(
+                            onDismissRequest = { showOwnerBugBanner = false },
+                            title = { Text("🐛 New Bug Report ($ownerBugAlertCount)") },
+                            text = { Text("A user submitted a bug report with details/screenshot. Open Owner Inbox to review it.") },
+                            confirmButton = {
+                                Button(onClick = {
+                                    showOwnerBugBanner = false
+                                    val pub = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                                        org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                                    }
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$pub/owner/reports")))
+                                }) { Text("Review") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showOwnerBugBanner = false }) { Text("Later") }
                             }
                         )
                     }
