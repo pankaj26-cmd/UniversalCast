@@ -15,6 +15,8 @@ public static class WindowsRemoteControl
     private const byte VK_VOLUME_DOWN = 0xAE;
     private const byte VK_VOLUME_UP = 0xAF;
     private const byte VK_VOLUME_MUTE = 0xAD;
+    private const byte VK_LEFT = 0x25;
+    private const byte VK_RIGHT = 0x27;
     private const byte VK_RETURN = 0x0D;
     private const byte VK_BACK = 0x08;
     private const uint KEYEVENTF_KEYUP = 0x0002;
@@ -33,6 +35,8 @@ public static class WindowsRemoteControl
         byte vk = action.Trim().ToLowerInvariant() switch
         {
             "play_pause" or "play" or "pause" => VK_MEDIA_PLAY_PAUSE,
+            "seek_back" or "rewind" => VK_LEFT,
+            "seek_forward" or "fast_forward" => VK_RIGHT,
             "next" => VK_MEDIA_NEXT_TRACK,
             "prev" or "previous" => VK_MEDIA_PREV_TRACK,
             "vol_up" => VK_VOLUME_UP,

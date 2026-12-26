@@ -91,11 +91,17 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 break;
             case Key.Left:
+                vm.SendReceiverMediaActionCommand.Execute(shift ? "prev" : "seek_back");
+                e.Handled = true;
+                break;
             case Key.J:
                 vm.SendReceiverMediaActionCommand.Execute("prev");
                 e.Handled = true;
                 break;
             case Key.Right:
+                vm.SendReceiverMediaActionCommand.Execute(shift ? "next" : "seek_forward");
+                e.Handled = true;
+                break;
             case Key.L:
                 vm.SendReceiverMediaActionCommand.Execute("next");
                 e.Handled = true;

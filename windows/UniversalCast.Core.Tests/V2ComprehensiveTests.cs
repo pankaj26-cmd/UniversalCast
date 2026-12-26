@@ -143,7 +143,7 @@ public sealed class V2ComprehensiveTests : IDisposable
     [Fact]
     public void ReleaseVersion_IsV210()
     {
-        Assert.Equal("2.3.2", UpdateChecker.CurrentAppVersion);
+        Assert.Equal("2.3.3", UpdateChecker.CurrentAppVersion);
         Assert.Equal("https://universalcast-relay.universalcast-relay.workers.dev", AppSettings.DefaultPublicRelayUrl);
         Assert.Equal("https://universalcast-p2p.vercel.app", AppSettings.DefaultWebAppUrl);
     }

@@ -4,7 +4,7 @@
         xmlns:models="using:UniversalCast.Core.Models"
         x:Class="UniversalCast.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Title="UniversalCast v2.3.2 — Free P2P Screen Mirroring, Chat &amp; Files"
+        Title="UniversalCast v2.3.3 — Free P2P Screen Mirroring, Chat &amp; Files"
         Icon="/Assets/universalcast.ico"
         Width="1160" Height="760"
         MinWidth="820" MinHeight="560"
@@ -652,9 +652,11 @@
                 <StackPanel Spacing="6">
                     <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" MaxWidth="1180">
                         <TextBlock Text="{Binding ActiveStatsText}" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,10,4" />
-                        <Button Content="⏮" ToolTip.Tip="Previous track (← / J)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="⏮" ToolTip.Tip="Previous track (Shift+← / J)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="⏪" ToolTip.Tip="Seek Backward (←)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="seek_back" Padding="8,4" Margin="0,0,5,4" />
                         <Button Content="⏯" ToolTip.Tip="Play / Pause (Space / K)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" Margin="0,0,5,4" />
-                        <Button Content="⏭" ToolTip.Tip="Next track (→ / L)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="⏩" ToolTip.Tip="Seek Forward (→)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="seek_forward" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="⏭" ToolTip.Tip="Next track (Shift+→ / L)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="8,4" Margin="0,0,5,4" />
                         <Button Content="🔉 -" ToolTip.Tip="Volume Down (↓)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="8,4" Margin="0,0,5,4" />
                         <Button Content="🔊 +" ToolTip.Tip="Volume Up (↑)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="8,4" Margin="0,0,5,4" />
                         <Button Content="🔇" ToolTip.Tip="Mute / Unmute Sender (M)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="8,4" Margin="0,0,5,4" />
@@ -667,7 +669,7 @@
                         <Button Classes="primary" Content="Exit Full Screen (Esc)" Command="{Binding ExitReceiverFullScreenCommand}" Padding="10,4" Margin="0,0,5,4" />
                         <Button Classes="danger" Content="Stop" ToolTip.Tip="Stop (Ctrl+Shift+S)" Command="{Binding StopReceiveModeCommand}" Padding="10,4" Margin="0,0,5,4" />
                     </WrapPanel>
-                    <TextBlock Text="Shortcuts: Space/K Play-Pause · ←/→ Prev/Next · ↑/↓ Vol · M Mute · A Audio · T Talk · C Chat · F Fit/Fill · B Files · F11/Esc Fullscreen"
+                    <TextBlock Text="Shortcuts: Space/K Play-Pause · ←/→ Rewind/Forward · Shift+←/→ Prev/Next · ↑/↓ Vol · M Mute · A Audio · T Talk · C Chat · F Fit/Fill · B Files · Esc Exit"
                                FontSize="10.5" Foreground="#94A3B8" HorizontalAlignment="Center" />
                 </StackPanel>
             </Border>
