@@ -332,6 +332,14 @@
     let role = 'viewer', micOn = false, speakerMuted = false, webrtcVideoActive = false;
     let localPreviewEnabled = false, senderRtcConnected = false, senderViewerP2pActive = false, activeViewerClientId = '', senderRelayTimer = null, senderSnapVideo = null, senderSnapCanvas = null, senderSnapBusy = false, senderOfferTs = 0, senderHasAnswer = false;
     let vnTimer = null, vnStartMs = 0, rxFrameTimestamps = [];
+    let pendingOutIce = [], adaptiveRelayQ = 0.62;
+    const SUPPORTS_WEBP = (() => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = 2; c.height = 2;
+        return c.toDataURL('image/webp').startsWith('data:image/webp');
+      } catch { return false; }
+    })();
 
     function generateRoomCode(len = 8) {
       const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -777,7 +785,32 @@
     }
 
     function sendSig(obj) {
-      if (sigWs && sigWs.readyState === WebSocket.OPEN) sigWs.send(JSON.stringify(obj));
+      if (sigWs && sigWs.readyState === WebSocket.OPEN) {
+        sigWs.send(JSON.stringify(obj));
+      } else if (obj && obj.type === 'ice' && pendingOutIce.length < 40) {
+        pendingOutIce.push(obj);
+      }
+    }
+
+    function applySenderVideoEncoding(mode) {
+      if (role !== 'sender' || !pc) return;
+      const maxBps = mode === 'ultra' ? 3_200_000 : mode === 'fast' ? 900_000 : 1_800_000;
+      const pref = mode === 'ultra' ? 'balanced' : 'maintain-framerate';
+      try {
+        const vt = localStream?.getVideoTracks?.()[0];
+        if (vt && 'contentHint' in vt) vt.contentHint = mode === 'ultra' ? 'detail' : 'motion';
+        const senders = pc.getSenders();
+        for (const s of senders) {
+          if (s.track && s.track.kind === 'video') {
+            const p = s.getParameters();
+            if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+            p.encodings[0].maxBitrate = maxBps;
+            p.encodings[0].maxFramerate = 30;
+            p.degradationPreference = pref;
+            s.setParameters(p).catch(() => {});
+          }
+        }
+      } catch {}
     }
 
     function sendQuality() {
@@ -795,7 +828,8 @@
       const sel = document.getElementById('qualitySel');
       const label = sel.options[sel.selectedIndex]?.text || sel.value;
       sendQuality();
-      // Gently apply local bitrate preference if sender; on viewer relay applies seamlessly on next frame!
+      adaptiveRelayQ = sel.value === 'ultra' ? 0.72 : sel.value === 'fast' ? 0.50 : 0.62;
+      if (role === 'sender') applySenderVideoEncoding(sel.value);
       setStatus(`Setting updated: ${label} — active stream preserved.`);
       updateAudioBar();
     }
@@ -848,6 +882,9 @@
         sigReconnectAttempt = 0;
         setBadge(`Connected · ${code}`, 'ok');
         chatStatusEl.textContent = `Connected to Cloudflare DO room ${code} (instant WebSocket)`;
+        while (pendingOutIce.length > 0) {
+          try { ws.send(JSON.stringify(pendingOutIce.shift())); } catch { break; }
+        }
         if (role === 'viewer') {
           sendQuality();
           if (isRetry || !webrtcVideoActive) {
@@ -950,7 +987,9 @@
           if (bytes.length >= 5 && bytes[0] === 0x55 && bytes[1] === 0x41) {
             playLivePcm16(bytes.subarray(3));
           } else if (bytes.length > 0) {
-            drawFrameBlob(new Blob([bytes], { type: 'image/jpeg' }));
+            // Auto-detect WebP ("RIFF") vs JPEG so both PC WebP and Android JPEG decode instantaneously!
+            const isWebp = bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
+            drawFrameBlob(new Blob([bytes], { type: isWebp ? 'image/webp' : 'image/jpeg' }));
           }
         }
       };
@@ -1019,9 +1058,10 @@
         try { pc?.close(); } catch {} pc = null;
       }
       pendingIce = [];
+      pendingOutIce = [];
       lastOfferSdp = '';
       rxIceCount = 0;
-      pc = new RTCPeerConnection({ iceServers: ICE });
+      pc = new RTCPeerConnection({ iceServers: ICE, iceCandidatePoolSize: 4 });
       pc.onicecandidate = e => { if (e.candidate) sendSig({ type: 'ice', data: e.candidate }); };
       pc.ontrack = e => {
         const stream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
@@ -1232,22 +1272,24 @@
         if (!localStream || role !== 'sender') return;
         // ONLY stop relay snapshots once the RECEIVER explicitly confirms decoded WebRTC video is playing!
         if (senderViewerP2pActive || !pubWs || pubWs.readyState !== WebSocket.OPEN) {
-          scheduleNextSnap(400);
+          scheduleNextSnap(350);
           return;
         }
-        if (senderSnapBusy || pubWs.bufferedAmount > 320 * 1024) {
-          scheduleNextSnap(120);
+        // Strict low-water mark (48 KB) prevents multi-second frame pileup / lag spiral on Cloudflare DO relay!
+        if (senderSnapBusy || pubWs.bufferedAmount > 48 * 1024) {
+          scheduleNextSnap(55);
           return;
         }
         const vw = senderSnapVideo.videoWidth;
         const vh = senderSnapVideo.videoHeight;
         if (!vw || !vh) {
           senderSnapVideo.play().catch(() => {});
-          scheduleNextSnap(120);
+          scheduleNextSnap(100);
           return;
         }
         const qMode = document.getElementById('qualitySel').value;
-        const maxDim = qMode === 'ultra' ? 1280 : qMode === 'fast' ? 854 : 1152;
+        const maxDim = qMode === 'ultra' ? 1280 : qMode === 'fast' ? 768 : 960;
+        const targetBytes = qMode === 'ultra' ? 52 * 1024 : qMode === 'fast' ? 20 * 1024 : 30 * 1024;
         const scale = Math.min(1, maxDim / Math.max(vw, vh));
         const tw = Math.max(2, Math.round(vw * scale));
         const th = Math.max(2, Math.round(vh * scale));
@@ -1257,12 +1299,21 @@
         }
         const sctx = senderSnapCanvas.getContext('2d', { alpha: false }) || senderSnapCanvas.getContext('2d');
         sctx.drawImage(senderSnapVideo, 0, 0, tw, th);
+        const mime = SUPPORTS_WEBP ? 'image/webp' : 'image/jpeg';
+        const q = Math.min(0.82, Math.max(0.36, adaptiveRelayQ));
         senderSnapBusy = true;
         senderSnapCanvas.toBlob(blob => {
           if (!blob || !pubWs || pubWs.readyState !== WebSocket.OPEN || senderViewerP2pActive) {
             senderSnapBusy = false;
-            scheduleNextSnap(150);
+            scheduleNextSnap(90);
             return;
+          }
+          // Adaptive quality control: keep frames snappy (~20-32 KB) so relay latency stays ~280-330ms, never 1000ms+!
+          if (blob.size > targetBytes * 1.15) {
+            adaptiveRelayQ = Math.max(0.36, adaptiveRelayQ - 0.08);
+          } else if (blob.size < targetBytes * 0.72 && pubWs.bufferedAmount === 0) {
+            const cap = qMode === 'ultra' ? 0.76 : qMode === 'fast' ? 0.56 : 0.66;
+            adaptiveRelayQ = Math.min(cap, adaptiveRelayQ + 0.04);
           }
           blob.arrayBuffer().then(buf => {
             if (pubWs && pubWs.readyState === WebSocket.OPEN && !senderViewerP2pActive) {
@@ -1270,12 +1321,12 @@
             }
           }).catch(() => {}).finally(() => {
             senderSnapBusy = false;
-            scheduleNextSnap(110);
+            scheduleNextSnap(65);
           });
-        }, 'image/jpeg', qMode === 'ultra' ? 0.78 : qMode === 'fast' ? 0.62 : 0.72);
+        }, mime, q);
       };
 
-      scheduleNextSnap(80);
+      scheduleNextSnap(60);
     }
 
     async function reofferToViewer() {
@@ -1288,6 +1339,7 @@
       createPeer(true);
       setupDc(pc.createDataChannel('uc-p2p', { ordered: true }));
       localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+      applySenderVideoEncoding(document.getElementById('qualitySel').value);
       if (micStream && micOn) {
         micStream.getTracks().forEach(t => {
           if (!localStream.getTracks().includes(t)) pc.addTrack(t, micStream);
@@ -1311,10 +1363,16 @@
       localPreviewEnabled = false;
       if (watchWs) { try { watchWs.close(); } catch {} watchWs = null; }
       const aMode = document.getElementById('audioSel').value;
+      const qInit = document.getElementById('qualitySel').value;
+      adaptiveRelayQ = qInit === 'ultra' ? 0.72 : qInit === 'fast' ? 0.50 : 0.62;
       let pickedStream;
       try {
         pickedStream = await navigator.mediaDevices.getDisplayMedia({
-          video: { frameRate: { ideal: 30, max: 60 } },
+          video: {
+            frameRate: { ideal: 30, max: 30 },
+            width: { max: qInit === 'ultra' ? 1920 : 1600 },
+            height: { max: 1080 }
+          },
           audio: aMode === 'both' || aMode === 'system'
         });
       } catch (e) { setStatus('Screen share cancelled: ' + e.message); return; }
@@ -1350,6 +1408,7 @@
       createPeer(true);
       setupDc(pc.createDataChannel('uc-p2p', { ordered: true }));
       localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+      applySenderVideoEncoding(document.getElementById('qualitySel').value);
       if (aMode === 'both' || aMode === 'mic') {
         try {
           micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
