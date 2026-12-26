@@ -66,17 +66,16 @@
     button.primary, a.btn.primary { background: linear-gradient(135deg, #4f46e5, #0d9488); border: none; color: #fff; }
     button.danger { background: #dc2626; border: none; color: #fff; }
     .stage {
-      width: 100%; height: clamp(300px, 64vh, 720px); background: #000;
+      width: 100%; height: clamp(320px, 64vh, 720px); background: #000;
       border-radius: 12px; display: flex; align-items: center; justify-content: center;
-      overflow: hidden; position: relative; contain: strict;
+      overflow: hidden; position: relative;
     }
     .stage:fullscreen, .stage:-webkit-full-screen {
       width: 100vw; height: 100vh; max-height: none; border-radius: 0;
     }
     .stage video, .stage canvas {
       width: 100%; height: 100%; object-fit: contain; object-position: center center;
-      display: block; background: #000;
-      transform: translateZ(0); backface-visibility: hidden; will-change: transform;
+      display: block;
     }
     .stage.fill-mode video, .stage.fill-mode canvas {
       object-fit: cover;
@@ -95,15 +94,15 @@
       background: linear-gradient(135deg, #4f46e5, #0d9488); color: #fff;
     }
     .fs-bar {
-      position: absolute; bottom: 16px; left: 50%; transform: translate3d(-50%, 0, 0);
+      position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
       display: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px;
       padding: 8px 12px; border-radius: 14px;
-      background: rgba(15, 16, 36, 0.92); border: 1px solid rgba(99, 102, 241, 0.6);
+      background: rgba(15, 16, 36, 0.94); border: 1px solid rgba(99, 102, 241, 0.6);
       z-index: 6; max-width: calc(100vw - 24px);
     }
     .stage:fullscreen .fs-bar, .stage:-webkit-full-screen .fs-bar { display: flex; }
-    .fs-bar.idle { opacity: 0; pointer-events: none; }
-    .fs-bar:hover, .fs-bar:focus-within { opacity: 1 !important; pointer-events: auto !important; }
+    .fs-bar.idle { visibility: hidden; pointer-events: none; }
+    .fs-stats { font-size: 11px; color: #cbd5e1; white-space: nowrap; margin-left: 4px; }
     .fs-bar button { padding: 6px 10px; font-size: 12px; }
     @media (max-width: 640px) {
       .stage { height: clamp(260px, 56vh, 520px); }
@@ -234,6 +233,7 @@
             </div>
             <button id="fsBtnMute" type="button" onclick="toggleSpeaker()">🔊 Speaker ON</button>
             <button type="button" onclick="toggleFull()">✕ Exit</button>
+            <span id="fsStats" class="fs-stats"></span>
           </div>
         </div>
         <div id="statsLine" class="muted" style="font-size:11.5px;">Connection: Connecting · Mode: Idle · Viewers: 0</div>
@@ -915,7 +915,13 @@
       pc.onicecandidate = e => { if (e.candidate) sendSig({ type: 'ice', data: e.candidate }); };
       pc.ontrack = e => {
         const stream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
+        // Minimize browser playout buffering delay for snappy real-time screen casting!
+        try {
+          if (e.receiver && 'playoutDelayHint' in e.receiver) e.receiver.playoutDelayHint = 0;
+          if (e.receiver && 'jitterBufferTarget' in e.receiver) e.receiver.jitterBufferTarget = 0;
+        } catch {}
         lastStageMode = 'video';
+        videoEl.disableRemotePlayback = true;
         videoEl.srcObject = stream;
         videoEl.muted = true; // Guarantee instant autoplay on Brave/Chrome/Safari mobile!
         canvasEl.style.display = 'none';
@@ -968,12 +974,43 @@
       };
       if (statsTimer) clearInterval(statsTimer);
       const createdAt = Date.now();
-      statsTimer = setInterval(() => {
+      let prevBytes = 0, prevStatsTs = 0, prevDecoded = 0;
+      statsTimer = setInterval(async () => {
         if (pc && videoEl.videoWidth > 0) {
           webrtcVideoActive = true;
           lastVideoFrameTs = Date.now();
-          showConnOverlay('connected', '', '', false);
-          statsEl.textContent = `Connection: Connected · WebRTC P2P (${pc.connectionState}) · ${videoEl.videoWidth}×${videoEl.videoHeight} crisp · Viewers: ${viewerCount}`;
+          if (connState !== 'connected') showConnOverlay('connected', '', '', false);
+          let detail = `${videoEl.videoWidth}×${videoEl.videoHeight}`;
+          try {
+            const rep = await pc.getStats();
+            let fps = '', kbps = '', dropped = '', codec = '', rtt = '';
+            rep.forEach(s => {
+              if (s.type === 'inbound-rtp' && s.kind === 'video') {
+                const nowMs = s.timestamp || Date.now();
+                if (prevStatsTs > 0 && nowMs > prevStatsTs) {
+                  const dt = (nowMs - prevStatsTs) / 1000;
+                  if (s.bytesReceived >= prevBytes) kbps = `${Math.round(((s.bytesReceived - prevBytes) * 8) / dt / 1000)} kbps`;
+                  if (s.framesDecoded >= prevDecoded) fps = `${((s.framesDecoded - prevDecoded) / dt).toFixed(1)} FPS`;
+                }
+                prevBytes = s.bytesReceived || 0;
+                prevDecoded = s.framesDecoded || 0;
+                prevStatsTs = nowMs;
+                if (typeof s.framesDropped === 'number') dropped = `drop:${s.framesDropped}`;
+                if (s.codecId && rep.get(s.codecId)?.mimeType) codec = rep.get(s.codecId).mimeType.split('/')[1] || '';
+                if (!fps && s.framesPerSecond) fps = `${Number(s.framesPerSecond).toFixed(1)} FPS`;
+              } else if (s.type === 'candidate-pair' && s.state === 'succeeded' && typeof s.currentRoundTripTime === 'number') {
+                rtt = `RTT ${Math.round(s.currentRoundTripTime * 1000)}ms`;
+              }
+            });
+            const parts = [detail, fps, kbps, codec, dropped, rtt].filter(Boolean);
+            detail = parts.join(' · ');
+          } catch {}
+          const line = `WebRTC P2P · ${detail} · Viewers: ${viewerCount}`;
+          statsEl.textContent = line;
+          const fsStatsEl = document.getElementById('fsStats');
+          if (fsStatsEl && (document.fullscreenElement || document.webkitFullscreenElement)) {
+            fsStatsEl.textContent = detail;
+          }
         } else if (pc && !webrtcVideoActive && canvasEl.style.display === 'none' && (Date.now() - createdAt) > 5000) {
           setStatus('Direct P2P still connecting (NAT/Brave) — waiting for live Cloudflare Relay frame...');
         }
