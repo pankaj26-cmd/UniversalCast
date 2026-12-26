@@ -25,7 +25,8 @@ data class AndroidAppSettings(
     val allowRemoteDeviceControl: Boolean = false,
     val allowRemoteFileAccess: Boolean = false,
     val hubServerModeEnabled: Boolean = false,
-    val remoteRelayUrl: String = ""
+    val remoteRelayUrl: String = "",
+    val publicShareBaseUrl: String = ""
 )
 
 /**
@@ -50,7 +51,8 @@ class SettingsRepository(context: Context) {
         allowRemoteDeviceControl = prefs.getBoolean("allow_device_ctrl", false),
         allowRemoteFileAccess = prefs.getBoolean("allow_remote_files", false),
         hubServerModeEnabled = prefs.getBoolean("hub_server_mode", false),
-        remoteRelayUrl = prefs.getString("remote_relay_url", "") ?: ""
+        remoteRelayUrl = prefs.getString("remote_relay_url", "") ?: "",
+        publicShareBaseUrl = prefs.getString("public_share_url", "") ?: ""
     )
 
     fun save(settings: AndroidAppSettings): Result<Unit> {
@@ -77,6 +79,7 @@ class SettingsRepository(context: Context) {
             .putBoolean("allow_remote_files", settings.allowRemoteFileAccess)
             .putBoolean("hub_server_mode", settings.hubServerModeEnabled)
             .putString("remote_relay_url", settings.remoteRelayUrl.trim())
+            .putString("public_share_url", settings.publicShareBaseUrl.trim())
             .apply()
         return Result.success(Unit)
     }

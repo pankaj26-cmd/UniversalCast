@@ -32,20 +32,30 @@ public sealed record UpdateInfo(
 /// </summary>
 public sealed class UpdateChecker
 {
-    public const string CurrentAppVersion = "0.5.0";
+    public const string CurrentAppVersion = "0.6.0";
     public const string DefaultFeedUrl = "https://api.github.com/repos/pankaj26-cmd/UniversalCast/releases/latest";
+    public const string HtmlLatestReleaseUrl = "https://github.com/pankaj26-cmd/UniversalCast/releases/latest";
+    public const string RepoReleasesDownloadBase = "https://github.com/pankaj26-cmd/UniversalCast/releases/download";
 
     private readonly HttpClient _http;
+    private readonly HttpClient _checkHttp;
     private readonly SafeLogger _logger;
 
     public UpdateChecker(SafeLogger logger, HttpClient? httpClient = null)
     {
         _logger = logger;
         _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
-        if (!_http.DefaultRequestHeaders.UserAgent.Any())
-            _http.DefaultRequestHeaders.UserAgent.ParseAdd($"UniversalCast/{CurrentAppVersion}");
+        _checkHttp = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+        foreach (var c in new[] { _http, _checkHttp })
+        {
+            if (!c.DefaultRequestHeaders.UserAgent.Any())
+                c.DefaultRequestHeaders.UserAgent.ParseAdd($"UniversalCast/{CurrentAppVersion}");
+            c.DefaultRequestHeaders.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
+        }
         if (!_http.DefaultRequestHeaders.Accept.Any())
             _http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        if (!_checkHttp.DefaultRequestHeaders.Accept.Any())
+            _checkHttp.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     }
 
     public async Task<UpdateInfo> CheckForUpdateAsync(
@@ -53,12 +63,13 @@ public sealed class UpdateChecker
         string? currentVersion = null,
         CancellationToken cancellationToken = default)
     {
-        var url = string.IsNullOrWhiteSpace(feedUrl) ? DefaultFeedUrl : feedUrl.Trim();
+        var isDefaultFeed = string.IsNullOrWhiteSpace(feedUrl);
+        var url = isDefaultFeed ? DefaultFeedUrl : feedUrl!.Trim();
         var current = string.IsNullOrWhiteSpace(currentVersion) ? CurrentAppVersion : currentVersion.Trim();
 
         try
         {
-            using var resp = await _http.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            using var resp = await _checkHttp.GetAsync(url, cancellationToken).ConfigureAwait(false);
             if (resp.StatusCode == HttpStatusCode.NotFound)
             {
                 return new UpdateInfo(
@@ -66,15 +77,25 @@ public sealed class UpdateChecker
                     UpdateCheckOutcome.NoPublishedRelease,
                     $"Installed v{current}. No public GitHub Release published yet.");
             }
-            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
             {
+                if (isDefaultFeed)
+                {
+                    var fallback = await TryFallbackViaHtmlRedirectAsync(current, cancellationToken).ConfigureAwait(false);
+                    if (fallback is not null) return fallback;
+                }
                 return new UpdateInfo(
                     current, current, "", "", false,
                     UpdateCheckOutcome.PrivateOrUnauthorized,
-                    $"Installed v{current}. Update feed returned HTTP {(int)resp.StatusCode}.");
+                    $"Installed v{current}. Update feed rate-limited/denied (HTTP {(int)resp.StatusCode}). Try again shortly.");
             }
             if (!resp.IsSuccessStatusCode)
             {
+                if (isDefaultFeed)
+                {
+                    var fallback = await TryFallbackViaHtmlRedirectAsync(current, cancellationToken).ConfigureAwait(false);
+                    if (fallback is not null) return fallback;
+                }
                 return new UpdateInfo(
                     current, current, "", "", false,
                     UpdateCheckOutcome.OfflineOrError,
@@ -89,11 +110,71 @@ public sealed class UpdateChecker
         }
         catch (Exception ex)
         {
+            if (isDefaultFeed)
+            {
+                var fallback = await TryFallbackViaHtmlRedirectAsync(current, cancellationToken).ConfigureAwait(false);
+                if (fallback is not null) return fallback;
+            }
             _logger.Debug("Updates", $"Update check skipped ({ex.GetType().Name})");
             return new UpdateInfo(
                 current, current, "", "", false,
                 UpdateCheckOutcome.OfflineOrError,
                 $"Offline — cannot reach update server (installed v{current}). Local LAN casting still works.");
+        }
+    }
+
+    private async Task<UpdateInfo?> TryFallbackViaHtmlRedirectAsync(string current, CancellationToken token)
+    {
+        try
+        {
+            using var handler = new HttpClientHandler { AllowAutoRedirect = false };
+            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd($"UniversalCast/{CurrentAppVersion}");
+            using var resp = await client.GetAsync(HtmlLatestReleaseUrl, token).ConfigureAwait(false);
+            var loc = resp.Headers.Location?.ToString() ?? "";
+            var idx = loc.LastIndexOf("/tag/", StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) return null;
+
+            var tag = loc[(idx + 5)..].Trim().Trim('/');
+            var latest = NormalizeVersion(tag);
+            var cur = NormalizeVersion(current);
+            if (latest is null || cur is null) return null;
+
+            var isNewer = latest > cur;
+            var exeUrl = $"{RepoReleasesDownloadBase}/{tag}/UniversalCast-{tag}-win-x64.exe";
+            var apkUrl = $"{RepoReleasesDownloadBase}/{tag}/UniversalCast-{tag}-android-release.apk";
+            var hasExe = isNewer && await UrlExistsAsync(client, exeUrl, token).ConfigureAwait(false);
+
+            return new UpdateInfo(
+                CurrentVersion: cur.ToString(),
+                LatestVersion: latest.ToString(),
+                ReleaseUrl: loc,
+                ReleaseNotes: "",
+                IsUpdateAvailable: isNewer,
+                Outcome: isNewer ? UpdateCheckOutcome.UpdateAvailable : UpdateCheckOutcome.UpToDate,
+                StatusMessage: isNewer
+                    ? $"Update available: v{latest} (installed: v{cur})."
+                    : $"You are up to date (v{cur}).",
+                WindowsAssetUrl: hasExe ? exeUrl : "",
+                AndroidAssetUrl: isNewer ? apkUrl : "");
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static async Task<bool> UrlExistsAsync(HttpClient client, string url, CancellationToken token)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Head, url);
+            using var resp = await client.SendAsync(req, token).ConfigureAwait(false);
+            return (int)resp.StatusCode is >= 200 and < 400;
+        }
+        catch
+        {
+            return false;
         }
     }
 

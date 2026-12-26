@@ -8,8 +8,8 @@
 ## 1. Before You Start (Only 2 Things!)
 
 1. **Install the app** on both devices:
-   - **Windows PC / Laptop:** Open `UniversalCast-v0.5.0-win-x64.exe`
-   - **Android Phone:** Install `UniversalCast-v0.5.0-android-release.apk`
+   - **Windows PC / Laptop:** Open `UniversalCast-v0.6.0-win-x64.exe`
+   - **Android Phone:** Install `UniversalCast-v0.6.0-android-release.apk`
    *(If Windows asks "Allow UniversalCast on your network?", click **Allow**! That's like opening the front door so your phone can say hello.)*
 2. **Connect both to the same Wi-Fi** (like your home Wi-Fi or a phone hotspot).
    - *(Want to connect from a **different** Wi-Fi or far away? Jump to Section 7!)*
@@ -104,7 +104,18 @@ Go to **Settings & Trust** to turn these ON or OFF anytime:
 
 ---
 
-## 7. Connect Many Devices or Use Different Wi-Fi (Hub & Relay)
+## 7. Share a Link (Friend Does NOT Have the App!)
+
+1. Open **Receive a Screen** on your Windows PC or Android phone.
+2. Under **Shareable Browser Link**, click **Copy Share Link** (Windows) or **Share Link** (Android — sends straight to WhatsApp/Telegram/SMS!).
+3. Your friend opens the link in **Chrome, Edge, or Firefox** on their computer and clicks **Share My Screen**.
+4. You click **Approve & Trust** (or **Approve Once**) on your screen — **done!**
+
+> **Important tip:** On plain `http://` Wi-Fi links, Chrome/Edge sometimes blocks screen sharing unless it is `https://`. To share over the internet across *any* Wi-Fi with zero warnings, paste your free HTTPS tunnel URL (like Cloudflare Tunnel) into **Public Shareable Browser Link URL** in Settings!
+
+---
+
+## 8. Connect Many Devices or Use Different Wi-Fi (Hub & Relay)
 
 Normally, both devices just need the **same Wi-Fi**. If you want more:
 
@@ -117,7 +128,7 @@ Normally, both devices just need the **same Wi-Fi**. If you want more:
 
 ---
 
-## 8. How to Update the App
+## 9. How to Update the App
 
 1. Open **Settings & Trust**.
 2. Click **Check for Updates**.
@@ -126,7 +137,7 @@ Normally, both devices just need the **same Wi-Fi**. If you want more:
 
 ---
 
-## 9. When Something Goes Wrong (Quick Fixes!)
+## 10. When Something Goes Wrong (Quick Fixes!)
 
 - **"I can't find my phone/PC!"**
   - Make sure both are on the **same Wi-Fi** (not one on mobile data and one on Wi-Fi).
@@ -142,7 +153,7 @@ Normally, both devices just need the **same Wi-Fi**. If you want more:
 
 ---
 
-## 10. Need the Links?
+## 11. Need the Links?
 
 - **Project Home (GitHub):** https://github.com/pankaj26-cmd/UniversalCast
 - **Latest Downloads (Releases):** https://github.com/pankaj26-cmd/UniversalCast/releases/latest

@@ -12,6 +12,10 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -20,6 +24,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Foreground service hosting REAL Android MediaProjection screen capture (US-07, US-09, US-15).
@@ -31,6 +36,8 @@ class ScreenCaptureService : Service() {
     private var imageReader: ImageReader? = null
     private var workerThread: HandlerThread? = null
     private var lastFrameMs: Long = 0L
+    private var audioRecord: AudioRecord? = null
+    private val audioRunning = AtomicBoolean(false)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -65,13 +72,14 @@ class ScreenCaptureService : Service() {
 
         if (resultCode == Activity.RESULT_OK && dataIntent != null) {
             val nativeRes = intent?.getBooleanExtra(EXTRA_NATIVE_RES, true) ?: true
-            startProjection(resultCode, dataIntent, nativeRes)
+            val captureAudio = intent?.getBooleanExtra(EXTRA_AUDIO_ENABLED, false) ?: false
+            startProjection(resultCode, dataIntent, nativeRes, captureAudio)
         }
 
         return START_NOT_STICKY
     }
 
-    private fun startProjection(resultCode: Int, data: Intent, preserveNativeRes: Boolean) {
+    private fun startProjection(resultCode: Int, data: Intent, preserveNativeRes: Boolean, captureAudio: Boolean) {
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val proj = mpm.getMediaProjection(resultCode, data) ?: return
         mediaProjection = proj
@@ -142,9 +150,65 @@ class ScreenCaptureService : Service() {
             null,
             handler
         )
+
+        if (captureAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startAudioPlaybackCapture(proj)
+        }
+    }
+
+    private fun startAudioPlaybackCapture(proj: MediaProjection) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        try {
+            val config = AudioPlaybackCaptureConfiguration.Builder(proj)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+            val sampleRate = 16000
+            val minBuf = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(3200 * 2)
+            val rec = AudioRecord.Builder()
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(minBuf)
+                .setAudioPlaybackCaptureConfig(config)
+                .build()
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec.release()
+                return
+            }
+            audioRecord = rec
+            audioRunning.set(true)
+            rec.startRecording()
+            Thread({
+                val buf = ByteArray(3200) // ~100 ms @ 16 kHz PCM16 mono
+                while (audioRunning.get()) {
+                    val read = try { rec.read(buf, 0, buf.size) } catch (_: Exception) { -1 }
+                    if (read > 0) {
+                        audioListener?.invoke(buf.copyOf(read), sampleRate, 1)
+                    } else if (read < 0) {
+                        break
+                    }
+                }
+            }, "uc-audio-cap").apply { isDaemon = true; start() }
+        } catch (_: SecurityException) {
+            // RECORD_AUDIO not granted — continue with video-only gracefully
+        } catch (_: Exception) {
+        }
     }
 
     private fun cleanup() {
+        audioRunning.set(false)
+        try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
+        audioRecord = null
         try { virtualDisplay?.release() } catch (_: Exception) {}
         virtualDisplay = null
         try { imageReader?.close() } catch (_: Exception) {}
@@ -175,8 +239,10 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_NATIVE_RES = "native_res"
+        const val EXTRA_AUDIO_ENABLED = "audio_enabled"
 
         @Volatile var frameListener: ((ByteArray, Int, Int) -> Unit)? = null
+        @Volatile var audioListener: ((ByteArray, Int, Int) -> Unit)? = null
         @Volatile var onStoppedBySystem: (() -> Unit)? = null
     }
 }

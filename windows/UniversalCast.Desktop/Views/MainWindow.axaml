@@ -46,9 +46,9 @@
                     <Button Classes="nav" Content="Settings &amp; Trust" Command="{Binding NavigateCommand}" CommandParameter="Settings" />
                     <Button Classes="nav" Content="Diagnostics" Command="{Binding NavigateCommand}" CommandParameter="Diagnostics" />
 
-                    <Border Height="1" Background="#1E293B" Margin="0,12" />
-                    <TextBlock Text="IDENTITY" FontSize="10" Foreground="#64748B" FontWeight="Bold" Margin="8,0" />
-                    <TextBlock Text="{Binding FingerprintPreview}" FontFamily="Consolas" FontSize="12" Foreground="#94A3B8" Margin="8,2" />
+                    <Border Height="1" Background="{Binding ThemeBorder}" Margin="0,12" />
+                    <TextBlock Text="IDENTITY" FontSize="10" Foreground="{Binding ThemeMuted}" FontWeight="Bold" Margin="8,0" />
+                    <TextBlock Text="{Binding FingerprintPreview}" FontFamily="Consolas" FontSize="12" Foreground="{Binding ThemeText}" Margin="8,2" />
                 </StackPanel>
             </Border>
 
@@ -82,15 +82,15 @@
                             <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
                                 <Border Grid.Column="0" Classes="card">
                                     <StackPanel Spacing="10">
-                                        <TextBlock Text="Cast My Screen" FontSize="20" FontWeight="Bold" Foreground="White" />
-                                        <TextBlock Text="Share your display or window to an approved Windows or Android device over local Wi-Fi or Ethernet." TextWrapping="Wrap" Foreground="#94A3B8" />
+                                        <TextBlock Text="Cast My Screen" FontSize="20" FontWeight="Bold" Foreground="{Binding ThemeText}" />
+                                        <TextBlock Text="Share your display or window to an approved Windows or Android device over local Wi-Fi or Ethernet." TextWrapping="Wrap" Foreground="{Binding ThemeMuted}" />
                                         <Button Classes="primary" Content="Start Casting" Command="{Binding NavigateCommand}" CommandParameter="Cast" HorizontalAlignment="Left" />
                                     </StackPanel>
                                 </Border>
                                 <Border Grid.Column="1" Classes="card">
                                     <StackPanel Spacing="10">
-                                        <TextBlock Text="Receive a Screen" FontSize="20" FontWeight="Bold" Foreground="White" />
-                                        <TextBlock Text="Display a temporary QR code or invitation code and approve incoming screen-mirroring requests." TextWrapping="Wrap" Foreground="#94A3B8" />
+                                        <TextBlock Text="Receive a Screen" FontSize="20" FontWeight="Bold" Foreground="{Binding ThemeText}" />
+                                        <TextBlock Text="Display a temporary QR code or invitation code and approve incoming screen-mirroring requests." TextWrapping="Wrap" Foreground="{Binding ThemeMuted}" />
                                         <Button Classes="primary" Content="Open Receiver" Command="{Binding StartReceiveModeCommand}" HorizontalAlignment="Left" />
                                     </StackPanel>
                                 </Border>
@@ -99,18 +99,18 @@
                             <Border Classes="card">
                                 <StackPanel Spacing="12">
                                     <Grid ColumnDefinitions="*,Auto">
-                                        <TextBlock Text="Discovered Local Devices" FontSize="16" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
+                                        <TextBlock Text="Discovered Local Devices" FontSize="16" FontWeight="SemiBold" Foreground="{Binding ThemeText}" VerticalAlignment="Center" />
                                         <Button Grid.Column="1" Content="Refresh LAN" Command="{Binding RefreshDiscoveryCommand}" />
                                     </Grid>
-                                    <ListBox ItemsSource="{Binding DiscoveredDevices}" SelectedItem="{Binding SelectedPeer}" Background="#0F172A" CornerRadius="8" MinHeight="120">
+                                    <ListBox ItemsSource="{Binding DiscoveredDevices}" SelectedItem="{Binding SelectedPeer}" Background="{Binding ThemePanel}" CornerRadius="8" MinHeight="120">
                                         <ListBox.ItemTemplate>
                                             <DataTemplate x:DataType="models:DiscoveredDevice">
                                                 <Grid ColumnDefinitions="*,Auto,Auto" Margin="6,4">
                                                     <StackPanel>
-                                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" Foreground="White" />
-                                                        <TextBlock Text="{Binding PrimaryHost}" FontSize="12" Foreground="#94A3B8" />
+                                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeText}" />
+                                                        <TextBlock Text="{Binding PrimaryHost}" FontSize="12" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" />
                                                     </StackPanel>
-                                                    <TextBlock Grid.Column="1" Text="{Binding Platform}" Foreground="#38BDF8" Margin="12,0" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Platform}" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeHighlight}" Margin="12,0" VerticalAlignment="Center" />
                                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding Availability}" Foreground="#4ADE80" VerticalAlignment="Center" />
                                                         <Button Content="Cast" Classes="primary" Padding="10,4"
@@ -126,13 +126,13 @@
 
                             <Border Classes="card">
                                 <StackPanel Spacing="8">
-                                    <TextBlock Text="Your Local Addresses (for Manual IP)" FontSize="15" FontWeight="SemiBold" Foreground="White" />
+                                    <TextBlock Text="Your Local Addresses (for Manual IP)" FontSize="15" FontWeight="SemiBold" Foreground="{Binding ThemeText}" />
                                     <ItemsControl ItemsSource="{Binding LocalAddresses}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="models:LocalAddressInfo">
                                                 <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,2">
-                                                    <TextBlock Text="{Binding IpAddress}" FontFamily="Consolas" Foreground="#38BDF8" FontWeight="SemiBold" />
-                                                    <TextBlock Text="{Binding InterfaceName}" Foreground="#94A3B8" FontSize="12" />
+                                                    <TextBlock Text="{Binding IpAddress}" FontFamily="Consolas" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeHighlight}" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding InterfaceName}" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" FontSize="12" />
                                                 </StackPanel>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
@@ -143,23 +143,23 @@
 
                         <!-- CAST VIEW (US-06, US-07, US-08, US-10, US-12) -->
                         <StackPanel IsVisible="{Binding IsCastTab}" Spacing="16">
-                            <TextBlock Text="Cast My Screen" FontSize="22" FontWeight="Bold" Foreground="White" />
+                            <TextBlock Text="Cast My Screen" FontSize="22" FontWeight="Bold" Foreground="{Binding ThemeText}" />
 
                             <Border Classes="card">
                                 <StackPanel Spacing="12">
-                                    <TextBlock Text="1. Choose Target (Manual IP, QR URI, or Invitation Code)" FontWeight="SemiBold" Foreground="White" />
+                                    <TextBlock Text="1. Choose Target (Manual IP, QR URI, or Invitation Code)" FontWeight="SemiBold" Foreground="{Binding ThemeText}" />
                                     <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
                                         <StackPanel Grid.Column="0" Spacing="6">
-                                            <TextBlock Text="Manual IP (e.g. 192.168.1.42:48210)" FontSize="12" Foreground="#94A3B8" />
+                                            <TextBlock Text="Manual IP (e.g. 192.168.1.42:48210)" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                             <TextBox Text="{Binding ManualIpInput}" Watermark="192.168.1.42:48210" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Spacing="6">
-                                            <TextBlock Text="Invitation Code (optional, XXXX-XXXX)" FontSize="12" Foreground="#94A3B8" />
+                                            <TextBlock Text="Invitation Code (optional, XXXX-XXXX)" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                             <TextBox Text="{Binding InviteCodeInput}" Watermark="ABCD-EFGH" />
                                         </StackPanel>
                                     </Grid>
                                     <StackPanel Spacing="6">
-                                        <TextBlock Text="Paste QR Pairing URI (optional)" FontSize="12" Foreground="#94A3B8" />
+                                        <TextBlock Text="Paste QR Pairing URI (optional)" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                         <TextBox Text="{Binding QrUriInput}" Watermark="universalcast://pair?v=1&amp;..." />
                                     </StackPanel>
                                 </StackPanel>
@@ -167,10 +167,10 @@
 
                             <Border Classes="card">
                                 <StackPanel Spacing="12">
-                                    <TextBlock Text="2. Capture &amp; Quality Settings" FontWeight="SemiBold" Foreground="White" />
+                                    <TextBlock Text="2. Capture &amp; Quality Settings" FontWeight="SemiBold" Foreground="{Binding ThemeText}" />
                                     <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
                                         <StackPanel Grid.Column="0" Spacing="6">
-                                            <TextBlock Text="Screen / Source" FontSize="12" Foreground="#94A3B8" />
+                                            <TextBlock Text="Screen / Source" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                             <ComboBox ItemsSource="{Binding CaptureSources}" SelectedItem="{Binding SelectedCaptureSource}" HorizontalAlignment="Stretch">
                                                 <ComboBox.ItemTemplate>
                                                     <DataTemplate x:DataType="models:CaptureSourceInfo">
@@ -180,16 +180,16 @@
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Spacing="6">
-                                            <TextBlock Text="Resolution" FontSize="12" Foreground="#94A3B8" />
+                                            <TextBlock Text="Resolution" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                             <ComboBox ItemsSource="{Binding ResolutionOptions}" SelectedItem="{Binding SelectedResolution}" HorizontalAlignment="Stretch" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Spacing="6">
-                                            <TextBlock Text="Frame Rate (FPS)" FontSize="12" Foreground="#94A3B8" />
+                                            <TextBlock Text="Frame Rate (FPS)" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                             <ComboBox ItemsSource="{Binding FpsOptions}" SelectedItem="{Binding SelectedFps}" HorizontalAlignment="Stretch" />
                                         </StackPanel>
                                     </Grid>
-                                    <CheckBox Content="Include audio when supported by OS (Opus)" IsChecked="{Binding AudioEnabled}" />
-                                    <TextBlock Text="{Binding CaptureSummary}" FontSize="12" Foreground="#64748B" />
+                                    <CheckBox Content="Send live audio to receiver (encrypted 16 kHz PCM16)" IsChecked="{Binding AudioEnabled}" />
+                                    <TextBlock Text="{Binding CaptureSummary}" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                 </StackPanel>
                             </Border>
 
@@ -209,8 +209,8 @@
 
                             <Border Classes="card">
                                 <StackPanel Spacing="4">
-                                    <TextBlock Text="{Binding ActiveSessionLabel}" FontWeight="SemiBold" Foreground="#38BDF8" />
-                                    <TextBlock Text="{Binding ActiveStatsText}" FontSize="12" Foreground="#94A3B8" />
+                                    <TextBlock Text="{Binding ActiveSessionLabel}" FontWeight="SemiBold" Foreground="{Binding ThemeHighlight}" />
+                                    <TextBlock Text="{Binding ActiveStatsText}" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -218,21 +218,21 @@
                         <!-- RECEIVE VIEW (US-04, US-05, US-15) -->
                         <StackPanel IsVisible="{Binding IsReceiveTab}" Spacing="16">
                             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
-                                <TextBlock Text="Receive a Screen" FontSize="22" FontWeight="Bold" Foreground="White" VerticalAlignment="Center" />
+                                <TextBlock Text="Receive a Screen" FontSize="22" FontWeight="Bold" Foreground="{Binding ThemeText}" VerticalAlignment="Center" />
                                 <Button Grid.Column="1" Classes="primary" Content="Start Receiver" Command="{Binding StartReceiveModeCommand}" />
                                 <Button Grid.Column="2" Classes="danger" Content="Stop Receiver" Command="{Binding StopReceiveModeCommand}" />
                             </Grid>
 
-                            <TextBlock Text="{Binding ReceiverStatusText}" Foreground="#38BDF8" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding ReceiverStatusText}" Foreground="{Binding ThemeHighlight}" FontWeight="SemiBold" />
 
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16">
                                 <Border Grid.Column="0" Classes="card" Width="280">
                                     <StackPanel Spacing="10" HorizontalAlignment="Center">
-                                        <TextBlock Text="Temporary QR Code (2-min)" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" />
+                                        <TextBlock Text="Temporary QR Code (2-min)" FontWeight="SemiBold" Foreground="{Binding ThemeText}" HorizontalAlignment="Center" />
                                         <Border Background="White" CornerRadius="8" Padding="10">
                                             <Image Source="{Binding QrCodeBitmap}" Width="210" Height="210" />
                                         </Border>
-                                        <TextBlock Text="{Binding QrCountdownText}" FontSize="12" Foreground="#94A3B8" HorizontalAlignment="Center" />
+                                        <TextBlock Text="{Binding QrCountdownText}" FontSize="12" Foreground="{Binding ThemeMuted}" HorizontalAlignment="Center" />
                                         <Button Content="Regenerate QR" Command="{Binding RegenerateQrCommand}" HorizontalAlignment="Center" />
                                     </StackPanel>
                                 </Border>
@@ -240,24 +240,31 @@
                                 <StackPanel Grid.Column="1" Spacing="16">
                                     <Border Classes="card">
                                         <StackPanel Spacing="8">
-                                            <TextBlock Text="Invitation Code (No Camera)" FontWeight="SemiBold" Foreground="White" />
-                                            <TextBlock Text="{Binding ActiveInviteCode}" FontFamily="Consolas" FontSize="32" FontWeight="Bold" Foreground="#38BDF8" />
-                                            <TextBlock Text="{Binding InviteCountdownText}" FontSize="12" Foreground="#94A3B8" />
+                                            <TextBlock Text="Invitation Code (No Camera)" FontWeight="SemiBold" Foreground="{Binding ThemeText}" />
+                                            <TextBlock Text="{Binding ActiveInviteCode}" FontFamily="Consolas" FontSize="32" FontWeight="Bold" Foreground="{Binding ThemeHighlight}" />
+                                            <TextBlock Text="{Binding InviteCountdownText}" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                             <Button Content="Regenerate Code" Command="{Binding RegenerateInviteCodeCommand}" HorizontalAlignment="Left" />
+                                            <Border Height="1" Background="{Binding ThemeBorder}" Margin="0,4" />
+                                            <TextBlock Text="Shareable Browser Link (No App Install Needed)" FontWeight="SemiBold" FontSize="12" Foreground="{Binding ThemeText}" />
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <TextBox Grid.Column="0" Text="{Binding ShareBrowserLink}" IsReadOnly="True" FontFamily="Consolas" FontSize="12" />
+                                                <Button Grid.Column="1" Classes="primary" Content="Copy Share Link" Command="{Binding CopyShareLinkCommand}" Padding="12,6" />
+                                            </Grid>
+                                            <TextBlock Text="Share via WhatsApp/Telegram/email. For friends on another Wi-Fi, set a Public HTTPS URL in Settings." FontSize="11" Foreground="{Binding ThemeMuted}" TextWrapping="Wrap" />
                                         </StackPanel>
                                     </Border>
 
                                     <Border Classes="card">
                                         <StackPanel Spacing="8">
                                             <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
-                                                <TextBlock Text="Live Receiver Viewport" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
+                                                <TextBlock Text="Live Receiver Viewport" FontWeight="SemiBold" Foreground="{Binding ThemeText}" VerticalAlignment="Center" />
                                                 <Button Grid.Column="1" Content="📁 Sender Files" Command="{Binding OpenRemoteFilesBrowserCommand}" />
                                                 <Button Grid.Column="2" Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" />
                                                 <Button Grid.Column="3" Classes="primary" Content="Full Screen (F11)" Command="{Binding ToggleReceiverFullScreenCommand}" />
                                             </Grid>
                                             <Border Background="#020617" CornerRadius="8" MinHeight="260" BorderBrush="#334155" BorderThickness="1">
                                                 <Grid>
-                                                    <TextBlock Text="Waiting for approved encrypted video stream..." Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasReceivedFrame}" />
+                                                    <TextBlock Text="Waiting for approved encrypted video stream..." Foreground="#94A3B8" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasReceivedFrame}" />
                                                     <Image Source="{Binding ReceivedFrameBitmap}" RenderOptions.BitmapInterpolationMode="HighQuality" Stretch="{Binding VideoStretchMode}" IsVisible="{Binding HasReceivedFrame}" MaxHeight="420" DoubleTapped="OnVideoDoubleTapped" />
                                                 </Grid>
                                             </Border>
@@ -265,13 +272,14 @@
                                                 <Button Content="⏮" ToolTip.Tip="Previous track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="9,4" />
                                                 <Button Content="⏯" ToolTip.Tip="Play / Pause" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" />
                                                 <Button Content="⏭" ToolTip.Tip="Next track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="9,4" />
-                                                <Button Content="🔉 -" ToolTip.Tip="Volume Down" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="9,4" />
-                                                <Button Content="🔊 +" ToolTip.Tip="Volume Up" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="9,4" />
-                                                <Button Content="🔇" ToolTip.Tip="Mute / Unmute" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="9,4" />
+                                                <Button Content="🔉 -" ToolTip.Tip="Sender Volume Down" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="9,4" />
+                                                <Button Content="🔊 +" ToolTip.Tip="Sender Volume Up" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="9,4" />
+                                                <Button Content="🔇" ToolTip.Tip="Sender Mute" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="9,4" />
+                                                <Button Content="{Binding ReceiverAudioButtonText}" Command="{Binding ToggleReceiverAudioMuteCommand}" Padding="9,4" />
                                                 <Button Content="📁 Open File" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="10,4" />
                                             </StackPanel>
-                                            <TextBlock Text="{Binding ActiveSessionLabel}" Foreground="#4ADE80" />
-                                            <TextBlock Text="{Binding ActiveStatsText}" FontSize="12" Foreground="#94A3B8" />
+                                            <TextBlock Text="{Binding ActiveSessionLabel}" Foreground="#16A34A" />
+                                            <TextBlock Text="{Binding ActiveStatsText}" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
@@ -298,8 +306,8 @@
                             <Border Classes="card">
                                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
                                     <StackPanel Spacing="2">
-                                        <TextBlock Text="{Binding InstalledVersionText, StringFormat='UniversalCast {0}'}" FontWeight="SemiBold" Foreground="White" />
-                                        <TextBlock Text="{Binding UpdateCheckStatus}" FontSize="12" Foreground="#94A3B8" />
+                                        <TextBlock Text="{Binding InstalledVersionText, StringFormat='UniversalCast {0}'}" FontWeight="SemiBold" Foreground="{Binding ThemeText}" />
+                                        <TextBlock Text="{Binding UpdateCheckStatus}" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                     </StackPanel>
                                     <Button Grid.Column="1" Classes="primary" Content="Check for Updates" Command="{Binding CheckForUpdatesCommand}" />
                                     <Button Grid.Column="2" Content="Download Update" IsVisible="{Binding IsUpdateBannerVisible}" Command="{Binding OpenUpdateDownloadCommand}" />
@@ -310,21 +318,21 @@
                                 <StackPanel Spacing="12">
                                     <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
                                         <StackPanel Grid.Column="0" Spacing="6">
-                                            <TextBlock Text="Device Name" FontSize="12" Foreground="#94A3B8" />
+                                            <TextBlock Text="Device Name" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                             <TextBox Text="{Binding SettingsDeviceName}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Spacing="6">
-                                            <TextBlock Text="Local Signaling Port" FontSize="12" Foreground="#94A3B8" />
+                                            <TextBlock Text="Local Signaling Port" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                             <TextBox Text="{Binding SettingsSignalingPort}" />
                                         </StackPanel>
                                     </Grid>
                                     <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
                                         <StackPanel Grid.Column="0" Spacing="6">
-                                            <TextBlock Text="Preferred Pairing Method" FontSize="12" Foreground="#94A3B8" />
+                                            <TextBlock Text="Preferred Pairing Method" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                             <ComboBox ItemsSource="{Binding PairingMethodOptions}" SelectedItem="{Binding SettingsPreferredPairing}" HorizontalAlignment="Stretch" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Spacing="6">
-                                            <TextBlock Text="QR / Code Timeout (seconds)" FontSize="12" Foreground="#94A3B8" />
+                                            <TextBlock Text="QR / Code Timeout (seconds)" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                             <NumericUpDown Value="{Binding SettingsTimeoutSeconds}" Minimum="30" Maximum="600" Increment="15" />
                                         </StackPanel>
                                     </Grid>
@@ -336,8 +344,12 @@
                                     <CheckBox Content="Allow receiver to browse &amp; open/play any file on this PC (explicit opt-in)" IsChecked="{Binding SettingsAllowRemoteFileAccess}" />
                                     <CheckBox Content="Allow receiver to control mouse/keyboard on this PC (explicit opt-in)" IsChecked="{Binding SettingsAllowRemoteControl}" />
                                     <StackPanel Spacing="6">
-                                        <TextBlock Text="Any-Network Relay Server URL (optional ws:// or wss:// for cross-network)" FontSize="12" Foreground="#94A3B8" />
+                                        <TextBlock Text="Any-Network Relay Server URL (optional ws:// or wss:// for cross-network)" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                         <TextBox Text="{Binding SettingsRemoteRelayUrl}" Watermark="wss://your-hub.example.com/ws/v1" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="Public Shareable Browser Link URL (optional https:// tunnel for friends without the app)" FontSize="12" Foreground="{Binding ThemeMuted}" />
+                                        <TextBox Text="{Binding SettingsPublicShareUrl}" Watermark="https://your-tunnel.trycloudflare.com" />
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal" Spacing="12">
                                         <Button Classes="primary" Content="Save Settings" Command="{Binding SaveSettingsCommand}" />
@@ -349,15 +361,15 @@
 
                             <Border Classes="card">
                                 <StackPanel Spacing="10">
-                                    <TextBlock Text="Trusted Devices (Revoke to Require Re-Pairing)" FontWeight="SemiBold" Foreground="White" />
+                                    <TextBlock Text="Trusted Devices (Revoke to Require Re-Pairing)" FontWeight="SemiBold" Foreground="{Binding ThemeText}" />
                                     <ItemsControl ItemsSource="{Binding TrustedDevices}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="models:TrustedDevice">
-                                                <Border Background="#0F172A" CornerRadius="8" Padding="12" Margin="0,4">
+                                                <Border Background="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemePanel}" CornerRadius="8" Padding="12" Margin="0,4">
                                                     <Grid ColumnDefinitions="*,Auto">
                                                         <StackPanel>
-                                                            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" Foreground="White" />
-                                                            <TextBlock Text="{Binding FingerprintHex}" FontFamily="Consolas" FontSize="11" Foreground="#64748B" />
+                                                            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeText}" />
+                                                            <TextBlock Text="{Binding FingerprintHex}" FontFamily="Consolas" FontSize="11" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" />
                                                         </StackPanel>
                                                         <Button Grid.Column="1" Classes="danger" Content="Revoke"
                                                                 Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RevokeTrustedDeviceCommand}"
@@ -373,10 +385,10 @@
                             <!-- About & GitHub Section -->
                             <Border Classes="card">
                                 <StackPanel Spacing="8">
-                                    <TextBlock Text="About UniversalCast" FontSize="16" FontWeight="SemiBold" Foreground="White" />
-                                    <TextBlock Text="{Binding InstalledVersionText, StringFormat='Version {0} · MIT License · Free &amp; Open Source'}" Foreground="#38BDF8" FontSize="13" />
-                                    <TextBlock Text="Offline-first screen mirroring for Windows and Android. No accounts, no cloud relays, no ads, no watermarks. Media streams are encrypted locally with ECDH P-256 + AES-256-GCM." TextWrapping="Wrap" Foreground="#94A3B8" FontSize="12" />
-                                    <TextBlock Text="GitHub: https://github.com/pankaj26-cmd/UniversalCast" FontFamily="Consolas" FontSize="12" Foreground="#CBD5E1" />
+                                    <TextBlock Text="About UniversalCast" FontSize="16" FontWeight="SemiBold" Foreground="{Binding ThemeText}" />
+                                    <TextBlock Text="{Binding InstalledVersionText, StringFormat='Version {0} · MIT License · Free &amp; Open Source'}" Foreground="{Binding ThemeHighlight}" FontSize="13" />
+                                    <TextBlock Text="Offline-first screen mirroring for Windows and Android. No accounts, no cloud relays, no ads, no watermarks. Media streams are encrypted locally with ECDH P-256 + AES-256-GCM." TextWrapping="Wrap" Foreground="{Binding ThemeMuted}" FontSize="12" />
+                                    <TextBlock Text="GitHub: https://github.com/pankaj26-cmd/UniversalCast" FontFamily="Consolas" FontSize="12" Foreground="{Binding ThemeText}" />
                                     <StackPanel Orientation="Horizontal" Spacing="10">
                                         <Button Classes="primary" Content="Open GitHub Repository" Command="{Binding OpenGitHubRepoCommand}" />
                                         <Button Content="View Latest Releases" Command="{Binding OpenGitHubReleasesCommand}" />
@@ -394,12 +406,12 @@
                             </Grid>
                             <Border Classes="card">
                                 <StackPanel Spacing="4">
-                                    <TextBlock Text="Pairing codes, QR tokens, nonces, signatures, and screen data are automatically redacted from all logs." FontSize="12" Foreground="#4ADE80" />
-                                    <TextBlock Text="{Binding LogFilePathText}" FontFamily="Consolas" FontSize="11" Foreground="#94A3B8" />
+                                    <TextBlock Text="Pairing codes, QR tokens, nonces, signatures, and screen data are automatically redacted from all logs." FontSize="12" Foreground="#16A34A" />
+                                    <TextBlock Text="{Binding LogFilePathText}" FontFamily="Consolas" FontSize="11" Foreground="{Binding ThemeMuted}" />
                                 </StackPanel>
                             </Border>
                             <Border Classes="card">
-                                <ListBox ItemsSource="{Binding LogLines}" Background="#0F172A" Height="420" FontFamily="Consolas" FontSize="12" />
+                                <ListBox ItemsSource="{Binding LogLines}" Background="{Binding ThemePanel}" Foreground="{Binding ThemeText}" Height="420" FontFamily="Consolas" FontSize="12" />
                             </Border>
                         </StackPanel>
                     </StackPanel>
@@ -408,10 +420,10 @@
         </Grid>
 
         <!-- Bottom Status Footer -->
-        <Border Grid.Row="2" Background="#0B1120" BorderBrush="#1E293B" BorderThickness="0,1,0,0" Padding="16,8">
+        <Border Grid.Row="2" Background="{Binding ThemeChrome}" BorderBrush="{Binding ThemeBorder}" BorderThickness="0,1,0,0" Padding="16,8">
             <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="#94A3B8" />
-                <TextBlock Grid.Column="1" Text="Protocol v1 · MIT License · ₹0 Cloud" FontSize="11" Foreground="#64748B" />
+                <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="{Binding ThemeMuted}" />
+                <TextBlock Grid.Column="1" Text="Protocol v1 · MIT License · ₹0 Cloud" FontSize="11" Foreground="{Binding ThemeMuted}" />
             </Grid>
         </Border>
 
@@ -433,6 +445,7 @@
                     <Button Content="🔉 -" ToolTip.Tip="Volume Down" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="8,4" />
                     <Button Content="🔊 +" ToolTip.Tip="Volume Up" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="8,4" />
                     <Button Content="🔇" ToolTip.Tip="Mute / Unmute" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="8,4" />
+                    <Button Content="{Binding ReceiverAudioButtonText}" Command="{Binding ToggleReceiverAudioMuteCommand}" Padding="9,4" />
                     <Button Content="📁 Files" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="9,4" />
                     <Button Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" Padding="10,4" />
                     <Button Classes="primary" Content="Exit Full Screen (Esc)" Command="{Binding ExitReceiverFullScreenCommand}" Padding="10,4" />
@@ -446,22 +459,22 @@
             <Border Classes="card" Width="620" MaxHeight="560" HorizontalAlignment="Center" VerticalAlignment="Center" BorderBrush="#0D9488" BorderThickness="2">
                 <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
                     <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
-                        <TextBlock Text="Sender Device Files" FontSize="19" FontWeight="Bold" Foreground="White" VerticalAlignment="Center" />
+                        <TextBlock Text="Sender Device Files" FontSize="19" FontWeight="Bold" Foreground="{Binding ThemeText}" VerticalAlignment="Center" />
                         <Button Grid.Column="1" Content="Home" Command="{Binding BrowseRemoteRootCommand}" Padding="10,4" />
                         <Button Grid.Column="2" Content="Up" Command="{Binding BrowseRemoteParentCommand}" Padding="10,4" />
                         <Button Grid.Column="3" Content="Refresh" Command="{Binding RefreshRemoteFilesCommand}" Padding="10,4" />
                         <Button Grid.Column="4" Classes="danger" Content="Close" Command="{Binding CloseRemoteFilesBrowserCommand}" Padding="10,4" />
                     </Grid>
-                    <TextBlock Grid.Row="1" Text="{Binding RemoteFilesStatusText}" FontSize="12" Foreground="#5EEAD4" TextWrapping="Wrap" />
+                    <TextBlock Grid.Row="1" Text="{Binding RemoteFilesStatusText}" FontSize="12" Foreground="{Binding ThemeHighlight}" TextWrapping="Wrap" />
                     <ScrollViewer Grid.Row="2" MaxHeight="360">
                         <ItemsControl ItemsSource="{Binding RemoteFileItems}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="models:RemoteFileEntry">
-                                    <Border Background="#0F172A" CornerRadius="8" Padding="10,7" Margin="0,3">
+                                    <Border Background="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemePanel}" CornerRadius="8" Padding="10,7" Margin="0,3">
                                         <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
                                             <TextBlock Text="{Binding Icon}" FontSize="16" VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Grid.Column="2" Text="{Binding SizeLabel}" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeText}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="2" Text="{Binding SizeLabel}" FontSize="11" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" VerticalAlignment="Center" />
                                             <Button Grid.Column="3" Classes="primary" Content="Open" Padding="10,3"
                                                     Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenOrBrowseRemoteEntryCommand}"
                                                     CommandParameter="{Binding}" />
@@ -471,7 +484,7 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </ScrollViewer>
-                    <TextBlock Grid.Row="3" Text="Requires 'Allow receiver to browse &amp; open/play any file' turned ON in sender Settings." FontSize="11" Foreground="#94A3B8" />
+                    <TextBlock Grid.Row="3" Text="Requires 'Allow receiver to browse &amp; open/play any file' turned ON in sender Settings." FontSize="11" Foreground="{Binding ThemeMuted}" />
                 </Grid>
             </Border>
         </Border>
@@ -480,14 +493,14 @@
         <Border Grid.RowSpan="3" IsVisible="{Binding IsApprovalDialogOpen}" Background="#CC020617">
             <Border Classes="card" Width="460" HorizontalAlignment="Center" VerticalAlignment="Center" BorderBrush="#0284C7" BorderThickness="2">
                 <StackPanel Spacing="12">
-                    <TextBlock Text="Incoming Pairing Request" FontSize="20" FontWeight="Bold" Foreground="White" />
-                    <TextBlock Text="Approve only if you recognize this device and initiated pairing." TextWrapping="Wrap" Foreground="#94A3B8" />
-                    <Border Background="#0F172A" CornerRadius="8" Padding="12">
+                    <TextBlock Text="Incoming Pairing Request" FontSize="20" FontWeight="Bold" Foreground="{Binding ThemeText}" />
+                    <TextBlock Text="Approve only if you recognize this device and initiated pairing." TextWrapping="Wrap" Foreground="{Binding ThemeMuted}" />
+                    <Border Background="{Binding ThemePanel}" CornerRadius="8" Padding="12">
                         <StackPanel Spacing="4">
-                            <TextBlock Text="{Binding ApprovalPeerName}" FontSize="16" FontWeight="Bold" Foreground="#38BDF8" />
-                            <TextBlock Text="{Binding ApprovalPeerPlatform, StringFormat='Platform: {0}'}" Foreground="#CBD5E1" FontSize="13" />
-                            <TextBlock Text="{Binding ApprovalPeerMethod, StringFormat='Method: {0}'}" Foreground="#CBD5E1" FontSize="13" />
-                            <TextBlock Text="{Binding ApprovalPeerFingerprint, StringFormat='Key Fingerprint: {0}'}" FontFamily="Consolas" Foreground="#4ADE80" FontSize="12" />
+                            <TextBlock Text="{Binding ApprovalPeerName}" FontSize="16" FontWeight="Bold" Foreground="{Binding ThemeHighlight}" />
+                            <TextBlock Text="{Binding ApprovalPeerPlatform, StringFormat='Platform: {0}'}" Foreground="{Binding ThemeText}" FontSize="13" />
+                            <TextBlock Text="{Binding ApprovalPeerMethod, StringFormat='Method: {0}'}" Foreground="{Binding ThemeText}" FontSize="13" />
+                            <TextBlock Text="{Binding ApprovalPeerFingerprint, StringFormat='Key Fingerprint: {0}'}" FontFamily="Consolas" Foreground="#16A34A" FontSize="12" />
                         </StackPanel>
                     </Border>
                     <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">

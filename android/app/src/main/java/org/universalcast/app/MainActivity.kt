@@ -10,9 +10,11 @@ import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.view.KeyEvent
+import org.universalcast.app.audio.AndroidAudioPlayer
 import org.universalcast.app.diagnostics.SafeFileLogger
 import org.universalcast.app.files.RemoteFileHelper
 import org.universalcast.app.files.RemoteFileItem
+import org.universalcast.app.security.SessionFrameCipher
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import org.json.JSONObject
@@ -92,6 +94,7 @@ class MainActivity : ComponentActivity() {
         val settingsRepo = SettingsRepository(this)
         val btManager = BluetoothDiscoveryManager(this)
         val fileLogger = SafeFileLogger(this)
+        val audioPlayer = AndroidAudioPlayer()
         fileLogger.info("App", "UniversalCast v${UpdateChecker.CURRENT_VERSION} started (log: ${fileLogger.currentLogPath})")
 
         fun dispatchAndroidMediaKey(action: String) {
@@ -252,16 +255,36 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
+            var isRxAudioMuted by remember { mutableStateOf(false) }
+            var settingsPublicUrl by remember { mutableStateOf(settings.publicShareBaseUrl) }
             var settingsName by remember { mutableStateOf(settings.deviceName) }
             var settingsPort by remember { mutableStateOf(settings.signalingPort.toString()) }
             val btStatus = remember { btManager.getStatus() }
             val localIps = remember { getLocalIpv4Addresses() }
+
+            fun buildShareLink(): String {
+                val base = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                    "http://${localIps.firstOrNull() ?: "127.0.0.1"}:$serverPort"
+                }
+                val code = activeInviteCode.replace(" ", "").trim()
+                return if (code.isNotBlank()) "$base/cast?code=$code" else "$base/cast"
+            }
+
+            fun shareLinkExternally(link: String) {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "UniversalCast Screen Share Link")
+                    putExtra(Intent.EXTRA_TEXT, "Open this link in your browser to cast your screen to ${settings.deviceName} (no app install needed): $link")
+                }
+                startActivity(Intent.createChooser(sendIntent, "Share Cast Link"))
+            }
 
             fun stopCasting() {
                 try { signalingClient?.stopSession() } catch (_: Exception) {}
                 signalingClient?.disconnect()
                 signalingClient = null
                 ScreenCaptureService.frameListener = null
+                ScreenCaptureService.audioListener = null
                 startService(Intent(this@MainActivity, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
                 isCasting = false
                 isConnecting = false
@@ -277,6 +300,9 @@ class MainActivity : ComponentActivity() {
                     ScreenCaptureService.frameListener = { jpeg, w, h ->
                         signalingClient?.sendEncryptedVideoFrame(jpeg, w, h)
                     }
+                    ScreenCaptureService.audioListener = { pcm, sr, ch ->
+                        signalingClient?.sendEncryptedAudioFrame(pcm, sr, ch)
+                    }
                     ScreenCaptureService.onStoppedBySystem = {
                         runOnUiThread { stopCasting() }
                     }
@@ -284,10 +310,12 @@ class MainActivity : ComponentActivity() {
                         .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                         .putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
                         .putExtra(ScreenCaptureService.EXTRA_NATIVE_RES, settings.preserveNativeResolution)
+                        .putExtra(ScreenCaptureService.EXTRA_AUDIO_ENABLED, settings.audioEnabled)
                     ContextCompat.startForegroundService(this@MainActivity, svcIntent)
                     isCasting = true
                     val resMode = if (settings.preserveNativeResolution) "NATIVE 1:1" else "1280p"
-                    statusMessage = "CASTING LIVE ($resMode · AES-256-GCM)!"
+                    val audMode = if (settings.audioEnabled) " + Audio" else ""
+                    statusMessage = "CASTING LIVE ($resMode$audMode · AES-256-GCM)!"
                     fileLogger.info("Cast", statusMessage)
                 } else {
                     statusMessage = "Screen capture permission denied."
@@ -545,6 +573,10 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onVideoFrameReceived = { frame ->
+                        if (frame.flags == SessionFrameCipher.FLAG_PCM_AUDIO) {
+                            if (!isRxAudioMuted) audioPlayer.playPcm16(frame.payload, frame.width, frame.height)
+                            return@LocalSignalingServer
+                        }
                         val bmp = BitmapFactory.decodeByteArray(frame.payload, 0, frame.payload.size)
                         if (bmp != null) {
                             runOnUiThread {
@@ -613,6 +645,10 @@ class MainActivity : ComponentActivity() {
                             remoteFilesStatus = msg
                             statusMessage = msg
                         }
+                    },
+                    browserCastHtmlProvider = {
+                        try { assets.open("browser_cast.html").bufferedReader().use { it.readText() } }
+                        catch (_: Exception) { "<html><body>UniversalCast Web Sender unavailable</body></html>" }
                     }
                 )
                 val boundPort = server.start(settings.signalingPort)
@@ -638,6 +674,7 @@ class MainActivity : ComponentActivity() {
 
                 onDispose {
                     stopCasting()
+                    audioPlayer.release()
                     mgr.stopDiscovery()
                     server.stop()
                 }
@@ -645,33 +682,47 @@ class MainActivity : ComponentActivity() {
 
             val uiColorScheme = when (settings.uiTheme) {
                 AppUiTheme.DAYLIGHT_CRISP -> lightColorScheme(
-                    primary = Color(0xFF312E81),
-                    secondary = Color(0xFF0D9488),
-                    background = Color(0xFFF4F6FB),
+                    primary = Color(0xFF2563EB),
+                    secondary = Color(0xFF0F766E),
+                    background = Color(0xFFEFF4F9),
                     surface = Color(0xFFFFFFFF),
+                    surfaceVariant = Color(0xFFFFFFFF),
+                    onPrimary = Color.White,
                     onBackground = Color(0xFF0F172A),
-                    onSurface = Color(0xFF0F172A)
+                    onSurface = Color(0xFF0F172A),
+                    onSurfaceVariant = Color(0xFF334155)
                 )
                 AppUiTheme.STAGE_FOCUS -> darkColorScheme(
-                    primary = Color(0xFF5EEAD4),
+                    primary = Color(0xFF2DD4BF),
                     secondary = Color(0xFF0D9488),
-                    background = Color(0xFF05070D),
-                    surface = Color(0xFF0E1420),
-                    onBackground = Color(0xFFF8FAFC),
-                    onSurface = Color(0xFFF8FAFC)
+                    background = Color(0xFF000000),
+                    surface = Color(0xFF0B1110),
+                    surfaceVariant = Color(0xFF0B1110),
+                    onPrimary = Color(0xFF042F2E),
+                    onBackground = Color(0xFFECFEFF),
+                    onSurface = Color(0xFFECFEFF),
+                    onSurfaceVariant = Color(0xFF99F6E4)
                 )
                 AppUiTheme.SPATIAL_GLASS -> darkColorScheme(
-                    primary = Color(0xFF2DD4BF),
-                    secondary = Color(0xFF4F46E5),
-                    background = Color(0xFF0A0F1C),
-                    surface = Color(0xFF141D33),
+                    primary = Color(0xFF38BDF8),
+                    secondary = Color(0xFF6366F1),
+                    background = Color(0xFF12102C),
+                    surface = Color(0xFF231D57),
+                    surfaceVariant = Color(0xFF231D57),
+                    onPrimary = Color(0xFF0C1425),
                     onBackground = Color(0xFFF8FAFC),
-                    onSurface = Color(0xFFF8FAFC)
+                    onSurface = Color(0xFFF8FAFC),
+                    onSurfaceVariant = Color(0xFFC4B5FD)
                 )
             }
             val bgColor = uiColorScheme.background
-            val barColor = if (settings.uiTheme == AppUiTheme.DAYLIGHT_CRISP) Color(0xFFFFFFFF) else Color(0xFF0B1120)
+            val barColor = when (settings.uiTheme) {
+                AppUiTheme.DAYLIGHT_CRISP -> Color(0xFFFFFFFF)
+                AppUiTheme.STAGE_FOCUS -> Color(0xFF060909)
+                AppUiTheme.SPATIAL_GLASS -> Color(0xFF191540)
+            }
             val primaryTextColor = uiColorScheme.onBackground
+            val mutedTextColor = uiColorScheme.onSurfaceVariant
             val accentColor = uiColorScheme.primary
 
             MaterialTheme(colorScheme = uiColorScheme) {
@@ -696,10 +747,10 @@ class MainActivity : ComponentActivity() {
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             item {
-                                Text("UniversalCast", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
-                                Text("${settings.deviceName} · ${localIps.firstOrNull() ?: "No IP"}:$serverPort", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                                Text("UniversalCast", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = primaryTextColor)
+                                Text("${settings.deviceName} · ${localIps.firstOrNull() ?: "No IP"}:$serverPort", color = mutedTextColor, fontSize = 12.sp)
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(statusMessage, color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text(statusMessage, color = accentColor, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                 availableUpdate?.let { upd ->
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Card(
@@ -729,7 +780,7 @@ class MainActivity : ComponentActivity() {
                                     item {
                                         Card(modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                Text("Quick Actions", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                                Text("Quick Actions", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Button(onClick = { activeTab = "Cast" }) { Text("Cast My Screen") }
                                                     OutlinedButton(onClick = { activeTab = "Receive" }) { Text("Receive a Screen") }
@@ -747,12 +798,12 @@ class MainActivity : ComponentActivity() {
                                                         statusMessage = "Refreshing LAN discovery..."
                                                     }) { Text("Refresh LAN") }
                                                 }
-                                                Text(btStatus.message, style = MaterialTheme.typography.bodySmall, color = Color(0xFFCBD5E1))
+                                                Text(btStatus.message, style = MaterialTheme.typography.bodySmall, color = mutedTextColor)
                                             }
                                         }
                                     }
                                     item {
-                                        Text("Discovered Local Devices (${devices.size})", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                        Text("Discovered Local Devices (${devices.size})", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
                                     }
                                     items(devices, key = { it.deviceId }) { dev ->
                                         Card(modifier = Modifier.fillMaxWidth()) {
@@ -762,8 +813,8 @@ class MainActivity : ComponentActivity() {
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Column {
-                                                    Text(dev.displayName, fontWeight = FontWeight.Bold, color = Color.White)
-                                                    Text("${dev.platform} · ${dev.primaryHost}:${dev.signalingPort}", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                                                    Text(dev.displayName, fontWeight = FontWeight.Bold, color = primaryTextColor)
+                                                    Text("${dev.platform} · ${dev.primaryHost}:${dev.signalingPort}", color = mutedTextColor, fontSize = 12.sp)
                                                 }
                                                 Button(onClick = {
                                                     manualIp = "${dev.primaryHost}:${dev.signalingPort}"
@@ -779,7 +830,7 @@ class MainActivity : ComponentActivity() {
                                     item {
                                         Card(modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                Text("Cast My Screen (AES-256-GCM)", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                                Text("Cast My Screen (AES-256-GCM)", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
                                                 Button(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     onClick = {
@@ -839,7 +890,7 @@ class MainActivity : ComponentActivity() {
                                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                                    Text("Live Screen Viewport", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                                    Text("Live Screen Viewport", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
                                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                         OutlinedButton(onClick = { fitMode = !fitMode }) { Text(if (fitMode) "Fit" else "Fill") }
                                                         OutlinedButton(onClick = { isRxFullScreen = true }) { Text("Full") }
@@ -880,25 +931,35 @@ class MainActivity : ComponentActivity() {
                                                     OutlinedButton(onClick = { sendMediaOrVolume("vol_down") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🔉-") }
                                                     OutlinedButton(onClick = { sendMediaOrVolume("vol_up") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🔊+") }
                                                     OutlinedButton(onClick = { sendMediaOrVolume("mute") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🔇") }
+                                                    OutlinedButton(onClick = {
+                                                        isRxAudioMuted = !isRxAudioMuted
+                                                        audioPlayer.isMuted = isRxAudioMuted
+                                                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text(if (isRxAudioMuted) "🔇 Rx" else "🔊 Rx") }
                                                     Button(onClick = {
                                                         showRemoteFiles = true
                                                         requestSenderFiles(remoteFilesPath)
                                                     }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("📁 Files") }
                                                 }
                                                 HorizontalDivider()
-                                                Text("QR Code · ${localIps.firstOrNull() ?: "No IP"}:$serverPort", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                                Text("QR Code · ${localIps.firstOrNull() ?: "No IP"}:$serverPort", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
                                                 qrBitmap?.let { bmp ->
                                                     Box(modifier = Modifier.background(Color.White, RoundedCornerShape(8.dp)).padding(8.dp)) {
                                                         Image(bitmap = bmp.asImageBitmap(), contentDescription = "Pairing QR", modifier = Modifier.size(180.dp))
                                                     }
                                                 }
-                                                Text(qrCountdown, fontSize = 12.sp, color = Color(0xFF94A3B8))
+                                                Text(qrCountdown, fontSize = 12.sp, color = mutedTextColor)
                                                 Button(onClick = { regenerateQr() }) { Text("Regenerate QR") }
                                                 HorizontalDivider()
-                                                Text("Invitation Code", color = Color(0xFF94A3B8), fontSize = 12.sp)
-                                                Text(activeInviteCode, fontFamily = FontFamily.Monospace, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
-                                                Text(inviteCountdown, fontSize = 12.sp, color = Color(0xFF94A3B8))
+                                                Text("Invitation Code", color = mutedTextColor, fontSize = 12.sp)
+                                                Text(activeInviteCode, fontFamily = FontFamily.Monospace, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = accentColor)
+                                                Text(inviteCountdown, fontSize = 12.sp, color = mutedTextColor)
                                                 OutlinedButton(onClick = { regenerateInviteCode() }) { Text("Regenerate Code") }
+                                                HorizontalDivider()
+                                                Text("Shareable Browser Cast Link (No App Needed)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = primaryTextColor)
+                                                Text(buildShareLink(), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = accentColor)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(onClick = { shareLinkExternally(buildShareLink()) }) { Text("Share Link") }
+                                                }
                                             }
                                         }
                                     }
@@ -939,7 +1000,13 @@ class MainActivity : ComponentActivity() {
                                                         val next = settings.copy(hubServerModeEnabled = it); settingsRepo.save(next); settings = next
                                                     })
                                                 }
-                                                Text("Log file: ${fileLogger.currentLogPath}", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = Color(0xFF94A3B8))
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("Send Phone Audio when Casting", fontSize = 12.sp, color = primaryTextColor)
+                                                    Switch(checked = settings.audioEnabled, onCheckedChange = {
+                                                        val next = settings.copy(audioEnabled = it); settingsRepo.save(next); settings = next
+                                                    })
+                                                }
+                                                Text("Log file: ${fileLogger.currentLogPath}", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = mutedTextColor)
                                             }
                                         }
                                     }
@@ -972,15 +1039,13 @@ class MainActivity : ComponentActivity() {
                                         Card(modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Text("App Updates", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
-                                                Text(updateCheckStatus, fontSize = 12.sp, color = Color(0xFF94A3B8))
+                                                Text(updateCheckStatus, fontSize = 12.sp, color = mutedTextColor)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Button(onClick = {
                                                         updateCheckStatus = "Checking for updates..."
                                                         UpdateChecker.checkInBackground { info ->
                                                             runOnUiThread {
-                                                                if (info.isUpdateAvailable) {
-                                                                    availableUpdate = info
-                                                                }
+                                                                availableUpdate = if (info.isUpdateAvailable) info else null
                                                                 updateCheckStatus = info.statusMessage
                                                             }
                                                         }
@@ -998,13 +1063,14 @@ class MainActivity : ComponentActivity() {
                                     item {
                                         Card(modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                Text("Preferences (Offline Local Storage)", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                                Text("Preferences (Offline Local Storage)", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
                                                 OutlinedTextField(value = settingsName, onValueChange = { settingsName = it }, label = { Text("Device Name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                                                 OutlinedTextField(value = settingsPort, onValueChange = { settingsPort = it }, label = { Text("Signaling Port") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                                OutlinedTextField(value = settingsPublicUrl, onValueChange = { settingsPublicUrl = it }, label = { Text("Public Share URL (optional https:// tunnel)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Button(onClick = {
                                                         val parsedPort = settingsPort.toIntOrNull() ?: -1
-                                                        val next = settings.copy(deviceName = settingsName, signalingPort = parsedPort)
+                                                        val next = settings.copy(deviceName = settingsName, signalingPort = parsedPort, publicShareBaseUrl = settingsPublicUrl.trim())
                                                         val saved = settingsRepo.save(next)
                                                         statusMessage = if (saved.isSuccess) {
                                                             settings = next
@@ -1022,13 +1088,13 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
-                                    item { Text("Trusted Devices (${trustedDevices.size})", fontWeight = FontWeight.SemiBold, color = Color.White) }
+                                    item { Text("Trusted Devices (${trustedDevices.size})", fontWeight = FontWeight.SemiBold, color = primaryTextColor) }
                                     items(trustedDevices, key = { it.deviceId }) { td: TrustedDevice ->
                                         Card(modifier = Modifier.fillMaxWidth()) {
                                             Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                                 Column {
-                                                    Text(td.displayName, fontWeight = FontWeight.Bold, color = Color.White)
-                                                    Text(td.fingerprintHex.take(16), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color(0xFF64748B))
+                                                    Text(td.displayName, fontWeight = FontWeight.Bold, color = primaryTextColor)
+                                                    Text(td.fingerprintHex.take(16), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = mutedTextColor)
                                                 }
                                                 OutlinedButton(onClick = {
                                                     trustStore.revokeTrustedDevice(td.deviceId)
@@ -1041,10 +1107,10 @@ class MainActivity : ComponentActivity() {
                                     item {
                                         Card(modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Text("About UniversalCast", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
-                                                Text("Version v${UpdateChecker.CURRENT_VERSION} · MIT License · Free & Open Source", color = Color(0xFF38BDF8), fontSize = 12.sp)
-                                                Text("Offline-first screen mirroring for Windows and Android. No accounts, no cloud relays, no ads, no watermarks. Encrypted locally with ECDH P-256 + AES-256-GCM.", color = Color(0xFF94A3B8), fontSize = 12.sp)
-                                                Text("github.com/pankaj26-cmd/UniversalCast", fontFamily = FontFamily.Monospace, color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                                                Text("About UniversalCast", fontWeight = FontWeight.Bold, color = primaryTextColor, fontSize = 16.sp)
+                                                Text("Version v${UpdateChecker.CURRENT_VERSION} · MIT License · Free & Open Source", color = accentColor, fontSize = 12.sp)
+                                                Text("Offline-first screen mirroring for Windows and Android. No accounts, no cloud relays, no ads, no watermarks. Encrypted locally with ECDH P-256 + AES-256-GCM.", color = mutedTextColor, fontSize = 12.sp)
+                                                Text("github.com/pankaj26-cmd/UniversalCast", fontFamily = FontFamily.Monospace, color = primaryTextColor, fontSize = 12.sp)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Button(onClick = {
                                                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/pankaj26-cmd/UniversalCast")))

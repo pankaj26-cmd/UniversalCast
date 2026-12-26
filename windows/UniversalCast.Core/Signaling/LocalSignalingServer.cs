@@ -10,6 +10,7 @@ using UniversalCast.Core.Models;
 using UniversalCast.Core.Pairing;
 using UniversalCast.Core.Security;
 using UniversalCast.Core.Storage;
+using UniversalCast.Core.Web;
 
 namespace UniversalCast.Core.Signaling;
 
@@ -179,11 +180,29 @@ public sealed class LocalSignalingServer : IAsyncDisposable
         {
             client.NoDelay = true;
             var stream = client.GetStream();
-            var (ok, wsKey) = await ReadHttpUpgradeHeaderAsync(stream, token).ConfigureAwait(false);
-            if (!ok || string.IsNullOrEmpty(wsKey))
+            var (ok, wsKey, reqPath) = await ReadHttpUpgradeHeaderAsync(stream, token).ConfigureAwait(false);
+            if (!ok)
             {
                 await WriteHttpErrorAsync(stream, 400, "Bad Request", token).ConfigureAwait(false);
-                SecurityAlert?.Invoke(ErrorCatalog.MalformedSignaling("Invalid WebSocket upgrade request"));
+                SecurityAlert?.Invoke(ErrorCatalog.MalformedSignaling("Invalid HTTP request"));
+                return;
+            }
+
+            // Serve zero-install shareable Browser Cast web app at GET / or GET /cast
+            if (string.IsNullOrEmpty(wsKey) && (reqPath == "/" || reqPath.StartsWith("/cast", StringComparison.OrdinalIgnoreCase)))
+            {
+                var bodyBytes = Encoding.UTF8.GetBytes(BrowserCastPage.Html);
+                var header = Encoding.ASCII.GetBytes(
+                    $"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {bodyBytes.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(header, token).ConfigureAwait(false);
+                await stream.WriteAsync(bodyBytes, token).ConfigureAwait(false);
+                await stream.FlushAsync(token).ConfigureAwait(false);
+                return;
+            }
+
+            if (string.IsNullOrEmpty(wsKey))
+            {
+                await WriteHttpErrorAsync(stream, 404, "Not Found", token).ConfigureAwait(false);
                 return;
             }
 
@@ -769,7 +788,7 @@ public sealed class LocalSignalingServer : IAsyncDisposable
     private Task SendErrorAsync(SignalingPeerContext peer, ErrorInfo err, CancellationToken token)
         => SendAsync(peer, SignalingTypes.Error, new { code = err.Code, title = err.Title, message = err.Message, retryable = err.Retryable }, token);
 
-    private static async Task<(bool Ok, string? Key)> ReadHttpUpgradeHeaderAsync(NetworkStream stream, CancellationToken token)
+    private static async Task<(bool Ok, string? Key, string Path)> ReadHttpUpgradeHeaderAsync(NetworkStream stream, CancellationToken token)
     {
         var buffer = new byte[4096];
         var total = 0;
@@ -779,7 +798,7 @@ public sealed class LocalSignalingServer : IAsyncDisposable
         {
             var read = await stream.ReadAsync(buffer, token).ConfigureAwait(false);
             if (read == 0)
-                return (false, null);
+                return (false, null, "");
 
             total += read;
             text.Append(Encoding.ASCII.GetString(buffer, 0, read));
@@ -788,11 +807,18 @@ public sealed class LocalSignalingServer : IAsyncDisposable
             {
                 var lines = raw.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
                 if (lines.Length == 0 || !lines[0].StartsWith("GET ", StringComparison.OrdinalIgnoreCase))
-                    return (false, null);
+                    return (false, null, "");
 
                 var parts = lines[0].Split(' ');
-                if (parts.Length < 2 || !parts[1].StartsWith(PathPrefix, StringComparison.OrdinalIgnoreCase))
-                    return (false, null);
+                if (parts.Length < 2)
+                    return (false, null, "");
+
+                var reqPath = parts[1];
+                if (reqPath == "/" || reqPath.StartsWith("/cast", StringComparison.OrdinalIgnoreCase))
+                    return (true, null, reqPath);
+
+                if (!reqPath.StartsWith(PathPrefix, StringComparison.OrdinalIgnoreCase))
+                    return (false, null, reqPath);
 
                 string? wsKey = null;
                 foreach (var line in lines.Skip(1))
@@ -801,11 +827,11 @@ public sealed class LocalSignalingServer : IAsyncDisposable
                         wsKey = line["Sec-WebSocket-Key:".Length..].Trim();
                 }
 
-                return (!string.IsNullOrEmpty(wsKey), wsKey);
+                return (!string.IsNullOrEmpty(wsKey), wsKey, reqPath);
             }
         }
 
-        return (false, null);
+        return (false, null, "");
     }
 
     private static Task WriteHttpErrorAsync(NetworkStream stream, int code, string reason, CancellationToken token)

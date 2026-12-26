@@ -55,7 +55,8 @@ class LocalSignalingServer(
     private val onRemoteFileListRequested: (String, (JSONObject) -> Unit) -> Unit = { _, _ -> },
     private val onRemoteFileListReceived: (JSONObject) -> Unit = {},
     private val onRemoteFileOpenRequested: (String, (Boolean, String, String) -> Unit) -> Unit = { _, _ -> },
-    private val onRemoteFileOpenResultReceived: (Boolean, String, String) -> Unit = { _, _, _ -> }
+    private val onRemoteFileOpenResultReceived: (Boolean, String, String) -> Unit = { _, _, _ -> },
+    private val browserCastHtmlProvider: () -> String = { "<html><body>UniversalCast Web Sender</body></html>" }
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
@@ -140,10 +141,27 @@ class LocalSignalingServer(
                 prev3 = prev2; prev2 = prev1; prev1 = b
             }
             val headerText = headerBytes.toString("US-ASCII")
+            val requestLine = headerText.lineSequence().firstOrNull() ?: return
+            val reqPath = requestLine.split(" ").getOrNull(1) ?: ""
             val wsKey = headerText.lineSequence()
                 .firstOrNull { it.startsWith("Sec-WebSocket-Key:", ignoreCase = true) }
                 ?.substringAfter(":")?.trim()
-                ?: return
+
+            // Serve zero-install shareable Browser Cast web app at GET / or GET /cast
+            if (wsKey.isNullOrBlank() && (reqPath == "/" || reqPath.startsWith("/cast", ignoreCase = true))) {
+                val htmlBytes = browserCastHtmlProvider().toByteArray(Charsets.UTF_8)
+                val httpResp = "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: text/html; charset=utf-8\r\n" +
+                    "Content-Length: ${htmlBytes.size}\r\n" +
+                    "Cache-Control: no-store\r\n" +
+                    "Connection: close\r\n\r\n"
+                rawOut.write(httpResp.toByteArray(Charsets.US_ASCII))
+                rawOut.write(htmlBytes)
+                rawOut.flush()
+                return
+            }
+
+            if (wsKey.isNullOrBlank()) return
 
             val accept = Base64.getEncoder().encodeToString(
                 MessageDigest.getInstance("SHA-1")

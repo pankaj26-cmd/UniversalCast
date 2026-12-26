@@ -172,6 +172,42 @@ public class HubAndRemoteControlTests : IDisposable
         Assert.Contains("C:\\Temp", listReqs);
     }
 
+    [Fact]
+    public async Task BrowserCastPage_ServedAtRootAndCastPath()
+    {
+        using var store = new LocalSettingsStore(_tempDbPath);
+        using var rxId = DeviceIdentity.CreateNew("web-srv");
+        using var logger = new SafeLogger(enableFileLogging: false);
+        var settings = AppSettings.CreateSafeDefaults("PC");
+
+        await using var server = new LocalSignalingServer(rxId, () => settings, store, new QrPairingService(), new InvitationCodeService(), logger);
+        server.Start(IPAddress.Loopback, 0);
+
+        using var http = new HttpClient();
+        var html = await http.GetStringAsync($"http://127.0.0.1:{server.ListeningPort}/cast?code=PVW8-TMVW");
+        Assert.Contains("UniversalCast Web Sender", html);
+        Assert.Contains("getDisplayMedia", html);
+        Assert.Contains("AES-GCM", html);
+    }
+
+    [Fact]
+    public void SessionFrameCipher_RoundTripsPcmAudioFlag()
+    {
+        var key = new byte[32];
+        System.Security.Cryptography.RandomNumberGenerator.Fill(key);
+        using var cipher = new SessionFrameCipher(key);
+        var pcm = new byte[320];
+        for (var i = 0; i < pcm.Length; i++) pcm[i] = (byte)(i % 255);
+
+        var encrypted = cipher.EncryptFrame(pcm, 16000, 1, SessionFrameCipher.FlagPcmAudio);
+        Assert.True(cipher.TryDecryptFrame(encrypted, out var frame));
+        Assert.NotNull(frame);
+        Assert.Equal(SessionFrameCipher.FlagPcmAudio, frame!.Flags);
+        Assert.Equal(16000, frame.Width);
+        Assert.Equal(1, frame.Height);
+        Assert.Equal(pcm, frame.Payload);
+    }
+
     public void Dispose()
     {
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();

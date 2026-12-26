@@ -29,6 +29,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private readonly IScreenCaptureSource _captureSource;
     private readonly IBluetoothDiscoveryProvider _bluetoothProvider;
     private readonly UpdateChecker _updateChecker;
+    private readonly WindowsAudioPlayer _audioPlayer = new();
+    private WindowsAudioCapture? _audioCapture;
     private readonly DispatcherTimer _uiTimer;
     private DateTimeOffset _lastUpdateCheckUtc = DateTimeOffset.MinValue;
     private string _updateReleaseUrl = string.Empty;
@@ -128,6 +130,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private bool _settingsAutoAcceptTrusted;
     [ObservableProperty] private bool _settingsHubServerMode;
     [ObservableProperty] private string _settingsRemoteRelayUrl = string.Empty;
+    [ObservableProperty] private string _settingsPublicShareUrl = string.Empty;
+    [ObservableProperty] private string _shareBrowserLink = string.Empty;
+    [ObservableProperty] private bool _isReceiverAudioMuted;
+    [ObservableProperty] private string _receiverAudioButtonText = "🔊 Audio ON";
     [ObservableProperty] private bool _settingsAllowMediaControl;
     [ObservableProperty] private bool _settingsAllowRemoteControl;
     [ObservableProperty] private bool _settingsAllowRemoteFileAccess;
@@ -144,15 +150,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _settingsFeedback = string.Empty;
 
     // Live theme brush strings (instant switch without restart!)
-    [ObservableProperty] private string _themeBg = "#0A0F1C";
-    [ObservableProperty] private string _themeChrome = "#0D1426";
-    [ObservableProperty] private string _themeCard = "#141D33";
-    [ObservableProperty] private string _themeBorder = "#2A3958";
+    [ObservableProperty] private string _themeBg = "#12102C";
+    [ObservableProperty] private string _themeChrome = "#191540";
+    [ObservableProperty] private string _themeCard = "#231D57";
+    [ObservableProperty] private string _themePanel = "#161238";
+    [ObservableProperty] private string _themeBorder = "#4338CA";
     [ObservableProperty] private string _themeText = "#F8FAFC";
-    [ObservableProperty] private string _themeMuted = "#A5B4CE";
-    [ObservableProperty] private string _themeAccent = "#0D9488";
+    [ObservableProperty] private string _themeMuted = "#C4B5FD";
+    [ObservableProperty] private string _themeAccent = "#6366F1";
     [ObservableProperty] private string _themeAccentFg = "#FFFFFF";
-    [ObservableProperty] private string _themeHighlight = "#2DD4BF";
+    [ObservableProperty] private string _themeHighlight = "#38BDF8";
 
     public IReadOnlyList<AppTheme> ThemeOptions { get; } = [AppTheme.SpatialGlass, AppTheme.DaylightCrisp, AppTheme.StageFocus];
 
@@ -232,6 +239,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         _signalingServer.VideoFrameReceived += (_, frame) =>
         {
+            if (frame.Flags == SessionFrameCipher.FlagPcmAudio)
+            {
+                if (!IsReceiverAudioMuted)
+                    _audioPlayer.PlayPcm16(frame.Payload, frame.Width, frame.Height);
+                return;
+            }
             if (frame.Flags != SessionFrameCipher.FlagJpegVideo)
                 return;
 
@@ -387,6 +400,45 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     [RelayCommand]
     private void OpenGitHubReleases() => OpenExternalUrl(GitHubReleasesUrl);
+
+    [RelayCommand]
+    private void ToggleReceiverAudioMute()
+    {
+        IsReceiverAudioMuted = !IsReceiverAudioMuted;
+        _audioPlayer.IsMuted = IsReceiverAudioMuted;
+        ReceiverAudioButtonText = IsReceiverAudioMuted ? "🔇 Audio Muted" : "🔊 Audio ON";
+        StatusMessage = IsReceiverAudioMuted ? "Receiver audio muted." : "Receiver audio enabled.";
+    }
+
+    [RelayCommand]
+    private async Task CopyShareLinkAsync()
+    {
+        UpdateShareBrowserLink();
+        if (string.IsNullOrWhiteSpace(ShareBrowserLink))
+            return;
+        try
+        {
+            if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop &&
+                desktop.MainWindow?.Clipboard is { } cb)
+            {
+                await cb.SetTextAsync(ShareBrowserLink);
+                StatusMessage = $"Copied share link: {ShareBrowserLink}";
+                _logger.Info("WebCast", "Copied browser cast share link to clipboard");
+            }
+        }
+        catch { }
+    }
+
+    private void UpdateShareBrowserLink()
+    {
+        var pub = SettingsPublicShareUrl.Trim().TrimEnd('/');
+        var primaryIp = LocalAddresses.FirstOrDefault(a => !a.IsIpv6)?.IpAddress ?? "127.0.0.1";
+        var port = IsReceiving ? _signalingServer.ListeningPort : SignalingPort;
+        var baseUrl = string.IsNullOrWhiteSpace(pub) ? $"http://{primaryIp}:{port}" : pub;
+        var code = ActiveInviteCode.Replace(" ", "").Trim();
+        var hasCode = !string.IsNullOrWhiteSpace(code) && !code.Contains("----");
+        ShareBrowserLink = hasCode ? $"{baseUrl}/cast?code={code}" : $"{baseUrl}/cast";
+    }
 
     [RelayCommand]
     private async Task OpenUpdateDownloadAsync()
@@ -605,7 +657,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         }
         else
         {
-            UpdateCheckStatus = info.StatusMessage;
+            Dispatcher.UIThread.Post(() =>
+            {
+                IsUpdateBannerVisible = false;
+                UpdateCheckStatus = info.StatusMessage;
+            });
             _logger.Info("Updates", info.StatusMessage);
         }
     }
@@ -767,6 +823,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         var pngBytes = QrPairingService.RenderQrPng(uri, pixelsPerModule: 7);
         using var ms = new MemoryStream(pngBytes);
         QrCodeBitmap = new Bitmap(ms);
+        UpdateShareBrowserLink();
         UpdateCountdownsAndDuration();
         _logger.Info("Pairing", $"Generated fresh QR code for {hosts[0]}:{port}");
     }
@@ -778,6 +835,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         var issue = _inviteService.IssueCode(TimeSpan.FromSeconds(settings.PairingCodeTimeoutSeconds));
         ActiveInviteCode = issue.DisplayCode;
         _inviteExpiresAtUtc = issue.ExpiresAtUtc;
+        UpdateShareBrowserLink();
         UpdateCountdownsAndDuration();
         _logger.Info("Pairing", "Generated fresh single-use invitation code");
     }
@@ -1041,6 +1099,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             _streamLoopCts = new CancellationTokenSource();
             var winCap = _captureSource as WindowsScreenCaptureSource;
             _ = Task.Run(() => RunScreenStreamLoopAsync(winCap, config, _streamLoopCts.Token));
+            if (config.AudioEnabled)
+            {
+                _audioCapture?.Dispose();
+                _audioCapture = new WindowsAudioCapture();
+                _audioCapture.AudioChunkCaptured += pcm =>
+                {
+                    if (_activeClient is not null && _activeClient.IsConnected && !tokenIsCanceled(_streamLoopCts))
+                        _ = _activeClient.SendEncryptedAudioFrameAsync(pcm, WindowsAudioCapture.SampleRate, WindowsAudioCapture.Channels);
+                };
+                if (_audioCapture.Start())
+                    _logger.Info("Audio", "Started Windows audio capture (16 kHz PCM16 mono)");
+                else
+                    _logger.Warn("Audio", "Could not open Windows audio capture device (video-only).");
+            }
             return true;
         }
         catch (OperationCanceledException)
@@ -1203,48 +1275,66 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         switch (theme)
         {
             case AppTheme.DaylightCrisp:
-                ThemeBg = "#F4F6FB";
+                ThemeBg = "#EFF4F9";
                 ThemeChrome = "#FFFFFF";
                 ThemeCard = "#FFFFFF";
+                ThemePanel = "#E2E8F0";
                 ThemeBorder = "#CBD5E1";
                 ThemeText = "#0F172A";
-                ThemeMuted = "#475569";
-                ThemeAccent = "#312E81";
+                ThemeMuted = "#334155";
+                ThemeAccent = "#2563EB";
                 ThemeAccentFg = "#FFFFFF";
-                ThemeHighlight = "#0D9488";
+                ThemeHighlight = "#0F766E";
                 if (Avalonia.Application.Current is not null)
                     Avalonia.Application.Current.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
                 break;
 
             case AppTheme.StageFocus:
-                ThemeBg = "#05070D";
-                ThemeChrome = "#080C15";
-                ThemeCard = "#0E1420";
-                ThemeBorder = "#1E293B";
-                ThemeText = "#F8FAFC";
-                ThemeMuted = "#94A3B8";
+                ThemeBg = "#000000";
+                ThemeChrome = "#060909";
+                ThemeCard = "#0B1110";
+                ThemePanel = "#030606";
+                ThemeBorder = "#115E59";
+                ThemeText = "#ECFEFF";
+                ThemeMuted = "#99F6E4";
                 ThemeAccent = "#0D9488";
-                ThemeAccentFg = "#FFFFFF";
-                ThemeHighlight = "#5EEAD4";
-                if (Avalonia.Application.Current is not null)
-                    Avalonia.Application.Current.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
-                break;
-
-            default: // SpatialGlass
-                ThemeBg = "#0A0F1C";
-                ThemeChrome = "#0D1426";
-                ThemeCard = "#141D33";
-                ThemeBorder = "#2A3958";
-                ThemeText = "#F8FAFC";
-                ThemeMuted = "#A5B4CE";
-                ThemeAccent = "#4F46E5";
                 ThemeAccentFg = "#FFFFFF";
                 ThemeHighlight = "#2DD4BF";
                 if (Avalonia.Application.Current is not null)
                     Avalonia.Application.Current.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
                 break;
+
+            default: // SpatialGlass — rich deep indigo-violet glass
+                ThemeBg = "#12102C";
+                ThemeChrome = "#191540";
+                ThemeCard = "#231D57";
+                ThemePanel = "#161238";
+                ThemeBorder = "#4338CA";
+                ThemeText = "#F8FAFC";
+                ThemeMuted = "#C4B5FD";
+                ThemeAccent = "#6366F1";
+                ThemeAccentFg = "#FFFFFF";
+                ThemeHighlight = "#38BDF8";
+                if (Avalonia.Application.Current is not null)
+                    Avalonia.Application.Current.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
+                break;
+        }
+
+        if (Avalonia.Application.Current?.Resources is { } res)
+        {
+            res["UcBg"] = Avalonia.Media.SolidColorBrush.Parse(ThemeBg);
+            res["UcChrome"] = Avalonia.Media.SolidColorBrush.Parse(ThemeChrome);
+            res["UcCard"] = Avalonia.Media.SolidColorBrush.Parse(ThemeCard);
+            res["UcPanel"] = Avalonia.Media.SolidColorBrush.Parse(ThemePanel);
+            res["UcBorder"] = Avalonia.Media.SolidColorBrush.Parse(ThemeBorder);
+            res["UcText"] = Avalonia.Media.SolidColorBrush.Parse(ThemeText);
+            res["UcMuted"] = Avalonia.Media.SolidColorBrush.Parse(ThemeMuted);
+            res["UcAccent"] = Avalonia.Media.SolidColorBrush.Parse(ThemeAccent);
+            res["UcHighlight"] = Avalonia.Media.SolidColorBrush.Parse(ThemeHighlight);
         }
     }
+
+    private static bool tokenIsCanceled(CancellationTokenSource? cts) => cts is null || cts.IsCancellationRequested;
 
     [RelayCommand]
     private void SaveSettings()
@@ -1266,6 +1356,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             SelectedTheme = SettingsSelectedTheme,
             HubServerModeEnabled = SettingsHubServerMode,
             RemoteRelayUrl = SettingsRemoteRelayUrl,
+            PublicShareBaseUrl = SettingsPublicShareUrl,
             AllowRemoteMediaControl = SettingsAllowMediaControl,
             AllowRemoteDeviceControl = SettingsAllowRemoteControl,
             AllowRemoteFileAccess = SettingsAllowRemoteFileAccess,
@@ -1322,6 +1413,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         SettingsAutoAcceptTrusted = s.AutoAcceptTrustedDevices;
         SettingsHubServerMode = s.HubServerModeEnabled;
         SettingsRemoteRelayUrl = s.RemoteRelayUrl;
+        SettingsPublicShareUrl = s.PublicShareBaseUrl;
         SettingsAllowMediaControl = s.AllowRemoteMediaControl;
         SettingsAllowRemoteControl = s.AllowRemoteDeviceControl;
         SettingsAllowRemoteFileAccess = s.AllowRemoteFileAccess;
@@ -1397,6 +1489,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     private async Task CleanupClientAsync()
     {
+        _audioCapture?.Dispose();
+        _audioCapture = null;
         if (_streamLoopCts is not null)
         {
             await _streamLoopCts.CancelAsync();
@@ -1416,6 +1510,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         await CleanupClientAsync();
         await _signalingServer.DisposeAsync();
         await _discovery.DisposeAsync();
+        _audioPlayer.Dispose();
         _identity.Dispose();
         _store.Dispose();
     }

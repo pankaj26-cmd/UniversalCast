@@ -25,8 +25,22 @@ data class UpdateInfo(
  * Never blocks offline LAN casting.
  */
 object UpdateChecker {
-    const val CURRENT_VERSION = "0.5.0"
+    const val CURRENT_VERSION = "0.6.0"
     const val DEFAULT_FEED_URL = "https://api.github.com/repos/pankaj26-cmd/UniversalCast/releases/latest"
+    private const val HTML_LATEST_URL = "https://github.com/pankaj26-cmd/UniversalCast/releases/latest"
+    private const val DOWNLOAD_BASE = "https://github.com/pankaj26-cmd/UniversalCast/releases/download"
+
+    private val checkClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private val redirectProbeClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .build()
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -41,30 +55,71 @@ object UpdateChecker {
                     .url(DEFAULT_FEED_URL)
                     .header("User-Agent", "UniversalCast-Android/$CURRENT_VERSION")
                     .header("Accept", "application/vnd.github+json")
+                    .header("Cache-Control", "no-cache")
                     .build()
-                client.newCall(req).execute().use { resp ->
+                checkClient.newCall(req).execute().use { resp ->
                     when (resp.code) {
                         404 -> UpdateInfo(
                             CURRENT_VERSION, CURRENT_VERSION, "", "", false,
                             "Installed v$CURRENT_VERSION. No public GitHub Release published yet."
                         )
-                        401, 403 -> UpdateInfo(
-                            CURRENT_VERSION, CURRENT_VERSION, "", "", false,
-                            "Installed v$CURRENT_VERSION. Update feed returned HTTP ${resp.code}."
-                        )
+                        401, 403, 429 -> fallbackViaHtmlRedirect()
+                            ?: UpdateInfo(
+                                CURRENT_VERSION, CURRENT_VERSION, "", "", false,
+                                "Installed v$CURRENT_VERSION. Update feed rate-limited (HTTP ${resp.code}). Try again shortly."
+                            )
                         in 200..299 -> parseReleaseJson(resp.body?.string().orEmpty(), CURRENT_VERSION)
                             ?: UpdateInfo(CURRENT_VERSION, CURRENT_VERSION, "", "", false, "Installed v$CURRENT_VERSION. Invalid update response.")
-                        else -> UpdateInfo(CURRENT_VERSION, CURRENT_VERSION, "", "", false, "Installed v$CURRENT_VERSION. Update server HTTP ${resp.code}.")
+                        else -> fallbackViaHtmlRedirect()
+                            ?: UpdateInfo(CURRENT_VERSION, CURRENT_VERSION, "", "", false, "Installed v$CURRENT_VERSION. Update server HTTP ${resp.code}.")
                     }
                 }
             } catch (_: Exception) {
-                UpdateInfo(
-                    CURRENT_VERSION, CURRENT_VERSION, "", "", false,
-                    "Offline — cannot reach update server (installed v$CURRENT_VERSION). LAN casting still works."
-                )
+                fallbackViaHtmlRedirect()
+                    ?: UpdateInfo(
+                        CURRENT_VERSION, CURRENT_VERSION, "", "", false,
+                        "Offline — cannot reach update server (installed v$CURRENT_VERSION). LAN casting still works."
+                    )
             }
             onResult(info)
         }, "uc-update-check").apply { isDaemon = true; start() }
+    }
+
+    private fun fallbackViaHtmlRedirect(): UpdateInfo? {
+        return try {
+            val req = Request.Builder()
+                .url(HTML_LATEST_URL)
+                .header("User-Agent", "UniversalCast-Android/$CURRENT_VERSION")
+                .build()
+            redirectProbeClient.newCall(req).execute().use { resp ->
+                val loc = resp.header("Location").orEmpty()
+                val idx = loc.lastIndexOf("/tag/", ignoreCase = true)
+                if (idx < 0) return@use null
+                val tag = loc.substring(idx + 5).trim().trim('/')
+                val latest = tag.removePrefix("v").removePrefix("V").substringBefore('-')
+                val isNewer = compareVersions(normalizeVersion(latest), normalizeVersion(CURRENT_VERSION)) > 0
+                val apkUrl = "$DOWNLOAD_BASE/$tag/UniversalCast-$tag-android-release.apk"
+                val hasApk = isNewer && urlExists(apkUrl)
+                UpdateInfo(
+                    currentVersion = CURRENT_VERSION,
+                    latestVersion = latest,
+                    releaseUrl = loc,
+                    releaseNotes = "",
+                    isUpdateAvailable = isNewer,
+                    statusMessage = if (isNewer) "Update available: v$latest (installed: v$CURRENT_VERSION)." else "You are up to date (v$CURRENT_VERSION).",
+                    androidAssetUrl = if (hasApk) apkUrl else ""
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun urlExists(url: String): Boolean = try {
+        val req = Request.Builder().url(url).head().header("User-Agent", "UniversalCast-Android/$CURRENT_VERSION").build()
+        redirectProbeClient.newCall(req).execute().use { it.code in 200..399 }
+    } catch (_: Exception) {
+        false
     }
 
     fun downloadApkInBackground(

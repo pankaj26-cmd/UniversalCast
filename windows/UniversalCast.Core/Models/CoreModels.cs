@@ -154,6 +154,7 @@ public sealed record AppSettings
     public bool AllowRemoteDeviceControl { get; init; } = false;
     public bool AllowRemoteFileAccess { get; init; } = false;
     public bool PreserveNativeResolution { get; init; } = true;
+    public string PublicShareBaseUrl { get; init; } = string.Empty;
 
     public static AppSettings CreateSafeDefaults(string? deviceName = null) => new()
     {
@@ -174,7 +175,8 @@ public sealed record AppSettings
         AllowRemoteMediaControl = false,
         AllowRemoteDeviceControl = false,
         AllowRemoteFileAccess = false,
-        PreserveNativeResolution = true
+        PreserveNativeResolution = true,
+        PublicShareBaseUrl = string.Empty
     };
 }
 

@@ -205,6 +205,13 @@ class LocalSignalingClient(
         return ws.send(encrypted.toByteString(0, encrypted.size))
     }
 
+    fun sendEncryptedAudioFrame(pcm16Bytes: ByteArray, sampleRate: Int = 16000, channels: Int = 1): Boolean {
+        val cipher = frameCipher ?: return false
+        val ws = webSocket ?: return false
+        val encrypted = cipher.encryptFrame(pcm16Bytes, sampleRate, channels, SessionFrameCipher.FLAG_PCM_AUDIO)
+        return ws.send(encrypted.toByteString(0, encrypted.size))
+    }
+
     fun send(type: String, payload: JSONObject) {
         val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val envelope = JSONObject()

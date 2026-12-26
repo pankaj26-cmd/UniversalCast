@@ -171,6 +171,26 @@ public sealed class LocalSignalingClient : IAsyncDisposable
         }
     }
 
+    public async Task<bool> SendEncryptedAudioFrameAsync(byte[] pcm16Bytes, int sampleRate = 16000, int channels = 1, CancellationToken cancellationToken = default)
+    {
+        if (_frameCipher is null || _ws is null || _ws.State != WebSocketState.Open || pcm16Bytes.Length < 2)
+            return false;
+
+        var encrypted = _frameCipher.EncryptFrame(pcm16Bytes, sampleRate, channels, SessionFrameCipher.FlagPcmAudio);
+        await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_ws.State != WebSocketState.Open)
+                return false;
+            await _ws.SendAsync(encrypted, WebSocketMessageType.Binary, true, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
+    }
+
     public Task StopSessionAsync(string reason = "Stopped by sender", CancellationToken cancellationToken = default)
         => SendAsync(SignalingTypes.SessionStop, new { reason }, cancellationToken);
 

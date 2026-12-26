@@ -5,14 +5,14 @@
     <Application.Styles>
         <FluentTheme />
         <Style Selector="Border.card">
-            <Setter Property="Background" Value="#1E293B" />
-            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="Background" Value="{DynamicResource UcCard}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource UcBorder}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="12" />
             <Setter Property="Padding" Value="18" />
         </Style>
         <Style Selector="Button.primary">
-            <Setter Property="Background" Value="#0284C7" />
+            <Setter Property="Background" Value="{DynamicResource UcAccent}" />
             <Setter Property="Foreground" Value="White" />
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Padding" Value="16,10" />
@@ -27,7 +27,7 @@
         </Style>
         <Style Selector="Button.nav">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="#CBD5E1" />
+            <Setter Property="Foreground" Value="{DynamicResource UcText}" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="Padding" Value="14,10" />
@@ -35,8 +35,19 @@
             <Setter Property="FontSize" Value="14" />
         </Style>
         <Style Selector="Button.nav:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="#1E293B" />
-            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="{DynamicResource UcCard}" />
+            <Setter Property="Foreground" Value="{DynamicResource UcHighlight}" />
         </Style>
     </Application.Styles>
+    <Application.Resources>
+        <SolidColorBrush x:Key="UcBg">#12102C</SolidColorBrush>
+        <SolidColorBrush x:Key="UcChrome">#191540</SolidColorBrush>
+        <SolidColorBrush x:Key="UcCard">#231D57</SolidColorBrush>
+        <SolidColorBrush x:Key="UcPanel">#161238</SolidColorBrush>
+        <SolidColorBrush x:Key="UcBorder">#4338CA</SolidColorBrush>
+        <SolidColorBrush x:Key="UcText">#F8FAFC</SolidColorBrush>
+        <SolidColorBrush x:Key="UcMuted">#C4B5FD</SolidColorBrush>
+        <SolidColorBrush x:Key="UcAccent">#6366F1</SolidColorBrush>
+        <SolidColorBrush x:Key="UcHighlight">#38BDF8</SolidColorBrush>
+    </Application.Resources>
 </Application>

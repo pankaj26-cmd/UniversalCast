@@ -149,7 +149,8 @@ public sealed class LocalSettingsStore : IDisposable
             AllowRemoteMediaControl = map.TryGetValue("AllowRemoteMediaControl", out var med) && bool.TryParse(med, out var medVal) && medVal,
             AllowRemoteDeviceControl = map.TryGetValue("AllowRemoteDeviceControl", out var ctrl) && bool.TryParse(ctrl, out var ctrlVal) && ctrlVal,
             AllowRemoteFileAccess = map.TryGetValue("AllowRemoteFileAccess", out var rf) && bool.TryParse(rf, out var rfVal) && rfVal,
-            PreserveNativeResolution = !map.TryGetValue("PreserveNativeResolution", out var nat) || !bool.TryParse(nat, out var natVal) || natVal
+            PreserveNativeResolution = !map.TryGetValue("PreserveNativeResolution", out var nat) || !bool.TryParse(nat, out var natVal) || natVal,
+            PublicShareBaseUrl = map.TryGetValue("PublicShareBaseUrl", out var pubUrl) ? pubUrl : string.Empty
         };
     }
 
@@ -201,7 +202,8 @@ public sealed class LocalSettingsStore : IDisposable
             ["AllowRemoteMediaControl"] = settings.AllowRemoteMediaControl.ToString(),
             ["AllowRemoteDeviceControl"] = settings.AllowRemoteDeviceControl.ToString(),
             ["AllowRemoteFileAccess"] = settings.AllowRemoteFileAccess.ToString(),
-            ["PreserveNativeResolution"] = settings.PreserveNativeResolution.ToString()
+            ["PreserveNativeResolution"] = settings.PreserveNativeResolution.ToString(),
+            ["PublicShareBaseUrl"] = settings.PublicShareBaseUrl.Trim()
         };
 
         lock (_dbLock)
