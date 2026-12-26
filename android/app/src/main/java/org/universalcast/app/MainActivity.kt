@@ -152,6 +152,7 @@ class MainActivity : ComponentActivity() {
             var serverPort by remember { mutableIntStateOf(settings.signalingPort) }
             var isCasting by remember { mutableStateOf(false) }
             var isConnecting by remember { mutableStateOf(false) }
+            var isSenderMicMuted by remember { mutableStateOf(false) }
             var showRemoteFiles by remember { mutableStateOf(false) }
             var remoteFilesPath by remember { mutableStateOf("") }
             var remoteFilesParent by remember { mutableStateOf("") }
@@ -522,7 +523,17 @@ class MainActivity : ComponentActivity() {
                     },
                     onRemoteMediaControl = { action ->
                         if (settings.allowRemoteMediaControl) {
-                            runOnUiThread { dispatchAndroidMediaKey(action) }
+                            when (action.lowercase()) {
+                                "mic_mute" -> runOnUiThread { isSenderMicMuted = true; ScreenCaptureService.isMicMuted = true; statusMessage = "Sender mic muted by receiver" }
+                                "mic_unmute" -> runOnUiThread { isSenderMicMuted = false; ScreenCaptureService.isMicMuted = false; statusMessage = "Sender mic unmuted by receiver" }
+                                "mic_toggle" -> runOnUiThread {
+                                    val next = !isSenderMicMuted
+                                    isSenderMicMuted = next
+                                    ScreenCaptureService.isMicMuted = next
+                                    statusMessage = if (next) "Sender mic muted by receiver" else "Sender mic unmuted by receiver"
+                                }
+                                else -> runOnUiThread { dispatchAndroidMediaKey(action) }
+                            }
                         } else {
                             fileLogger.warn("Security", "Blocked remote media control (disabled in Settings)")
                         }
@@ -1120,6 +1131,12 @@ class MainActivity : ComponentActivity() {
                                                         }
                                                     }
                                                     if (isCasting || isConnecting) {
+                                                        OutlinedButton(onClick = {
+                                                            val next = !isSenderMicMuted
+                                                            isSenderMicMuted = next
+                                                            ScreenCaptureService.isMicMuted = next
+                                                            statusMessage = if (next) "Microphone muted" else "Microphone unmuted"
+                                                        }) { Text(if (isSenderMicMuted) "🔇 Mic Muted" else "🎤 Mic ON") }
                                                         OutlinedButton(onClick = { stopCasting() }) { Text("Stop") }
                                                     }
                                                 }
@@ -1178,6 +1195,7 @@ class MainActivity : ComponentActivity() {
                                                     OutlinedButton(onClick = { sendMediaOrVolume("vol_down") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🔉-") }
                                                     OutlinedButton(onClick = { sendMediaOrVolume("vol_up") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🔊+") }
                                                     OutlinedButton(onClick = { sendMediaOrVolume("mute") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🔇") }
+                                                    OutlinedButton(onClick = { sendMediaOrVolume("mic_toggle") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🎤 Mic") }
                                                     OutlinedButton(onClick = {
                                                         isRxAudioMuted = !isRxAudioMuted
                                                         audioPlayer.isMuted = isRxAudioMuted
@@ -1435,6 +1453,11 @@ class MainActivity : ComponentActivity() {
                                 OutlinedButton(onClick = { sendMediaOrVolume("vol_down") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🔉-", color = Color.White) }
                                 OutlinedButton(onClick = { sendMediaOrVolume("vol_up") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🔊+", color = Color.White) }
                                 OutlinedButton(onClick = { sendMediaOrVolume("mute") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🔇", color = Color.White) }
+                                OutlinedButton(onClick = { sendMediaOrVolume("mic_toggle") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🎤", color = Color.White) }
+                                OutlinedButton(onClick = {
+                                    isRxAudioMuted = !isRxAudioMuted
+                                    audioPlayer.isMuted = isRxAudioMuted
+                                }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(if (isRxAudioMuted) "🔇Rx" else "🔊Rx", color = Color.White) }
                                 OutlinedButton(onClick = {
                                     showRemoteFiles = true
                                     requestSenderFiles(remoteFilesPath)

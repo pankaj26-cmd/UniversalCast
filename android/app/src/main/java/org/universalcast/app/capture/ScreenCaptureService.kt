@@ -192,7 +192,7 @@ class ScreenCaptureService : Service() {
                 val buf = ByteArray(3200) // ~100 ms @ 16 kHz PCM16 mono
                 while (audioRunning.get()) {
                     val read = try { rec.read(buf, 0, buf.size) } catch (_: Exception) { -1 }
-                    if (read > 0) {
+                    if (read > 0 && !isMicMuted) {
                         audioListener?.invoke(buf.copyOf(read), sampleRate, 1)
                     } else if (read < 0) {
                         break
@@ -243,6 +243,7 @@ class ScreenCaptureService : Service() {
 
         @Volatile var frameListener: ((ByteArray, Int, Int) -> Unit)? = null
         @Volatile var audioListener: ((ByteArray, Int, Int) -> Unit)? = null
+        @Volatile var isMicMuted: Boolean = false
         @Volatile var onStoppedBySystem: (() -> Unit)? = null
     }
 }

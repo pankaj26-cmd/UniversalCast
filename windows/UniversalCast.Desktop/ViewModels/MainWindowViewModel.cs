@@ -134,6 +134,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _shareBrowserLink = string.Empty;
     [ObservableProperty] private bool _isReceiverAudioMuted;
     [ObservableProperty] private string _receiverAudioButtonText = "🔊 Audio ON";
+    [ObservableProperty] private bool _isSenderMicMuted;
+    [ObservableProperty] private string _senderMicButtonText = "🎤 Mic ON";
     [ObservableProperty] private bool _settingsAllowMediaControl;
     [ObservableProperty] private bool _settingsAllowRemoteControl;
     [ObservableProperty] private bool _settingsAllowRemoteFileAccess;
@@ -315,6 +317,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         _signalingServer.RemoteMediaControlRequested += (_, action) =>
         {
+            if (HandleMicActionIfMatch(action)) return;
             if (WindowsRemoteControl.ExecuteMediaAction(action))
                 _logger.Info("RemoteControl", $"Executed media action: {action}");
         };
@@ -414,6 +417,35 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     [RelayCommand]
     private void OpenGitHubReleases() => OpenExternalUrl(GitHubReleasesUrl);
+
+    private bool HandleMicActionIfMatch(string action)
+    {
+        switch (action.Trim().ToLowerInvariant())
+        {
+            case "mic_mute":
+                Dispatcher.UIThread.Post(() => SetSenderMicMuted(true));
+                return true;
+            case "mic_unmute":
+                Dispatcher.UIThread.Post(() => SetSenderMicMuted(false));
+                return true;
+            case "mic_toggle":
+                Dispatcher.UIThread.Post(() => SetSenderMicMuted(!IsSenderMicMuted));
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void SetSenderMicMuted(bool muted)
+    {
+        IsSenderMicMuted = muted;
+        SenderMicButtonText = muted ? "🔇 Mic Muted" : "🎤 Mic ON";
+        StatusMessage = muted ? "Microphone muted." : "Microphone unmuted.";
+        _logger.Info("Audio", StatusMessage);
+    }
+
+    [RelayCommand]
+    private void ToggleSenderMicMute() => SetSenderMicMuted(!IsSenderMicMuted);
 
     [RelayCommand]
     private void ToggleReceiverAudioMute()
@@ -1141,8 +1173,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             });
             _activeClient.RemoteMediaControlReceived += action =>
             {
-                if (_store.LoadSettings().AllowRemoteMediaControl && WindowsRemoteControl.ExecuteMediaAction(action))
-                    _logger.Info("RemoteControl", $"Executed media/volume action from receiver: {action}");
+                if (_store.LoadSettings().AllowRemoteMediaControl)
+                {
+                    if (HandleMicActionIfMatch(action)) return;
+                    if (WindowsRemoteControl.ExecuteMediaAction(action))
+                        _logger.Info("RemoteControl", $"Executed media/volume action from receiver: {action}");
+                }
             };
             _activeClient.RemoteFileListRequested += async path =>
             {
@@ -1260,7 +1296,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 _audioCapture = new WindowsAudioCapture();
                 _audioCapture.AudioChunkCaptured += pcm =>
                 {
-                    if (_activeClient is not null && _activeClient.IsConnected && !tokenIsCanceled(_streamLoopCts))
+                    if (!IsSenderMicMuted && _activeClient is not null && _activeClient.IsConnected && !tokenIsCanceled(_streamLoopCts))
                         _ = _activeClient.SendEncryptedAudioFrameAsync(pcm, WindowsAudioCapture.SampleRate, WindowsAudioCapture.Channels);
                 };
                 if (_audioCapture.Start())
