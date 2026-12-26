@@ -154,7 +154,8 @@ public sealed record AppSettings
     public bool AllowRemoteDeviceControl { get; init; } = false;
     public bool AllowRemoteFileAccess { get; init; } = false;
     public bool PreserveNativeResolution { get; init; } = true;
-    public string PublicShareBaseUrl { get; init; } = string.Empty;
+    public const string DefaultPublicRelayUrl = "https://relay-production-3e213119.up.railway.app";
+    public string PublicShareBaseUrl { get; init; } = DefaultPublicRelayUrl;
 
     public static AppSettings CreateSafeDefaults(string? deviceName = null) => new()
     {
@@ -176,7 +177,7 @@ public sealed record AppSettings
         AllowRemoteDeviceControl = false,
         AllowRemoteFileAccess = false,
         PreserveNativeResolution = true,
-        PublicShareBaseUrl = string.Empty
+        PublicShareBaseUrl = DefaultPublicRelayUrl
     };
 }
 

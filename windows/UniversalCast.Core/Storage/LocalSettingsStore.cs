@@ -150,7 +150,8 @@ public sealed class LocalSettingsStore : IDisposable
             AllowRemoteDeviceControl = map.TryGetValue("AllowRemoteDeviceControl", out var ctrl) && bool.TryParse(ctrl, out var ctrlVal) && ctrlVal,
             AllowRemoteFileAccess = map.TryGetValue("AllowRemoteFileAccess", out var rf) && bool.TryParse(rf, out var rfVal) && rfVal,
             PreserveNativeResolution = !map.TryGetValue("PreserveNativeResolution", out var nat) || !bool.TryParse(nat, out var natVal) || natVal,
-            PublicShareBaseUrl = map.TryGetValue("PublicShareBaseUrl", out var pubUrl) ? pubUrl : string.Empty
+            PublicShareBaseUrl = map.TryGetValue("PublicShareBaseUrl", out var pubUrl) && !string.IsNullOrWhiteSpace(pubUrl)
+                ? pubUrl : AppSettings.DefaultPublicRelayUrl
         };
     }
 

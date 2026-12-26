@@ -98,8 +98,10 @@ class MainActivity : ComponentActivity() {
         val btManager = BluetoothDiscoveryManager(this)
         val fileLogger = SafeFileLogger(this)
         val audioPlayer = AndroidAudioPlayer()
+        var onRelayStatus: ((String) -> Unit)? = null
         val relayPublisher = RelayPublisher { msg ->
             fileLogger.info("Relay", msg)
+            runOnUiThread { onRelayStatus?.invoke(msg) }
         }
         fileLogger.info("App", "UniversalCast v${UpdateChecker.CURRENT_VERSION} started (log: ${fileLogger.currentLogPath})")
 
@@ -149,6 +151,7 @@ class MainActivity : ComponentActivity() {
             var qrCountdown by remember { mutableStateOf("") }
             var inviteCountdown by remember { mutableStateOf("") }
             var statusMessage by remember { mutableStateOf("Starting offline LAN services...") }
+            LaunchedEffect(Unit) { onRelayStatus = { statusMessage = it } }
             var serverPort by remember { mutableIntStateOf(settings.signalingPort) }
             var isCasting by remember { mutableStateOf(false) }
             var isConnecting by remember { mutableStateOf(false) }
@@ -352,12 +355,10 @@ class MainActivity : ComponentActivity() {
             var isBrowserCasting by remember { mutableStateOf(false) }
 
             fun buildWatchUrl(): String {
-                val pub = settingsPublicUrl.trim().trimEnd('/')
-                return if (pub.isNotBlank()) {
-                    "$pub/watch?room=$watchToken"
-                } else {
-                    "http://${localIps.firstOrNull() ?: "127.0.0.1"}:$serverPort/watch?t=$watchToken"
+                val pub = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                    org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
                 }
+                return "$pub/watch?room=$watchToken"
             }
 
             fun copyToClipboard(label: String, text: String) {
@@ -1065,9 +1066,10 @@ class MainActivity : ComponentActivity() {
                                                                 localIps = getLocalIpv4Addresses()
                                                                 isCellularOnly = isOnlyCellularIp()
                                                                 isBrowserCasting = true
-                                                                if (settingsPublicUrl.isNotBlank()) {
-                                                                    relayPublisher.connect(settingsPublicUrl, watchToken)
+                                                                val targetRelay = settingsPublicUrl.trim().ifBlank {
+                                                                    org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
                                                                 }
+                                                                relayPublisher.connect(targetRelay, watchToken)
                                                                 val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                                                                 mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
                                                             }

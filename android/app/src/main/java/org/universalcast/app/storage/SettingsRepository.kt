@@ -26,8 +26,12 @@ data class AndroidAppSettings(
     val allowRemoteFileAccess: Boolean = false,
     val hubServerModeEnabled: Boolean = false,
     val remoteRelayUrl: String = "",
-    val publicShareBaseUrl: String = ""
-)
+    val publicShareBaseUrl: String = DEFAULT_PUBLIC_RELAY_URL
+) {
+    companion object {
+        const val DEFAULT_PUBLIC_RELAY_URL = "https://relay-production-3e213119.up.railway.app"
+    }
+}
 
 /**
  * Local offline settings persistence with validation and safe defaults reset (US-16).
@@ -52,7 +56,7 @@ class SettingsRepository(context: Context) {
         allowRemoteFileAccess = prefs.getBoolean("allow_remote_files", false),
         hubServerModeEnabled = prefs.getBoolean("hub_server_mode", false),
         remoteRelayUrl = prefs.getString("remote_relay_url", "") ?: "",
-        publicShareBaseUrl = prefs.getString("public_share_url", "") ?: ""
+        publicShareBaseUrl = prefs.getString("public_share_url", null)?.takeIf { it.isNotBlank() } ?: AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
     )
 
     fun save(settings: AndroidAppSettings): Result<Unit> {
