@@ -139,7 +139,7 @@ class MainActivity : ComponentActivity() {
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND))
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_REWIND))
                         if (!org.universalcast.app.media.MediaSeekService.isEnabled(this@MainActivity)) {
-                            runOnUiThread { statusMessage = "For ±10s seek in YouTube/VLC, tap 'Enable Media Seek' in Settings." }
+                            runOnUiThread { onRelayStatus?.invoke("For ±10s seek in YouTube/VLC, tap 'Enable Media Seek' in Settings.") }
                         }
                     }
                 }
@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD))
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD))
                         if (!org.universalcast.app.media.MediaSeekService.isEnabled(this@MainActivity)) {
-                            runOnUiThread { statusMessage = "For ±10s seek in YouTube/VLC, tap 'Enable Media Seek' in Settings." }
+                            runOnUiThread { onRelayStatus?.invoke("For ±10s seek in YouTube/VLC, tap 'Enable Media Seek' in Settings.") }
                         }
                     }
                 }
