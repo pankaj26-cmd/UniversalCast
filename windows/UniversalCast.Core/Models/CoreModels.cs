@@ -156,8 +156,11 @@ public sealed record AppSettings
     public bool AllowMutualComm { get; init; } = true;
     public string LastSeenTourVersion { get; init; } = string.Empty;
     public bool PreserveNativeResolution { get; init; } = true;
-    public const string DefaultPublicRelayUrl = "https://relay-production-3e213119.up.railway.app";
+    public const string DefaultPublicRelayUrl = "https://universalcast-p2p.vercel.app";
     public string PublicShareBaseUrl { get; init; } = DefaultPublicRelayUrl;
+    public const string LegacyRailwayRelayUrl = "https://relay-production-3e213119.up.railway.app";
+    public bool UsePublicStunForWebRtc { get; init; } = true;
+    public string AdaptiveStreamingMode { get; init; } = "Quality"; // Quality or Performance
 
     public static AppSettings CreateSafeDefaults(string? deviceName = null) => new()
     {
@@ -271,12 +274,50 @@ public sealed record ChatEntry(
     bool IsMine,
     string AudioBase64 = "",
     int DurationSec = 0,
-    int SampleRate = 16000)
+    int SampleRate = 16000,
+    string MessageId = "",
+    string PeerId = "default",
+    bool IsEdited = false,
+    bool IsDeleted = false)
 {
-    public bool IsVoiceNote => !string.IsNullOrEmpty(AudioBase64);
+    public bool IsVoiceNote => !IsDeleted && !string.IsNullOrEmpty(AudioBase64);
     public string TimeLabel => DateTimeOffset.FromUnixTimeMilliseconds(TimestampMs).ToLocalTime().ToString("HH:mm");
-    public string HeaderLabel => $"{(IsMine ? "You" : Sender)} · {TimeLabel}";
-    public string DisplayText => IsVoiceNote ? $"🎙 Voice Note ({DurationSec}s)" : Text;
+    public string HeaderLabel => $"{(IsMine ? "You" : Sender)} · {TimeLabel}{(IsEdited && !IsDeleted ? " (edited)" : "")}";
+    public string DisplayText => IsDeleted ? "Message deleted" : (IsVoiceNote ? $"🎙 Voice Note ({DurationSec}s)" : Text);
+}
+
+public sealed record ChatConversationSummary(
+    string PeerId,
+    string PeerName,
+    string LastPreview,
+    long LastTimestampMs,
+    int MessageCount)
+{
+    public string TimeLabel => LastTimestampMs > 0
+        ? DateTimeOffset.FromUnixTimeMilliseconds(LastTimestampMs).ToLocalTime().ToString("HH:mm")
+        : "";
+    public string DisplayLabel => $"{PeerName} ({MessageCount})";
+}
+
+public sealed record FileTransferRecord(
+    string TransferId,
+    string PeerName,
+    string Direction, // "Send" or "Receive"
+    string FileName,
+    long SizeBytes,
+    string Sha256,
+    bool IntegrityVerified,
+    string Status, // "Completed", "Failed", "Cancelled", "In Progress"
+    string LocalPath,
+    long TimestampMs)
+{
+    public string SizeLabel => SizeBytes < 1024 ? $"{SizeBytes} B"
+        : SizeBytes < 1024 * 1024 ? $"{SizeBytes / 1024.0:0.0} KB"
+        : SizeBytes < 1024L * 1024 * 1024 ? $"{SizeBytes / (1024.0 * 1024.0):0.0} MB"
+        : $"{SizeBytes / (1024.0 * 1024.0 * 1024.0):0.00} GB";
+    public string TimeLabel => DateTimeOffset.FromUnixTimeMilliseconds(TimestampMs).ToLocalTime().ToString("HH:mm");
+    public string IntegrityLabel => string.IsNullOrWhiteSpace(Sha256) ? "—"
+        : (IntegrityVerified ? $"SHA-256 ✓ ({Sha256[..Math.Min(10, Sha256.Length)]}…)" : "SHA-256 ✗ Mismatch");
 }
 
 public sealed record RemoteFileEntry(
@@ -314,7 +355,8 @@ public sealed record RemoteFileOpenResult(
 public sealed record RemoteFileTransferStart(
     string TransferId,
     string FileName,
-    long SizeBytes);
+    long SizeBytes,
+    string Sha256 = "");
 
 public sealed record RemoteFileTransferChunk(
     string TransferId,

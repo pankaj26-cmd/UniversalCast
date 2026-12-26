@@ -756,10 +756,11 @@ class MainActivity : ComponentActivity() {
             }
 
             fun buildWatchUrl(): String {
-                val pub = settings.publicShareBaseUrl.trim().trimEnd('/').ifBlank {
+                val rawPub = settings.publicShareBaseUrl.trim().trimEnd('/')
+                val pub = if (rawPub.isBlank() || rawPub.contains("relay-production-3e213119.up.railway.app", ignoreCase = true)) {
                     org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
-                }
-                return "$pub/watch?room=$watchToken"
+                } else rawPub
+                return "$pub/?room=$watchToken"
             }
 
             fun copyToClipboard(label: String, text: String) {
@@ -962,7 +963,7 @@ class MainActivity : ComponentActivity() {
                                     .put("error", "Remote file access disabled in Settings.").put("items", org.json.JSONArray())
                             )
                         } else {
-                            signalingClient?.sendRemoteFileListResponse(RemoteFileHelper.toJson(RemoteFileHelper.listDirectory(path)))
+                            signalingClient?.sendRemoteFileListResponse(RemoteFileHelper.toJson(RemoteFileHelper.listDirectory(path, this@MainActivity)))
                         }
                     },
                     onRemoteFileListReceived = { obj -> runOnUiThread { applyRemoteFiles(obj) } },
@@ -1083,7 +1084,7 @@ class MainActivity : ComponentActivity() {
                                 .put("items", org.json.JSONArray())
                             signalingClient?.sendRemoteFileListResponse(denied)
                         } else {
-                            val res = RemoteFileHelper.listDirectory(path)
+                            val res = RemoteFileHelper.listDirectory(path, this@MainActivity)
                             signalingClient?.sendRemoteFileListResponse(RemoteFileHelper.toJson(res))
                         }
                     },
@@ -1266,7 +1267,7 @@ class MainActivity : ComponentActivity() {
 
                 val tokenBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
                 val token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes)
-                val exp = nowSec + settings.pairingTimeoutSeconds
+                val exp = activeInviteExpSec
                 activeQrToken = token
                 activeQrExpSec = exp
                 activeQrConsumed = false
@@ -1315,7 +1316,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Thread({
                         try {
-                            val txt = java.net.URL("$pub/api/reports?slim=1").readText()
+                            val txt = java.net.URL("$pub/api/report?slim=1").readText()
                             val count = JSONObject(txt).optInt("count", 0)
                             if (count > lastSeenBugCount) {
                                 runOnUiThread {
@@ -1468,7 +1469,7 @@ class MainActivity : ComponentActivity() {
                                     .put("items", org.json.JSONArray())
                             )
                         } else {
-                            val res = RemoteFileHelper.listDirectory(path)
+                            val res = RemoteFileHelper.listDirectory(path, this@MainActivity)
                             reply(RemoteFileHelper.toJson(res))
                         }
                     },
@@ -1615,7 +1616,7 @@ class MainActivity : ComponentActivity() {
                         if (!settings.allowRemoteFileAccess) {
                             reply(JSONObject().put("path", path).put("parentPath", "").put("allowed", false).put("error", "Remote file access disabled in Settings.").put("items", org.json.JSONArray()))
                         } else {
-                            reply(RemoteFileHelper.toJson(RemoteFileHelper.listDirectory(path)))
+                            reply(RemoteFileHelper.toJson(RemoteFileHelper.listDirectory(path, this@MainActivity)))
                         }
                     },
                     onRemoteFileOpenRequested = { path, reply ->

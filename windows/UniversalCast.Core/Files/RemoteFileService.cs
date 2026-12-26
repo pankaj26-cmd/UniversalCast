@@ -13,6 +13,22 @@ public static class RemoteFileService
     public const int DefaultMaxEntries = 200;
     public const int TransferChunkBytes = 96 * 1024; // ~128 KB Base64 — safe inside 1 MB WS text frames
 
+    public static async Task<string> ComputeSha256Async(string filePath, CancellationToken cancellationToken = default)
+    {
+        await using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, useAsync: true);
+        var hash = await System.Security.Cryptography.SHA256.HashDataAsync(fs, cancellationToken).ConfigureAwait(false);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    public static bool VerifySha256(string filePath, string? expectedHex)
+    {
+        if (string.IsNullOrWhiteSpace(expectedHex) || !File.Exists(filePath))
+            return false;
+        using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var actual = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs)).ToLowerInvariant();
+        return string.Equals(actual, expectedHex.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
     public static string GetReceiveDownloadsDirectory()
     {
         var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -75,7 +91,8 @@ public static class RemoteFileService
         try
         {
             var fi = new FileInfo(fullPath);
-            await sendStart(new RemoteFileTransferStart(transferId, fi.Name, fi.Length)).ConfigureAwait(false);
+            var sha256 = await ComputeSha256Async(fullPath, cancellationToken).ConfigureAwait(false);
+            await sendStart(new RemoteFileTransferStart(transferId, fi.Name, fi.Length, sha256)).ConfigureAwait(false);
 
             await using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, TransferChunkBytes, useAsync: true);
             var buffer = new byte[TransferChunkBytes];

@@ -40,14 +40,33 @@ public sealed class WebRtcMediaSession : IAsyncDisposable
     public event Action<RTCPeerConnectionState>? ConnectionStateChanged;
     public event Action<SessionStats>? StatsUpdated;
 
-    public WebRtcMediaSession(SafeLogger logger)
+    public static readonly string[] DefaultPublicStunUrls =
+    [
+        "stun:stun.l.google.com:19302",
+        "stun:stun1.l.google.com:19302",
+        "stun:stun.cloudflare.com:3478"
+    ];
+
+    public WebRtcMediaSession(SafeLogger logger, bool usePublicStun = false, IReadOnlyList<string>? customIceUrls = null)
     {
         _logger = logger;
 
-        // Strictly offline-first: empty iceServers list (no external STUN/TURN calls)
+        // Offline-first by default (no external calls). Enable usePublicStun=true for cross-network P2P NAT traversal.
+        var iceList = new List<RTCIceServer>();
+        if (customIceUrls is { Count: > 0 })
+        {
+            foreach (var u in customIceUrls.Where(x => !string.IsNullOrWhiteSpace(x)))
+                iceList.Add(new RTCIceServer { urls = u.Trim() });
+        }
+        else if (usePublicStun)
+        {
+            foreach (var u in DefaultPublicStunUrls)
+                iceList.Add(new RTCIceServer { urls = u });
+        }
+
         var config = new RTCConfiguration
         {
-            iceServers = [],
+            iceServers = iceList,
             X_UseRtpFeedbackProfile = true
         };
 

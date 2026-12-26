@@ -4,34 +4,36 @@
         xmlns:models="using:UniversalCast.Core.Models"
         x:Class="UniversalCast.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Title="UniversalCast — Offline Screen Mirroring"
+        Title="UniversalCast v2.0.0 — Free P2P Screen Mirroring, Chat &amp; Files"
         Icon="/Assets/universalcast.ico"
-        Width="1120" Height="740"
-        MinWidth="860" MinHeight="600"
+        Width="1160" Height="760"
+        MinWidth="820" MinHeight="560"
         Background="{Binding ThemeBg}"
         WindowStartupLocation="CenterScreen">
 
     <Grid RowDefinitions="Auto,*,Auto">
-        <!-- Top Status Bar -->
-        <Border Grid.Row="0" Background="{Binding ThemeChrome}" BorderBrush="{Binding ThemeBorder}" BorderThickness="0,0,0,1" Padding="18,12">
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
-                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Image Source="/Assets/castpulse.png" Width="34" Height="34" />
+        <!-- Top Status Bar (responsive WrapPanel so narrow windows never clip!) -->
+        <Border Grid.Row="0" Background="{Binding ThemeChrome}" BorderBrush="{Binding ThemeBorder}" BorderThickness="0,0,0,1" Padding="14,10">
+            <Grid ColumnDefinitions="Auto,*">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <Image Source="/Assets/castpulse.png" Width="32" Height="32" />
                     <StackPanel>
                         <TextBlock Text="UniversalCast" FontWeight="Bold" FontSize="16" Foreground="{Binding ThemeText}" />
                         <TextBlock Text="{Binding DeviceName}" FontSize="11" Foreground="{Binding ThemeMuted}" />
                     </StackPanel>
                 </StackPanel>
 
-                <Border Grid.Column="2" Background="{Binding ThemeCard}" BorderBrush="{Binding ThemeBorder}" BorderThickness="1" CornerRadius="16" Padding="12,5" Margin="8,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding NetworkSummary}" FontSize="12" Foreground="{Binding ThemeHighlight}" />
-                </Border>
-                <Border Grid.Column="3" Background="{Binding ThemeCard}" BorderBrush="{Binding ThemeBorder}" BorderThickness="1" CornerRadius="16" Padding="12,5" Margin="8,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding BluetoothSummary}" FontSize="12" Foreground="{Binding ThemeText}" />
-                </Border>
-                <Border Grid.Column="4" Background="#052E16" BorderBrush="#16A34A" BorderThickness="1" CornerRadius="16" Padding="12,5" Margin="4,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="Offline LAN · No Cloud" FontSize="12" Foreground="#4ADE80" />
-                </Border>
+                <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Border Background="{Binding ThemeCard}" BorderBrush="{Binding ThemeBorder}" BorderThickness="1" CornerRadius="16" Padding="11,4" Margin="4,2">
+                        <TextBlock Text="{Binding NetworkSummary}" FontSize="11.5" Foreground="{Binding ThemeHighlight}" />
+                    </Border>
+                    <Border Background="{Binding ThemeCard}" BorderBrush="{Binding ThemeBorder}" BorderThickness="1" CornerRadius="16" Padding="11,4" Margin="4,2">
+                        <TextBlock Text="{Binding BluetoothSummary}" FontSize="11.5" Foreground="{Binding ThemeText}" />
+                    </Border>
+                    <Border Background="#052E16" BorderBrush="#16A34A" BorderThickness="1" CornerRadius="16" Padding="11,4" Margin="4,2">
+                        <TextBlock Text="₹0 Cloud · E2EE P2P" FontSize="11.5" Foreground="#4ADE80" />
+                    </Border>
+                </WrapPanel>
             </Grid>
         </Border>
 
@@ -43,6 +45,8 @@
                     <Button Classes="nav" Content="Dashboard" Command="{Binding NavigateCommand}" CommandParameter="Dashboard" />
                     <Button Classes="nav" Content="Cast My Screen" Command="{Binding NavigateCommand}" CommandParameter="Cast" />
                     <Button Classes="nav" Content="Receive a Screen" Command="{Binding NavigateCommand}" CommandParameter="Receive" />
+                    <Button Classes="nav" Content="{Binding ChatButtonText}" Command="{Binding NavigateCommand}" CommandParameter="Chat" />
+                    <Button Classes="nav" Content="File Transfers" Command="{Binding NavigateCommand}" CommandParameter="Files" />
                     <Button Classes="nav" Content="Settings &amp; Trust" Command="{Binding NavigateCommand}" CommandParameter="Settings" />
                     <Button Classes="nav" Content="Diagnostics" Command="{Binding NavigateCommand}" CommandParameter="Diagnostics" />
 
@@ -75,8 +79,8 @@
                 </Border>
 
                 <!-- Pages -->
-                <ScrollViewer Grid.Row="2" Padding="20">
-                    <StackPanel Spacing="18">
+                <ScrollViewer Grid.Row="2" Padding="18,16,18,36" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="14" Margin="0,0,0,20">
                         <!-- DASHBOARD (US-01, US-02) -->
                         <StackPanel IsVisible="{Binding IsDashboardTab}" Spacing="18">
                             <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
@@ -298,10 +302,10 @@
                                                 <Button Grid.Column="2" Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" />
                                                 <Button Grid.Column="3" Classes="primary" Content="Full Screen (F11)" Command="{Binding ToggleReceiverFullScreenCommand}" />
                                             </Grid>
-                                            <Border Background="#020617" CornerRadius="8" MinHeight="200" BorderBrush="#334155" BorderThickness="1">
+                                            <Border Background="#020617" CornerRadius="8" MinHeight="180" BorderBrush="#334155" BorderThickness="1">
                                                 <Grid>
                                                     <TextBlock Text="Waiting for approved encrypted video stream..." Foreground="#94A3B8" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasReceivedFrame}" />
-                                                    <Image Source="{Binding ReceivedFrameBitmap}" RenderOptions.BitmapInterpolationMode="HighQuality" Stretch="{Binding VideoStretchMode}" IsVisible="{Binding HasReceivedFrame}" MaxHeight="360" DoubleTapped="OnVideoDoubleTapped" />
+                                                    <Image Source="{Binding ReceivedFrameBitmap}" RenderOptions.BitmapInterpolationMode="HighQuality" Stretch="{Binding VideoStretchMode}" IsVisible="{Binding HasReceivedFrame}" MaxHeight="260" DoubleTapped="OnVideoDoubleTapped" />
                                                 </Grid>
                                             </Border>
                                             <WrapPanel Orientation="Horizontal">
@@ -317,24 +321,40 @@
                                                 <Button Content="{Binding ReceiverAudioButtonText}" Command="{Binding ToggleReceiverAudioMuteCommand}" Padding="9,4" Margin="0,0,5,5" />
                                                 <Button Content="📁 Open File" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="10,4" Margin="0,0,5,5" />
                                             </WrapPanel>
-                                            <TextBlock Text="{Binding ActiveSessionLabel}" Foreground="#16A34A" />
-                                            <TextBlock Text="{Binding ActiveStatsText}" FontSize="12" Foreground="{Binding ThemeMuted}" />
+                                            <TextBlock Text="{Binding ActiveSessionLabel}" Foreground="#16A34A" FontSize="12" />
+                                            <TextBlock Text="{Binding ActiveStatsText}" FontSize="11.5" Foreground="{Binding ThemeMuted}" />
                                         </StackPanel>
                                     </Border>
 
-                                    <!-- Always-visible Receiver Chat, Voice Notes & Live Mic -->
+                                    <!-- Compact Receiver Chat, Emojis, Voice Notes & Live Mic (input ALWAYS visible!) -->
                                     <Border Classes="card">
-                                        <StackPanel Spacing="8">
+                                        <StackPanel Spacing="7">
                                             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                                                 <TextBlock Text="💬 Chat, Voice Notes &amp; Live Mic (Receiver)" FontWeight="SemiBold" Foreground="{Binding ThemeText}" VerticalAlignment="Center" />
-                                                <Button Grid.Column="1" Content="{Binding TalkMicButtonText}" Command="{Binding ToggleTalkMicCommand}" Padding="10,5" />
-                                                <Button Grid.Column="2" Classes="primary" Content="{Binding VoiceNoteButtonText}" Command="{Binding ToggleVoiceNoteCommand}" Padding="10,5" />
+                                                <Button Grid.Column="1" Content="{Binding TalkMicButtonText}" Command="{Binding ToggleTalkMicCommand}" Padding="9,4" />
+                                                <Button Grid.Column="2" Classes="primary" Content="{Binding VoiceNoteButtonText}" Command="{Binding ToggleVoiceNoteCommand}" Padding="9,4" />
                                             </Grid>
-                                            <ScrollViewer MaxHeight="95" VerticalScrollBarVisibility="Auto">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <TextBox Grid.Column="0" Text="{Binding ChatDraftText}" Watermark="Type a message to the sender..." />
+                                                <Button Grid.Column="1" Classes="primary" Content="Send" Command="{Binding SendChatCommand}" Padding="14,6" />
+                                            </Grid>
+                                            <ItemsControl ItemsSource="{Binding QuickEmojis}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Button Content="{Binding}" Padding="6,2" Margin="0,0,4,2"
+                                                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).InsertEmojiCommand}"
+                                                                CommandParameter="{Binding}" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto">
                                                 <ItemsControl ItemsSource="{Binding ChatMessages}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate x:DataType="models:ChatEntry">
-                                                            <Border Background="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemePanel}" CornerRadius="8" Padding="8,6" Margin="0,2">
+                                                            <Border Background="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemePanel}" CornerRadius="8" Padding="8,5" Margin="0,2">
                                                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                                                                     <StackPanel Grid.Column="0">
                                                                         <TextBlock Text="{Binding HeaderLabel}" FontSize="10" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" />
@@ -347,14 +367,116 @@
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
                                             </ScrollViewer>
-                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                                <TextBox Grid.Column="0" Text="{Binding ChatDraftText}" Watermark="Type a message to the sender..." />
-                                                <Button Grid.Column="1" Classes="primary" Content="Send" Command="{Binding SendChatCommand}" Padding="14,6" />
-                                            </Grid>
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
                             </Grid>
+                        </StackPanel>
+
+                        <!-- DEDICATED CHAT VIEW (Per-User SQLite Conversations, Search, Emojis & Voice Notes) -->
+                        <StackPanel IsVisible="{Binding IsChatTab}" Spacing="14">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                <TextBlock Text="Messages (Stored Locally in SQLite)" FontSize="22" FontWeight="Bold" Foreground="{Binding ThemeText}" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Content="{Binding TalkMicButtonText}" Command="{Binding ToggleTalkMicCommand}" />
+                                <Button Grid.Column="2" Classes="primary" Content="{Binding VoiceNoteButtonText}" Command="{Binding ToggleVoiceNoteCommand}" />
+                            </Grid>
+                            <Grid ColumnDefinitions="230,*" ColumnSpacing="14">
+                                <Border Grid.Column="0" Classes="card">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="Conversations" FontWeight="SemiBold" Foreground="{Binding ThemeText}" />
+                                        <ListBox ItemsSource="{Binding ChatConversations}" SelectedItem="{Binding SelectedChatConversation}" Background="{Binding ThemePanel}" CornerRadius="8" MinHeight="320">
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate x:DataType="models:ChatConversationSummary">
+                                                    <StackPanel Margin="4,4">
+                                                        <TextBlock Text="{Binding DisplayLabel}" FontWeight="SemiBold" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeText}" />
+                                                        <TextBlock Text="{Binding LastPreview}" FontSize="11" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" Classes="card">
+                                    <StackPanel Spacing="10">
+                                        <Grid ColumnDefinitions="*,220" ColumnSpacing="10">
+                                            <TextBlock Text="{Binding ActiveChatPeerName, StringFormat='Chat with {0}'}" FontWeight="Bold" FontSize="16" Foreground="{Binding ThemeHighlight}" VerticalAlignment="Center" />
+                                            <TextBox Grid.Column="1" Text="{Binding ChatSearchQuery}" Watermark="Search messages..." />
+                                        </Grid>
+                                        <ScrollViewer MaxHeight="300" MinHeight="220" VerticalScrollBarVisibility="Auto">
+                                            <ItemsControl ItemsSource="{Binding ChatMessages}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="models:ChatEntry">
+                                                        <Border Background="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemePanel}" CornerRadius="10" Padding="10,7" Margin="0,3">
+                                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                                                <StackPanel Grid.Column="0">
+                                                                    <TextBlock Text="{Binding HeaderLabel}" FontSize="10" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" />
+                                                                    <TextBlock Text="{Binding DisplayText}" FontSize="13" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeText}" TextWrapping="Wrap" />
+                                                                </StackPanel>
+                                                                <Button Grid.Column="1" Content="▶ Play" IsVisible="{Binding IsVoiceNote}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).PlayVoiceNoteCommand}" CommandParameter="{Binding}" Padding="8,3" />
+                                                                <Button Grid.Column="2" Content="🗑" IsVisible="{Binding !IsDeleted}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).DeleteChatMessageCommand}" CommandParameter="{Binding}" Padding="6,3" />
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                        <ItemsControl ItemsSource="{Binding QuickEmojis}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Content="{Binding}" Padding="7,3" Margin="0,0,5,3"
+                                                            Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).InsertEmojiCommand}"
+                                                            CommandParameter="{Binding}" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <TextBox Grid.Column="0" Text="{Binding ChatDraftText}" Watermark="Type a message (persists even after casting stops)..." />
+                                            <Button Grid.Column="1" Classes="primary" Content="Send" Command="{Binding SendChatCommand}" Padding="16,7" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- DEDICATED WIRELESS FILE TRANSFERS VIEW (Lossless + SHA-256 Verified) -->
+                        <StackPanel IsVisible="{Binding IsFilesTab}" Spacing="14">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                <TextBlock Text="Wireless File Transfers (Lossless · SHA-256)" FontSize="22" FontWeight="Bold" Foreground="{Binding ThemeText}" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Classes="primary" Content="📁 Browse Sender Files" Command="{Binding OpenRemoteFilesBrowserCommand}" />
+                                <Button Grid.Column="2" Content="Open Downloads Folder" Command="{Binding OpenReceivedDownloadsFolderCommand}" />
+                            </Grid>
+                            <Border Classes="card">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="{Binding ActiveTransferProgressText}" FontWeight="SemiBold" Foreground="{Binding ThemeHighlight}" />
+                                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding ActiveTransferPercent}" Height="8" Foreground="{Binding ThemeHighlight}" Background="{Binding ThemePanel}" />
+                                    <TextBlock Text="Zero compression. Every received file is automatically verified with SHA-256 and saved to Downloads\UniversalCast." FontSize="12" Foreground="{Binding ThemeMuted}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                            <Border Classes="card">
+                                <StackPanel Spacing="10">
+                                    <TextBlock Text="Transfer History (SQLite)" FontWeight="SemiBold" Foreground="{Binding ThemeText}" />
+                                    <ItemsControl ItemsSource="{Binding FileTransferHistory}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="models:FileTransferRecord">
+                                                <Border Background="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemePanel}" CornerRadius="8" Padding="10,8" Margin="0,3">
+                                                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10">
+                                                        <StackPanel>
+                                                            <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeText}" TextWrapping="Wrap" />
+                                                            <TextBlock Text="{Binding IntegrityLabel}" FontSize="11" Foreground="#4ADE80" />
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="1" Text="{Binding SizeLabel}" FontSize="12" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="2" Text="{Binding Status}" FontSize="12" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeHighlight}" VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="3" Text="{Binding TimeLabel}" FontSize="11" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" VerticalAlignment="Center" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
 
                         <!-- SETTINGS VIEW (US-15, US-16) -->
@@ -419,9 +541,10 @@
                                         <TextBlock Text="Any-Network Relay Server URL (optional ws:// or wss:// for cross-network)" FontSize="12" Foreground="{Binding ThemeMuted}" />
                                         <TextBox Text="{Binding SettingsRemoteRelayUrl}" Watermark="wss://your-hub.example.com/ws/v1" />
                                     </StackPanel>
+                                    <CheckBox Content="Use free public STUN servers for WebRTC any-network P2P (Google/Cloudflare)" IsChecked="{Binding SettingsUsePublicStun}" />
                                     <StackPanel Spacing="6">
-                                        <TextBlock Text="Public Shareable Browser Link URL (optional https:// tunnel for friends without the app)" FontSize="12" Foreground="{Binding ThemeMuted}" />
-                                        <TextBox Text="{Binding SettingsPublicShareUrl}" Watermark="https://your-tunnel.trycloudflare.com" />
+                                        <TextBlock Text="Public Shareable Browser Link URL (default: free Vercel Hobby P2P)" FontSize="12" Foreground="{Binding ThemeMuted}" />
+                                        <TextBox Text="{Binding SettingsPublicShareUrl}" Watermark="https://universalcast-p2p.vercel.app" />
                                     </StackPanel>
                                     <WrapPanel Orientation="Horizontal">
                                         <Button Classes="primary" Content="Save Settings" Command="{Binding SaveSettingsCommand}" Margin="0,0,8,6" />
@@ -609,36 +732,61 @@
         </Border>
         <!-- Live Chat & Two-Way Voice Overlay (works across Cast, Receive & Fullscreen) -->
         <Border Grid.RowSpan="3" IsVisible="{Binding IsChatOpen}" Background="#99020617">
-            <Border Classes="card" Width="460" Height="520" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="20" BorderBrush="#6366F1" BorderThickness="2">
-                <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+            <Border Classes="card" Width="460" Height="540" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="20" BorderBrush="#6366F1" BorderThickness="2">
+                <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="8">
                     <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <TextBlock Text="💬 Live Chat &amp; Voice" FontSize="19" FontWeight="Bold" Foreground="{Binding ThemeText}" VerticalAlignment="Center" />
                         <Button Grid.Column="1" Classes="danger" Content="Close" Command="{Binding CloseChatCommand}" Padding="10,4" />
                     </Grid>
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
-                        <Button Content="{Binding TalkMicButtonText}" Command="{Binding ToggleTalkMicCommand}" Padding="10,5" />
-                        <Button Classes="primary" Content="Enable Comm" IsVisible="{Binding !SettingsAllowMutualComm}" Command="{Binding EnableMutualCommQuickCommand}" Padding="10,5" />
-                    </StackPanel>
+                    <WrapPanel Grid.Row="1" Orientation="Horizontal">
+                        <Button Content="{Binding TalkMicButtonText}" Command="{Binding ToggleTalkMicCommand}" Padding="9,4" Margin="0,0,6,4" />
+                        <Button Classes="primary" Content="{Binding VoiceNoteButtonText}" Command="{Binding ToggleVoiceNoteCommand}" Padding="9,4" Margin="0,0,6,4" />
+                        <Button Classes="primary" Content="Enable Comm" IsVisible="{Binding !SettingsAllowMutualComm}" Command="{Binding EnableMutualCommQuickCommand}" Padding="9,4" Margin="0,0,6,4" />
+                    </WrapPanel>
                     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
                         <ItemsControl ItemsSource="{Binding ChatMessages}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="models:ChatEntry">
-                                    <Border Background="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemePanel}" CornerRadius="10" Padding="10,8" Margin="0,4">
-                                        <StackPanel Spacing="2">
-                                            <TextBlock Text="{Binding HeaderLabel}" FontSize="10" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" FontWeight="SemiBold" />
-                                            <TextBlock Text="{Binding Text}" FontSize="13" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeText}" TextWrapping="Wrap" />
-                                        </StackPanel>
+                                    <Border Background="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemePanel}" CornerRadius="10" Padding="10,7" Margin="0,3">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="{Binding HeaderLabel}" FontSize="10" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding DisplayText}" FontSize="13" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeText}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="▶ Play" IsVisible="{Binding IsVoiceNote}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).PlayVoiceNoteCommand}" CommandParameter="{Binding}" Padding="8,3" />
+                                        </Grid>
                                     </Border>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </ScrollViewer>
-                    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <ItemsControl Grid.Row="3" ItemsSource="{Binding QuickEmojis}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Content="{Binding}" Padding="6,2" Margin="0,0,4,2"
+                                        Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).InsertEmojiCommand}"
+                                        CommandParameter="{Binding}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <TextBox Grid.Column="0" Text="{Binding ChatDraftText}" Watermark="Type a message..." />
                         <Button Grid.Column="1" Classes="primary" Content="Send" Command="{Binding SendChatCommand}" Padding="14,6" />
                     </Grid>
                 </Grid>
             </Border>
+        </Border>
+
+        <!-- New Chat Message Toast Notification Banner -->
+        <Border Grid.RowSpan="3" IsVisible="{Binding IsChatNotificationVisible}" Background="#EE0F172A" BorderBrush="#2DD4BF" BorderThickness="2" CornerRadius="12" Padding="14,10" Margin="16,16,16,68" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+            <WrapPanel Orientation="Horizontal">
+                <TextBlock Text="{Binding ChatNotificationText}" Foreground="#ECFEFF" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,4" MaxWidth="360" TextWrapping="Wrap" />
+                <Button Classes="primary" Content="Open Chat" Command="{Binding OpenChatFromNotificationCommand}" Padding="10,4" Margin="0,0,6,4" />
+                <Button Content="Dismiss" Command="{Binding DismissChatNotificationCommand}" Padding="10,4" Margin="0,0,0,4" />
+            </WrapPanel>
         </Border>
 
         <!-- Owner Bug Report Popup Banner -->

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UniversalCast — Owner Bug Reports Inbox</title>
+  <style>
+    :root { --bg: #0f1024; --card: #1a1b3a; --panel: #12132e; --border: #3730a3; --text: #f8fafc; --muted: #cbd5e1; --hi: #2dd4bf; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; padding: 20px; }
+    header { max-width: 960px; margin: 0 auto 18px; display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; }
+    h1 { font-size: 20px; }
+    button, a.btn { padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-weight: 600; font-size: 13px; cursor: pointer; text-decoration: none; }
+    button.primary { background: linear-gradient(135deg, #4f46e5, #0d9488); border: none; color: #fff; }
+    #list { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+    .meta { color: var(--hi); font-size: 12px; font-weight: 600; }
+    .desc { font-size: 14px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+    img { max-width: 100%; max-height: 460px; border-radius: 10px; border: 1px solid var(--border); object-fit: contain; background: #000; }
+    .empty { color: var(--muted); text-align: center; padding: 48px 16px; }
+    footer { max-width: 960px; margin: 28px auto 0; color: var(--muted); font-size: 12px; text-align: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>🐛 UniversalCast — Owner Bug Reports Inbox</h1>
+      <div style="color:var(--muted);font-size:12px;">Live free Vercel Hobby intake (warm memory) · © 2026 Pankaj (pankaj26-cmd)</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="primary" onclick="loadReports()">Refresh</button>
+      <a class="btn" href="/">Open Web App</a>
+      <a class="btn" href="https://github.com/pankaj26-cmd/UniversalCast/issues" target="_blank" rel="noopener">GitHub Issues</a>
+    </div>
+  </header>
+  <main id="list"><div class="empty">Loading bug reports...</div></main>
+  <footer>© 2026 Pankaj (pankaj26-cmd) · MIT License · ₹0 Free Cloud</footer>
+  <script>
+    async function loadReports() {
+      const list = document.getElementById('list');
+      list.innerHTML = '<div class="empty">Loading...</div>';
+      try {
+        const res = await fetch('/api/report', { cache: 'no-store' });
+        const data = await res.json();
+        const items = Array.isArray(data.items) ? data.items : [];
+        if (!items.length) {
+          list.innerHTML = '<div class="empty">No bug reports in warm memory right now. Users can submit reports with screenshots from Settings &rarr; Report a Bug in Windows or Android.</div>';
+          return;
+        }
+        list.innerHTML = '';
+        for (const r of items) {
+          const card = document.createElement('div');
+          card.className = 'card';
+          const meta = document.createElement('div');
+          meta.className = 'meta';
+          meta.textContent = `${r.platform || 'Unknown'} · ${r.deviceName || 'Device'} · v${r.appVersion || '?'} · ${new Date(r.ts || Date.now()).toLocaleString()}`;
+          const desc = document.createElement('div');
+          desc.className = 'desc';
+          desc.textContent = r.description || '';
+          card.appendChild(meta);
+          card.appendChild(desc);
+          if (r.screenshotBase64) {
+            const img = document.createElement('img');
+            img.src = `data:${r.mimeType || 'image/png'};base64,${r.screenshotBase64}`;
+            img.alt = 'Bug report screenshot';
+            card.appendChild(img);
+          }
+          list.appendChild(card);
+        }
+      } catch (e) {
+        list.innerHTML = `<div class="empty">Failed to load reports: ${e.message}</div>`;
+      }
+    }
+    loadReports();
+  </script>
+</body>
+</html>

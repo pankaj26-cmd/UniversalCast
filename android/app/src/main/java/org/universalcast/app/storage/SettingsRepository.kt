@@ -31,7 +31,8 @@ data class AndroidAppSettings(
     val publicShareBaseUrl: String = DEFAULT_PUBLIC_RELAY_URL
 ) {
     companion object {
-        const val DEFAULT_PUBLIC_RELAY_URL = "https://relay-production-3e213119.up.railway.app"
+        const val DEFAULT_PUBLIC_RELAY_URL = "https://universalcast-p2p.vercel.app"
+        const val LEGACY_RAILWAY_URL = "https://relay-production-3e213119.up.railway.app"
     }
 }
 
@@ -41,7 +42,14 @@ data class AndroidAppSettings(
 class SettingsRepository(context: Context) {
     private val prefs = context.getSharedPreferences("universalcast_settings", Context.MODE_PRIVATE)
 
-    fun load(): AndroidAppSettings = AndroidAppSettings(
+    fun load(): AndroidAppSettings {
+        val rawPubUrl = prefs.getString("public_share_url", null)?.trim().orEmpty()
+        val migratedPubUrl = if (rawPubUrl.isBlank() || rawPubUrl.contains("relay-production-3e213119.up.railway.app", ignoreCase = true)) {
+            AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+        } else {
+            rawPubUrl
+        }
+        return AndroidAppSettings(
         deviceName = prefs.getString("device_name", null)?.takeIf { it.isNotBlank() } ?: "${Build.MANUFACTURER} ${Build.MODEL}",
         signalingPort = prefs.getInt("signaling_port", 48210).takeIf { it in 1024..65535 } ?: 48210,
         defaultWidth = prefs.getInt("width", 1280),
@@ -60,8 +68,9 @@ class SettingsRepository(context: Context) {
         lastSeenTourVersion = prefs.getString("last_seen_tour_version", "") ?: "",
         hubServerModeEnabled = prefs.getBoolean("hub_server_mode", false),
         remoteRelayUrl = prefs.getString("remote_relay_url", "") ?: "",
-        publicShareBaseUrl = prefs.getString("public_share_url", null)?.takeIf { it.isNotBlank() } ?: AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+        publicShareBaseUrl = migratedPubUrl
     )
+    }
 
     fun save(settings: AndroidAppSettings): Result<Unit> {
         if (settings.deviceName.isBlank() || settings.deviceName.length > 64) {

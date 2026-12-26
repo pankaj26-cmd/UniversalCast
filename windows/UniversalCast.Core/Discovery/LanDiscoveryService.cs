@@ -72,7 +72,12 @@ public sealed class LanDiscoveryService : IAsyncDisposable
     {
         var name = ni.Name;
         var desc = ni.Description;
-        string[] virtualTokens = ["vEthernet", "WSL", "Hyper-V", "VirtualBox", "VMware", "Docker", "Loopback", "Teredo", "isatap", "Bluetooth", "ZeroTier", "Tailscale", "Hamachi", "Npcap", "Radmin", "WireGuard", "ProtonVPN", "NordLynx"];
+        string[] virtualTokens = [
+            "vEthernet", "WSL", "Hyper-V", "Default Switch", "VirtualBox", "VMware",
+            "Docker", "Container", "Loopback", "Teredo", "isatap", "Bluetooth",
+            "ZeroTier", "Tailscale", "Hamachi", "Npcap", "Radmin", "WireGuard",
+            "ProtonVPN", "NordLynx", "TAP-", "Virtual Ethernet", "Host-Only"
+        ];
         foreach (var token in virtualTokens)
         {
             if (name.Contains(token, StringComparison.OrdinalIgnoreCase) ||
@@ -84,20 +89,36 @@ public sealed class LanDiscoveryService : IAsyncDisposable
         return false;
     }
 
-    private static int InterfacePriority(LocalAddressInfo info)
+    private static bool HasIpv4DefaultGateway(NetworkInterface ni)
     {
-        if (info.IsIpv6) return 10;
-        if (info.InterfaceType.Equals("Wireless80211", StringComparison.OrdinalIgnoreCase)) return 0;
+        try
+        {
+            return ni.GetIPProperties().GatewayAddresses.Any(g =>
+                g.Address.AddressFamily == AddressFamily.InterNetwork &&
+                !g.Address.Equals(IPAddress.Any) &&
+                !g.Address.Equals(IPAddress.None));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static int InterfacePriority(LocalAddressInfo info, bool hasGateway)
+    {
+        if (info.IsIpv6) return 20;
+        var gwBonus = hasGateway ? 0 : 8;
+        if (info.InterfaceType.Equals("Wireless80211", StringComparison.OrdinalIgnoreCase)) return 0 + gwBonus;
         if (info.InterfaceType.Equals("Ethernet", StringComparison.OrdinalIgnoreCase) &&
             !info.InterfaceName.Contains("vEthernet", StringComparison.OrdinalIgnoreCase) &&
-            !info.InterfaceName.Contains("WSL", StringComparison.OrdinalIgnoreCase)) return 1;
-        return 5;
+            !info.InterfaceName.Contains("WSL", StringComparison.OrdinalIgnoreCase)) return 1 + gwBonus;
+        return 5 + gwBonus;
     }
 
     public static IReadOnlyList<LocalAddressInfo> GetLocalAddresses()
     {
-        var preferred = new List<LocalAddressInfo>();
-        var fallback = new List<LocalAddressInfo>();
+        var preferred = new List<(LocalAddressInfo Info, int Priority)>();
+        var fallback = new List<(LocalAddressInfo Info, int Priority)>();
         try
         {
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -110,6 +131,7 @@ public sealed class LanDiscoveryService : IAsyncDisposable
                 }
 
                 var isVirtual = IsVirtualOrTunnelInterface(ni);
+                var hasGateway = HasIpv4DefaultGateway(ni);
                 var props = ni.GetIPProperties();
                 foreach (var ua in props.UnicastAddresses)
                 {
@@ -123,13 +145,17 @@ public sealed class LanDiscoveryService : IAsyncDisposable
                         if (bytes[0] == 169 && bytes[1] == 254)
                             continue;
 
+                        // Demote WSL/Hyper-V 172.16-31.x.x subnets with no default gateway even if renamed
+                        var looksVirtualSubnet = !hasGateway && bytes[0] == 172 && bytes[1] is >= 16 and <= 31;
                         var entry = new LocalAddressInfo(ni.Name, addr.ToString(), ni.NetworkInterfaceType.ToString(), false);
-                        if (isVirtual) fallback.Add(entry);
-                        else preferred.Add(entry);
+                        var prio = InterfacePriority(entry, hasGateway);
+                        if (isVirtual || looksVirtualSubnet) fallback.Add((entry, prio + 30));
+                        else preferred.Add((entry, prio));
                     }
                     else if (addr.AddressFamily == AddressFamily.InterNetworkV6 && !isVirtual)
                     {
-                        preferred.Add(new LocalAddressInfo(ni.Name, addr.ToString(), ni.NetworkInterfaceType.ToString(), true));
+                        var entry = new LocalAddressInfo(ni.Name, addr.ToString(), ni.NetworkInterfaceType.ToString(), true);
+                        preferred.Add((entry, InterfacePriority(entry, hasGateway)));
                     }
                 }
             }
@@ -141,8 +167,9 @@ public sealed class LanDiscoveryService : IAsyncDisposable
 
         var chosen = preferred.Count > 0 ? preferred : fallback;
         return chosen
-            .OrderBy(InterfacePriority)
-            .ThenBy(a => a.InterfaceName, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(x => x.Priority)
+            .ThenBy(x => x.Info.InterfaceName, StringComparer.OrdinalIgnoreCase)
+            .Select(x => x.Info)
             .ToArray();
     }
 

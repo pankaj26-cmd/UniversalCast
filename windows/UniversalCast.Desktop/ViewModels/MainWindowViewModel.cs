@@ -73,6 +73,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     public bool IsDashboardTab => SelectedTab == "Dashboard";
     public bool IsCastTab => SelectedTab == "Cast";
     public bool IsReceiveTab => SelectedTab == "Receive";
+    public bool IsChatTab => SelectedTab == "Chat";
+    public bool IsFilesTab => SelectedTab == "Files";
     public bool IsSettingsTab => SelectedTab == "Settings";
     public bool IsDiagnosticsTab => SelectedTab == "Diagnostics";
 
@@ -133,6 +135,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private bool _settingsHubServerMode;
     [ObservableProperty] private string _settingsRemoteRelayUrl = string.Empty;
     [ObservableProperty] private string _settingsPublicShareUrl = string.Empty;
+    [ObservableProperty] private bool _settingsUsePublicStun = true;
+    [ObservableProperty] private string _settingsAdaptiveMode = "Quality";
     [ObservableProperty] private string _shareBrowserLink = string.Empty;
     [ObservableProperty] private bool _isReceiverAudioMuted;
     [ObservableProperty] private string _receiverAudioButtonText = "🔊 Audio ON";
@@ -170,6 +174,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private MemoryStream? _voiceNoteStream;
     private DateTimeOffset _voiceNoteStartedUtc;
     public ObservableCollection<ChatEntry> ChatMessages { get; } = [];
+    public ObservableCollection<ChatConversationSummary> ChatConversations { get; } = [];
+    public ObservableCollection<FileTransferRecord> FileTransferHistory { get; } = [];
+    [ObservableProperty] private string _activeChatPeerId = "default";
+    [ObservableProperty] private string _activeChatPeerName = "Connected Peer";
+    [ObservableProperty] private ChatConversationSummary? _selectedChatConversation;
+    [ObservableProperty] private string _chatSearchQuery = string.Empty;
+    [ObservableProperty] private bool _isChatNotificationVisible;
+    [ObservableProperty] private string _chatNotificationText = string.Empty;
+    [ObservableProperty] private string _activeTransferProgressText = "No active file transfer.";
+    [ObservableProperty] private int _activeTransferPercent;
+    public IReadOnlyList<string> QuickEmojis { get; } = ["👍", "❤️", "😂", "🔥", "👏", "🎉", "🙏", "✨"];
+    public IReadOnlyList<string> AdaptiveModeOptions { get; } = ["Quality", "Performance"];
 
     // First-Time After Update & Replayable Guided Tour
     [ObservableProperty] private bool _isGuidedTourOpen;
@@ -197,7 +213,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _remoteFilesParentPath = string.Empty;
     [ObservableProperty] private string _remoteFilesStatusText = "Click 'Sender Files' while connected to browse.";
     public ObservableCollection<RemoteFileEntry> RemoteFileItems { get; } = [];
-    private readonly Dictionary<string, (FileStream Stream, string FilePath, string FileName, long TotalBytes, long ReceivedBytes)> _activeDownloads = new();
+    private readonly Dictionary<string, (FileStream Stream, string FilePath, string FileName, long TotalBytes, long ReceivedBytes, string ExpectedSha256, DateTimeOffset StartedUtc)> _activeDownloads = new();
     [ObservableProperty] private string _logFilePathText = string.Empty;
     [ObservableProperty] private AppTheme _settingsSelectedTheme = AppTheme.SpatialGlass;
     [ObservableProperty] private string _settingsFeedback = string.Empty;
@@ -222,8 +238,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     public ObservableCollection<TrustedDevice> TrustedDevices { get; } = [];
     public ObservableCollection<string> LogLines { get; } = [];
 
-    public IReadOnlyList<string> ResolutionOptions { get; } = ["1280x720", "1920x1080"];
-    public IReadOnlyList<int> FpsOptions { get; } = [15, 24, 30];
+    public IReadOnlyList<string> ResolutionOptions { get; } = ["1280x720", "1920x1080", "2560x1440", "3840x2160"];
+    public IReadOnlyList<int> FpsOptions { get; } = [15, 24, 30, 60];
     public IReadOnlyList<PairingMethod> PairingMethodOptions { get; } =
         [PairingMethod.Lan, PairingMethod.Bluetooth, PairingMethod.QrCode, PairingMethod.InvitationCode, PairingMethod.ManualIp];
 
@@ -279,6 +295,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             _activeRxPeer = peer;
             Dispatcher.UIThread.Post(() =>
             {
+                ActiveChatPeerId = string.IsNullOrWhiteSpace(peer.PeerDeviceId) ? peer.PeerDisplayName : peer.PeerDeviceId;
+                ActiveChatPeerName = peer.PeerDisplayName;
+                ReloadActiveChatMessages();
                 _sessionStartedUtc = DateTimeOffset.UtcNow;
                 _lastRxWindowUtc = DateTimeOffset.UtcNow;
                 _rxWindowFrames = 0;
@@ -434,6 +453,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         });
         _bridgeReceiver.SessionStarted += (peerName, cfg) => Dispatcher.UIThread.Post(() =>
         {
+            ActiveChatPeerId = peerName;
+            ActiveChatPeerName = peerName;
+            ReloadActiveChatMessages();
             _sessionStartedUtc = DateTimeOffset.UtcNow;
             _lastRxWindowUtc = DateTimeOffset.UtcNow;
             _rxWindowFrames = 0;
@@ -518,6 +540,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         RefreshEnvironment();
         ReloadTrustedDevices();
+        ReloadChatConversations();
+        ReloadFileTransferHistory();
         // Start discovery AND receiver listener automatically so this PC is immediately reachable
         _discovery.Start();
         StartReceiveServerInternal(navigateToReceive: false);
@@ -532,12 +556,34 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         OnPropertyChanged(nameof(IsDashboardTab));
         OnPropertyChanged(nameof(IsCastTab));
         OnPropertyChanged(nameof(IsReceiveTab));
+        OnPropertyChanged(nameof(IsChatTab));
+        OnPropertyChanged(nameof(IsFilesTab));
         OnPropertyChanged(nameof(IsSettingsTab));
         OnPropertyChanged(nameof(IsDiagnosticsTab));
 
+        if (value == "Chat")
+        {
+            UnreadChatCount = 0;
+            ChatButtonText = "💬 Chat";
+            IsChatNotificationVisible = false;
+            ReloadChatConversations();
+            ReloadActiveChatMessages();
+        }
+        if (value == "Files")
+            ReloadFileTransferHistory();
         if (value == "Receive" && !IsReceiving)
             StartReceiveServerInternal(navigateToReceive: false);
     }
+
+    partial void OnSelectedChatConversationChanged(ChatConversationSummary? value)
+    {
+        if (value is null) return;
+        ActiveChatPeerId = value.PeerId;
+        ActiveChatPeerName = value.PeerName;
+        ReloadActiveChatMessages();
+    }
+
+    partial void OnChatSearchQueryChanged(string value) => ReloadActiveChatMessages();
 
     partial void OnSelectedPeerChanged(DiscoveredDevice? value)
     {
@@ -598,13 +644,85 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     private void AppendChatMessage(ChatEntry entry)
     {
-        ChatMessages.Add(entry);
-        while (ChatMessages.Count > 100) ChatMessages.RemoveAt(0);
-        if (!entry.IsMine && !IsChatOpen)
+        var peerId = string.IsNullOrWhiteSpace(entry.PeerId) || entry.PeerId == "default"
+            ? (string.IsNullOrWhiteSpace(ActiveChatPeerId) ? (entry.IsMine ? "default" : entry.Sender) : ActiveChatPeerId)
+            : entry.PeerId;
+        var peerName = entry.IsMine ? ActiveChatPeerName : (string.IsNullOrWhiteSpace(entry.Sender) ? ActiveChatPeerName : entry.Sender);
+        if (!entry.IsMine && ActiveChatPeerId == "default" && !string.IsNullOrWhiteSpace(entry.Sender))
+        {
+            ActiveChatPeerId = entry.Sender;
+            ActiveChatPeerName = entry.Sender;
+            peerId = entry.Sender;
+        }
+        var msgId = string.IsNullOrWhiteSpace(entry.MessageId) ? Guid.NewGuid().ToString("N") : entry.MessageId;
+        var persisted = entry with { MessageId = msgId, PeerId = peerId };
+        try { _store.SaveChatMessage(persisted, peerId, peerName); } catch { }
+
+        ChatMessages.Add(persisted);
+        while (ChatMessages.Count > 200) ChatMessages.RemoveAt(0);
+        ReloadChatConversations();
+        if (!entry.IsMine && !IsChatOpen && !IsChatTab)
         {
             UnreadChatCount++;
             ChatButtonText = $"💬 Chat ({UnreadChatCount})";
+            ChatNotificationText = $"New message from {entry.Sender}: {entry.DisplayText}";
+            IsChatNotificationVisible = true;
         }
+    }
+
+    private void ReloadChatConversations()
+    {
+        try
+        {
+            ChatConversations.Clear();
+            foreach (var c in _store.GetChatConversations())
+                ChatConversations.Add(c);
+        }
+        catch { }
+    }
+
+    private void ReloadActiveChatMessages()
+    {
+        try
+        {
+            ChatMessages.Clear();
+            foreach (var m in _store.GetChatMessages(ActiveChatPeerId, ChatSearchQuery))
+                ChatMessages.Add(m);
+        }
+        catch { }
+    }
+
+    private void ReloadFileTransferHistory()
+    {
+        try
+        {
+            FileTransferHistory.Clear();
+            foreach (var r in _store.GetFileTransfers())
+                FileTransferHistory.Add(r);
+        }
+        catch { }
+    }
+
+    [RelayCommand]
+    private void InsertEmoji(string emoji) => ChatDraftText = (ChatDraftText ?? string.Empty) + emoji;
+
+    [RelayCommand]
+    private void DeleteChatMessage(ChatEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.MessageId)) return;
+        _store.DeleteChatMessage(entry.MessageId);
+        ReloadActiveChatMessages();
+        ReloadChatConversations();
+    }
+
+    [RelayCommand]
+    private void DismissChatNotification() => IsChatNotificationVisible = false;
+
+    [RelayCommand]
+    private void OpenChatFromNotification()
+    {
+        IsChatNotificationVisible = false;
+        SelectedTab = "Chat";
     }
 
     [RelayCommand]
@@ -905,7 +1023,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             var pub = string.IsNullOrWhiteSpace(SettingsPublicShareUrl) ? AppSettings.DefaultPublicRelayUrl : SettingsPublicShareUrl.Trim().TrimEnd('/');
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
-            var json = await http.GetStringAsync($"{pub}/api/reports?slim=1");
+            var json = await http.GetStringAsync($"{pub}/api/report?slim=1");
             using var doc = System.Text.Json.JsonDocument.Parse(json);
             if (doc.RootElement.TryGetProperty("count", out var cEl))
             {
@@ -955,15 +1073,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private void UpdateShareBrowserLink()
     {
         var pub = SettingsPublicShareUrl.Trim().TrimEnd('/');
-        var primaryIp = LocalAddresses.FirstOrDefault(a => !a.IsIpv6)?.IpAddress ?? "127.0.0.1";
-        var port = IsReceiving ? _signalingServer.ListeningPort : SignalingPort;
-        var baseUrl = string.IsNullOrWhiteSpace(pub) ? $"http://{primaryIp}:{port}" : pub;
+        if (string.IsNullOrWhiteSpace(pub) || pub.Contains("relay-production-3e213119.up.railway.app", StringComparison.OrdinalIgnoreCase))
+            pub = AppSettings.DefaultPublicRelayUrl;
         var code = InvitationCodeService.NormalizeCode(ActiveInviteCode);
         var hasCode = !string.IsNullOrWhiteSpace(code) && ActiveInviteCode != "---- ----";
-        if (!string.IsNullOrWhiteSpace(pub))
-            ShareBrowserLink = hasCode ? $"{baseUrl}/watch?room={code}" : baseUrl;
-        else
-            ShareBrowserLink = hasCode ? $"{baseUrl}/cast?code={ActiveInviteCode.Trim()}" : $"{baseUrl}/cast";
+        ShareBrowserLink = hasCode ? $"{pub}/?room={code}" : pub;
     }
 
     [RelayCommand]
@@ -1138,10 +1252,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             var target = RemoteFileService.GetUniqueDestinationPath(dir, st.FileName);
             var fs = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
             lock (_activeDownloads)
-                _activeDownloads[st.TransferId] = (fs, target, Path.GetFileName(target), st.SizeBytes, 0L);
+                _activeDownloads[st.TransferId] = (fs, target, Path.GetFileName(target), st.SizeBytes, 0L, st.Sha256 ?? string.Empty, DateTimeOffset.UtcNow);
 
             Dispatcher.UIThread.Post(() =>
             {
+                ActiveTransferPercent = 0;
+                ActiveTransferProgressText = $"Downloading {st.FileName}... 0%";
                 RemoteFilesStatusText = $"Downloading {st.FileName}... 0%";
                 StatusMessage = $"Downloading {st.FileName}...";
             });
@@ -1154,7 +1270,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     private void HandleIncomingTransferChunk(RemoteFileTransferChunk ck)
     {
-        (FileStream Stream, string FilePath, string FileName, long TotalBytes, long ReceivedBytes) state;
+        (FileStream Stream, string FilePath, string FileName, long TotalBytes, long ReceivedBytes, string ExpectedSha256, DateTimeOffset StartedUtc) state;
         lock (_activeDownloads)
         {
             if (!_activeDownloads.TryGetValue(ck.TransferId, out state))
@@ -1175,20 +1291,41 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 state.Stream.Flush();
                 state.Stream.Dispose();
                 lock (_activeDownloads) _activeDownloads.Remove(ck.TransferId);
+                var hasExpected = !string.IsNullOrWhiteSpace(state.ExpectedSha256);
+                var verified = hasExpected && RemoteFileService.VerifySha256(state.FilePath, state.ExpectedSha256);
+                var actualSha = hasExpected
+                    ? state.ExpectedSha256
+                    : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(state.FilePath))).ToLowerInvariant();
+                var statusLabel = hasExpected ? (verified ? "Completed (SHA-256 ✓)" : "SHA-256 Mismatch!") : "Completed";
+                try
+                {
+                    _store.SaveFileTransfer(new FileTransferRecord(
+                        ck.TransferId, ActiveChatPeerName, "Receive", state.FileName,
+                        state.ReceivedBytes, actualSha, !hasExpected || verified, statusLabel,
+                        state.FilePath, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+                }
+                catch { }
                 Dispatcher.UIThread.Post(() =>
                 {
-                    RemoteFilesStatusText = $"Saved to Downloads\\UniversalCast\\{state.FileName}";
-                    StatusMessage = $"File received: {state.FileName}";
+                    ActiveTransferPercent = 100;
+                    ActiveTransferProgressText = $"✅ {state.FileName} — {statusLabel}";
+                    RemoteFilesStatusText = $"Saved to Downloads\\UniversalCast\\{state.FileName} ({statusLabel})";
+                    StatusMessage = $"File received: {state.FileName} ({statusLabel})";
+                    ReloadFileTransferHistory();
                 });
-                _logger.Info("FileTransfer", $"Saved received file: {state.FilePath} ({state.ReceivedBytes} B)");
+                _logger.Info("FileTransfer", $"Saved received file: {state.FilePath} ({state.ReceivedBytes} B, {statusLabel})");
             }
             else
             {
                 lock (_activeDownloads) _activeDownloads[ck.TransferId] = state;
                 var pct = state.TotalBytes > 0 ? (int)Math.Clamp(state.ReceivedBytes * 100L / state.TotalBytes, 0, 99) : 0;
+                var elapsed = Math.Max(0.1, (DateTimeOffset.UtcNow - state.StartedUtc).TotalSeconds);
+                var kbps = (state.ReceivedBytes / 1024.0) / elapsed;
                 Dispatcher.UIThread.Post(() =>
                 {
-                    RemoteFilesStatusText = $"Downloading {state.FileName}... {pct}% ({state.ReceivedBytes / 1024} KB)";
+                    ActiveTransferPercent = pct;
+                    ActiveTransferProgressText = $"Downloading {state.FileName}... {pct}% ({kbps:0} KB/s)";
+                    RemoteFilesStatusText = $"Downloading {state.FileName}... {pct}% ({state.ReceivedBytes / 1024} KB · {kbps:0} KB/s)";
                 });
             }
         }
@@ -1469,14 +1606,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             hosts = ["127.0.0.1"];
 
         var settings = _store.LoadSettings();
-        // Keep QR's embedded relay bridge code ALWAYS fresh & registered!
-        if (ActiveInviteCode == "---- ----" || DateTimeOffset.UtcNow >= _inviteExpiresAtUtc.AddSeconds(-15))
-            RegenerateInviteCode();
-        else
-        {
-            var rUrl = string.IsNullOrWhiteSpace(settings.PublicShareBaseUrl) ? AppSettings.DefaultPublicRelayUrl : settings.PublicShareBaseUrl;
-            _bridgeReceiver.Register(rUrl, ActiveInviteCode);
-        }
+        // ALWAYS synchronize QR code and Invite Code expiry so they never disagree!
+        RegenerateInviteCode();
 
         var port = IsReceiving ? _signalingServer.ListeningPort : settings.SignalingPort;
         var pubRelay = string.IsNullOrWhiteSpace(settings.PublicShareBaseUrl) ? AppSettings.DefaultPublicRelayUrl : settings.PublicShareBaseUrl;
@@ -1491,7 +1622,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             bridgeCode: bridgeCode);
 
         QrPairingUri = uri;
-        _qrExpiresAtUtc = payload.ExpiresAtUtc;
+        _qrExpiresAtUtc = _inviteExpiresAtUtc;
 
         var pngBytes = QrPairingService.RenderQrPng(uri, pixelsPerModule: 7);
         using var ms = new MemoryStream(pngBytes);
@@ -1847,6 +1978,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
             IsCasting = true;
             CanReconnect = false;
+            ActiveChatPeerId = string.IsNullOrWhiteSpace(peer.DeviceId) ? peer.DisplayName : peer.DeviceId;
+            ActiveChatPeerName = peer.DisplayName;
+            ReloadActiveChatMessages();
             _lastEndpoint = (host, port, method, peer.DisplayName);
             ReconnectButtonText = $"Reconnect to {peer.DisplayName}";
             _sessionStartedUtc = DateTimeOffset.UtcNow;
@@ -2119,7 +2253,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             AllowRemoteFileAccess = SettingsAllowRemoteFileAccess,
             AllowMutualComm = SettingsAllowMutualComm,
             LastSeenTourVersion = _store.LoadSettings().LastSeenTourVersion,
-            PreserveNativeResolution = SettingsPreserveNativeRes
+            PreserveNativeResolution = SettingsPreserveNativeRes,
+            UsePublicStunForWebRtc = SettingsUsePublicStun,
+            AdaptiveStreamingMode = SettingsAdaptiveMode
         };
 
         var (ok, err) = LocalSettingsStore.ValidateSettings(candidate);
@@ -2178,6 +2314,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         SettingsAllowRemoteFileAccess = s.AllowRemoteFileAccess;
         SettingsAllowMutualComm = s.AllowMutualComm;
         SettingsPreserveNativeRes = s.PreserveNativeResolution;
+        SettingsUsePublicStun = s.UsePublicStunForWebRtc;
+        SettingsAdaptiveMode = s.AdaptiveStreamingMode;
         SettingsSelectedTheme = s.SelectedTheme;
         ApplyThemePalette(s.SelectedTheme);
         AudioEnabled = s.DefaultAudioEnabled;

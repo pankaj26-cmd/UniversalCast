@@ -71,6 +71,37 @@ public sealed class LocalSettingsStore : IDisposable
                     paired_at_utc TEXT NOT NULL,
                     last_connected_utc TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS chat_messages (
+                    message_id TEXT PRIMARY KEY,
+                    peer_id TEXT NOT NULL,
+                    peer_name TEXT NOT NULL,
+                    sender TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    audio_base64 TEXT NOT NULL,
+                    duration_sec INTEGER NOT NULL DEFAULT 0,
+                    sample_rate INTEGER NOT NULL DEFAULT 16000,
+                    is_mine INTEGER NOT NULL DEFAULT 0,
+                    ts_ms INTEGER NOT NULL,
+                    is_edited INTEGER NOT NULL DEFAULT 0,
+                    is_deleted INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_chat_peer_ts ON chat_messages(peer_id, ts_ms);
+
+                CREATE TABLE IF NOT EXISTS file_transfers (
+                    transfer_id TEXT PRIMARY KEY,
+                    peer_name TEXT NOT NULL,
+                    direction TEXT NOT NULL,
+                    file_name TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    integrity_verified INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL,
+                    local_path TEXT NOT NULL,
+                    ts_ms INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_ft_ts ON file_transfers(ts_ms DESC);
                 """;
             cmd.ExecuteNonQuery();
         }
@@ -152,8 +183,13 @@ public sealed class LocalSettingsStore : IDisposable
             AllowMutualComm = !map.TryGetValue("AllowMutualCommV2", out var mc) || !bool.TryParse(mc, out var mcVal) || mcVal,
             LastSeenTourVersion = map.TryGetValue("LastSeenTourVersion", out var tv) ? tv : string.Empty,
             PreserveNativeResolution = !map.TryGetValue("PreserveNativeResolution", out var nat) || !bool.TryParse(nat, out var natVal) || natVal,
-            PublicShareBaseUrl = map.TryGetValue("PublicShareBaseUrl", out var pubUrl) && !string.IsNullOrWhiteSpace(pubUrl)
-                ? pubUrl : AppSettings.DefaultPublicRelayUrl
+            PublicShareBaseUrl = map.TryGetValue("PublicShareBaseUrl", out var pubUrl) &&
+                !string.IsNullOrWhiteSpace(pubUrl) &&
+                !pubUrl.Contains("relay-production-3e213119.up.railway.app", StringComparison.OrdinalIgnoreCase)
+                ? pubUrl : AppSettings.DefaultPublicRelayUrl,
+            UsePublicStunForWebRtc = !map.TryGetValue("UsePublicStunForWebRtc", out var st) || !bool.TryParse(st, out var stVal) || stVal,
+            AdaptiveStreamingMode = map.TryGetValue("AdaptiveStreamingMode", out var am) && (am == "Performance" || am == "Quality")
+                ? am : "Quality"
         };
     }
 
@@ -208,7 +244,9 @@ public sealed class LocalSettingsStore : IDisposable
             ["AllowMutualCommV2"] = settings.AllowMutualComm.ToString(),
             ["LastSeenTourVersion"] = settings.LastSeenTourVersion ?? string.Empty,
             ["PreserveNativeResolution"] = settings.PreserveNativeResolution.ToString(),
-            ["PublicShareBaseUrl"] = settings.PublicShareBaseUrl.Trim()
+            ["PublicShareBaseUrl"] = settings.PublicShareBaseUrl.Trim(),
+            ["UsePublicStunForWebRtc"] = settings.UsePublicStunForWebRtc.ToString(),
+            ["AdaptiveStreamingMode"] = settings.AdaptiveStreamingMode == "Performance" ? "Performance" : "Quality"
         };
 
         lock (_dbLock)
@@ -347,6 +385,238 @@ public sealed class LocalSettingsStore : IDisposable
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "DELETE FROM trusted_devices WHERE device_id = $id;";
             cmd.Parameters.AddWithValue("$id", deviceId);
+            return cmd.ExecuteNonQuery() > 0;
+        }
+    }
+
+    // --- Per-User SQLite Chat History (v2.0.0) ---
+
+    public void SaveChatMessage(ChatEntry entry, string peerId, string peerName)
+    {
+        var msgId = string.IsNullOrWhiteSpace(entry.MessageId) ? Guid.NewGuid().ToString("N") : entry.MessageId;
+        var safePeerId = string.IsNullOrWhiteSpace(peerId) ? "default" : peerId.Trim();
+        var safePeerName = string.IsNullOrWhiteSpace(peerName) ? safePeerId : peerName.Trim();
+
+        lock (_dbLock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO chat_messages (
+                    message_id, peer_id, peer_name, sender, role, text,
+                    audio_base64, duration_sec, sample_rate, is_mine, ts_ms, is_edited, is_deleted
+                )
+                VALUES ($id, $pid, $pname, $sender, $role, $text, $audio, $dur, $sr, $mine, $ts, $edited, $deleted)
+                ON CONFLICT(message_id) DO UPDATE SET
+                    text = excluded.text,
+                    is_edited = excluded.is_edited,
+                    is_deleted = excluded.is_deleted;
+                """;
+            cmd.Parameters.AddWithValue("$id", msgId);
+            cmd.Parameters.AddWithValue("$pid", safePeerId);
+            cmd.Parameters.AddWithValue("$pname", safePeerName);
+            cmd.Parameters.AddWithValue("$sender", entry.Sender);
+            cmd.Parameters.AddWithValue("$role", entry.Role);
+            cmd.Parameters.AddWithValue("$text", entry.Text);
+            cmd.Parameters.AddWithValue("$audio", entry.AudioBase64 ?? string.Empty);
+            cmd.Parameters.AddWithValue("$dur", entry.DurationSec);
+            cmd.Parameters.AddWithValue("$sr", entry.SampleRate);
+            cmd.Parameters.AddWithValue("$mine", entry.IsMine ? 1 : 0);
+            cmd.Parameters.AddWithValue("$ts", entry.TimestampMs);
+            cmd.Parameters.AddWithValue("$edited", entry.IsEdited ? 1 : 0);
+            cmd.Parameters.AddWithValue("$deleted", entry.IsDeleted ? 1 : 0);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public IReadOnlyList<ChatEntry> GetChatMessages(string peerId, string? search = null, int limit = 200)
+    {
+        var list = new List<ChatEntry>();
+        var safePeerId = string.IsNullOrWhiteSpace(peerId) ? "default" : peerId.Trim();
+        var hasSearch = !string.IsNullOrWhiteSpace(search);
+        lock (_dbLock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = hasSearch
+                ? """
+                  SELECT sender, role, text, ts_ms, is_mine, audio_base64, duration_sec, sample_rate, message_id, peer_id, is_edited, is_deleted
+                  FROM chat_messages
+                  WHERE peer_id = $pid AND is_deleted = 0 AND text LIKE $q
+                  ORDER BY ts_ms ASC LIMIT $lim;
+                  """
+                : """
+                  SELECT sender, role, text, ts_ms, is_mine, audio_base64, duration_sec, sample_rate, message_id, peer_id, is_edited, is_deleted
+                  FROM chat_messages
+                  WHERE peer_id = $pid
+                  ORDER BY ts_ms ASC LIMIT $lim;
+                  """;
+            cmd.Parameters.AddWithValue("$pid", safePeerId);
+            cmd.Parameters.AddWithValue("$lim", Math.Clamp(limit, 1, 1000));
+            if (hasSearch)
+                cmd.Parameters.AddWithValue("$q", $"%{search!.Trim()}%");
+
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                list.Add(new ChatEntry(
+                    Sender: r.GetString(0),
+                    Role: r.GetString(1),
+                    Text: r.GetString(2),
+                    TimestampMs: r.GetInt64(3),
+                    IsMine: r.GetInt32(4) != 0,
+                    AudioBase64: r.GetString(5),
+                    DurationSec: r.GetInt32(6),
+                    SampleRate: r.GetInt32(7),
+                    MessageId: r.GetString(8),
+                    PeerId: r.GetString(9),
+                    IsEdited: r.GetInt32(10) != 0,
+                    IsDeleted: r.GetInt32(11) != 0));
+            }
+        }
+        return list;
+    }
+
+    public IReadOnlyList<ChatConversationSummary> GetChatConversations()
+    {
+        var list = new List<ChatConversationSummary>();
+        lock (_dbLock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT peer_id,
+                       MAX(peer_name),
+                       COUNT(*),
+                       MAX(ts_ms),
+                       (SELECT CASE WHEN c2.is_deleted = 1 THEN 'Message deleted'
+                                    WHEN length(c2.audio_base64) > 0 THEN '🎙 Voice Note'
+                                    ELSE c2.text END
+                        FROM chat_messages c2
+                        WHERE c2.peer_id = chat_messages.peer_id
+                        ORDER BY c2.ts_ms DESC LIMIT 1)
+                FROM chat_messages
+                GROUP BY peer_id
+                ORDER BY MAX(ts_ms) DESC;
+                """;
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                list.Add(new ChatConversationSummary(
+                    PeerId: r.GetString(0),
+                    PeerName: r.GetString(1),
+                    MessageCount: r.GetInt32(2),
+                    LastTimestampMs: r.GetInt64(3),
+                    LastPreview: r.IsDBNull(4) ? string.Empty : r.GetString(4)));
+            }
+        }
+        return list;
+    }
+
+    public bool EditChatMessage(string messageId, string newText)
+    {
+        if (string.IsNullOrWhiteSpace(messageId) || string.IsNullOrWhiteSpace(newText))
+            return false;
+        lock (_dbLock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE chat_messages SET text = $text, is_edited = 1 WHERE message_id = $id AND is_deleted = 0;";
+            cmd.Parameters.AddWithValue("$id", messageId);
+            cmd.Parameters.AddWithValue("$text", newText.Trim());
+            return cmd.ExecuteNonQuery() > 0;
+        }
+    }
+
+    public bool DeleteChatMessage(string messageId)
+    {
+        if (string.IsNullOrWhiteSpace(messageId))
+            return false;
+        lock (_dbLock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE chat_messages SET text = '', audio_base64 = '', is_deleted = 1 WHERE message_id = $id;";
+            cmd.Parameters.AddWithValue("$id", messageId);
+            return cmd.ExecuteNonQuery() > 0;
+        }
+    }
+
+    // --- File Transfer History (SHA-256 verified, v2.0.0) ---
+
+    public void SaveFileTransfer(FileTransferRecord rec)
+    {
+        lock (_dbLock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO file_transfers (
+                    transfer_id, peer_name, direction, file_name, size_bytes,
+                    sha256, integrity_verified, status, local_path, ts_ms
+                )
+                VALUES ($id, $peer, $dir, $name, $size, $sha, $ok, $status, $path, $ts)
+                ON CONFLICT(transfer_id) DO UPDATE SET
+                    sha256 = excluded.sha256,
+                    integrity_verified = excluded.integrity_verified,
+                    status = excluded.status,
+                    local_path = excluded.local_path;
+                """;
+            cmd.Parameters.AddWithValue("$id", rec.TransferId);
+            cmd.Parameters.AddWithValue("$peer", rec.PeerName);
+            cmd.Parameters.AddWithValue("$dir", rec.Direction);
+            cmd.Parameters.AddWithValue("$name", rec.FileName);
+            cmd.Parameters.AddWithValue("$size", rec.SizeBytes);
+            cmd.Parameters.AddWithValue("$sha", rec.Sha256 ?? string.Empty);
+            cmd.Parameters.AddWithValue("$ok", rec.IntegrityVerified ? 1 : 0);
+            cmd.Parameters.AddWithValue("$status", rec.Status);
+            cmd.Parameters.AddWithValue("$path", rec.LocalPath ?? string.Empty);
+            cmd.Parameters.AddWithValue("$ts", rec.TimestampMs);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public IReadOnlyList<FileTransferRecord> GetFileTransfers(int limit = 100)
+    {
+        var list = new List<FileTransferRecord>();
+        lock (_dbLock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT transfer_id, peer_name, direction, file_name, size_bytes,
+                       sha256, integrity_verified, status, local_path, ts_ms
+                FROM file_transfers
+                ORDER BY ts_ms DESC LIMIT $lim;
+                """;
+            cmd.Parameters.AddWithValue("$lim", Math.Clamp(limit, 1, 500));
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                list.Add(new FileTransferRecord(
+                    TransferId: r.GetString(0),
+                    PeerName: r.GetString(1),
+                    Direction: r.GetString(2),
+                    FileName: r.GetString(3),
+                    SizeBytes: r.GetInt64(4),
+                    Sha256: r.GetString(5),
+                    IntegrityVerified: r.GetInt32(6) != 0,
+                    Status: r.GetString(7),
+                    LocalPath: r.GetString(8),
+                    TimestampMs: r.GetInt64(9)));
+            }
+        }
+        return list;
+    }
+
+    public bool DeleteFileTransfer(string transferId)
+    {
+        lock (_dbLock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM file_transfers WHERE transfer_id = $id;";
+            cmd.Parameters.AddWithValue("$id", transferId);
             return cmd.ExecuteNonQuery() > 0;
         }
     }

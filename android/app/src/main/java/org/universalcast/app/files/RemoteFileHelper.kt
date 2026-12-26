@@ -4,12 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
 
@@ -69,6 +71,19 @@ object RemoteFileHelper {
         return File(dir, "${stem}-${UUID.randomUUID()}$ext")
     }
 
+    fun computeSha256(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { fis ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val r = fis.read(buf)
+                if (r <= 0) break
+                md.update(buf, 0, r)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
     fun sendFileInBackground(
         requestedPath: String,
         sendStart: (JSONObject) -> Unit,
@@ -89,11 +104,13 @@ object RemoteFileHelper {
                     return@Thread
                 }
                 val totalSize = file.length()
+                val sha256 = runCatching { computeSha256(file) }.getOrDefault("")
                 sendStart(
                     JSONObject()
                         .put("transferId", transferId)
                         .put("fileName", file.name)
                         .put("sizeBytes", totalSize)
+                        .put("sha256", sha256)
                 )
                 if (totalSize == 0L) {
                     sendChunk(
@@ -131,7 +148,7 @@ object RemoteFileHelper {
         }, "uc-file-send").apply { isDaemon = true; start() }
     }
 
-    fun listDirectory(requestedPath: String): RemoteFileListResult {
+    fun listDirectory(requestedPath: String, context: Context? = null): RemoteFileListResult {
         return try {
             if (requestedPath.isBlank()) {
                 return buildRoots()
@@ -144,22 +161,20 @@ object RemoteFileHelper {
                 return RemoteFileListResult(dir.path, "", true, "Folder does not exist or cannot be accessed.", emptyList())
             }
             val children = dir.listFiles()?.toList()
-                ?: return RemoteFileListResult(
-                    dir.path,
-                    dir.parent ?: "",
-                    true,
-                    "Permission denied. On the phone, open UniversalCast Settings and tap 'Grant All Files Access'.",
-                    emptyList()
-                )
-
-            if (children.isEmpty() && !hasAllFilesAccess()) {
-                return RemoteFileListResult(
-                    dir.absolutePath,
-                    dir.parent ?: "",
-                    true,
-                    "Android hid files in this folder (0 visible). On the phone, open UniversalCast Settings and tap 'Grant All Files Access'.",
-                    emptyList()
-                )
+            if (children == null || (children.isEmpty() && !hasAllFilesAccess())) {
+                // Scoped Storage fallback: query MediaStore for visible files inside this folder!
+                if (context != null) {
+                    val mediaItems = queryMediaStoreFolder(context, dir.absolutePath)
+                    if (mediaItems.isNotEmpty()) {
+                        return RemoteFileListResult(dir.absolutePath, dir.parent ?: "", true, "", mediaItems)
+                    }
+                }
+                val errMsg = if (!hasAllFilesAccess()) {
+                    "Android Scoped Storage hid files in this folder (0 visible). On the phone, open Settings → Grant All Files Access."
+                } else {
+                    "Folder is empty or permission denied."
+                }
+                return RemoteFileListResult(dir.absolutePath, dir.parent ?: "", true, errMsg, emptyList())
             }
 
             val sorted = children.sortedWith(
@@ -178,6 +193,49 @@ object RemoteFileHelper {
         } catch (e: Exception) {
             RemoteFileListResult(requestedPath, "", true, e.message ?: "Failed to read folder.", emptyList())
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryMediaStoreFolder(context: Context, dirPath: String): List<RemoteFileItem> {
+        val out = mutableListOf<RemoteFileItem>()
+        val seen = mutableSetOf<String>()
+        val normDir = dirPath.trimEnd('/') + "/"
+        try {
+            val uri = MediaStore.Files.getContentUri("external")
+            val projection = arrayOf(
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.DATA,
+                MediaStore.MediaColumns.SIZE
+            )
+            val selection = "${MediaStore.MediaColumns.DATA} LIKE ?"
+            val args = arrayOf("$normDir%")
+            context.contentResolver.query(uri, projection, selection, args, "${MediaStore.MediaColumns.DISPLAY_NAME} ASC")?.use { cursor ->
+                val nameCol = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                while (cursor.moveToNext() && out.size < MAX_ENTRIES) {
+                    val data = if (dataCol >= 0) cursor.getString(dataCol) else continue
+                    if (data.isNullOrBlank() || !data.startsWith(normDir)) continue
+                    val rel = data.substring(normDir.length)
+                    val slashIdx = rel.indexOf('/')
+                    if (slashIdx > 0) {
+                        val subName = rel.substring(0, slashIdx)
+                        val subPath = normDir + subName
+                        if (seen.add(subPath)) {
+                            out.add(RemoteFileItem(subName, subPath, true, 0L))
+                        }
+                    } else {
+                        val name = if (nameCol >= 0) cursor.getString(nameCol) ?: rel else rel
+                        val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                        if (seen.add(data)) {
+                            out.add(RemoteFileItem(name, data, false, size))
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out.sortedWith(compareBy<RemoteFileItem>({ !it.isDirectory }, { it.name.lowercase() }))
     }
 
     fun openFile(context: Context, requestedPath: String): Pair<Boolean, String> {

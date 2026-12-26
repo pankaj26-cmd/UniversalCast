@@ -1,31 +1,22 @@
-# UniversalCast Free Any-Network Browser Relay
+# UniversalCast Optional Self-Hosted Signaling / Relay Server
 
-> © 2026 Pankaj (`pankaj26-cmd`) · MIT License · Zero dependencies · Works on **any network** (4G/5G/Wi-Fi/different cities)
+> © 2026 Pankaj (`pankaj26-cmd`) · MIT License · Zero dependencies · **100% Optional**
 
-## Why This Is Needed
-Phones on mobile data (Jio/Airtel CGNAT) or behind a home Wi-Fi router have **private IP addresses** that cannot be reached directly from a browser on a different network. Running this tiny free relay lets your phone push frames **outbound** so **any browser anywhere** can open your link and watch live — plus download the latest Windows `.exe` and Android `.apk`.
+## Notice (v2.0.0)
+**Railway has been removed** from UniversalCast in `v2.0.0`. The app now uses:
+- **Direct WebRTC Peer-to-Peer** (`DTLS-SRTP`) with free public STUN (`stun:stun.l.google.com:19302`)
+- **Free Vercel Hobby static + serverless signaling** (`web/` deployed at `https://universalcast-p2p.vercel.app`)
+- **Local SQLite** for chat history, transfer history, settings, and trusted devices
 
-## Quick Deploy Options (₹0 Free Tier)
+You only need `relay/server.mjs` if you want to **self-host** your own local/LAN or Docker relay behind a free Cloudflare Tunnel for strict symmetric/corporate NATs.
 
-### Option A — Run on Your Own PC + Free Cloudflare Tunnel (Fastest!)
+## Optional Self-Host (₹0 on Your Own PC)
 ```powershell
 cd relay
 node server.mjs
 ```
-In a second terminal:
+Optional free tunnel (no paid hosting):
 ```powershell
 cloudflared tunnel --url http://localhost:8080
 ```
-Copy the `https://xxxx.trycloudflare.com` URL Cloudflare prints!
-
-### Option B — Deploy Free on Railway / Render / Fly.io
-- Root directory: `relay/`
-- Build command: *(none — zero dependencies!)*
-- Start command: `node server.mjs`
-- Health check path: `/health`
-
-## How to Use in UniversalCast Android
-1. Open **Settings** → **Public Share URL (optional https:// tunnel)**.
-2. Paste your relay URL (e.g. `https://your-relay.up.railway.app` or `https://xxxx.trycloudflare.com`) and tap **Save**.
-3. Open **Cast** tab → tap **Start Browser Cast**.
-4. Share the generated **`https://<your-relay>/watch?t=<TOKEN>`** link on WhatsApp/Telegram — anyone on **any network** can watch live AND download the PC `.exe` / Android `.apk` right from that page!
+Paste your `https://xxxx.trycloudflare.com` URL into **Settings → Public Share URL** in UniversalCast.
