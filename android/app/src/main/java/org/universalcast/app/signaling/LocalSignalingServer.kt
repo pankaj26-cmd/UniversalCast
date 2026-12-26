@@ -60,14 +60,48 @@ class LocalSignalingServer(
     private val onRemoteFileTransferStart: (JSONObject) -> Unit = {},
     private val onRemoteFileTransferChunk: (JSONObject) -> Unit = {},
     private val onRemoteFileTransferError: (JSONObject) -> Unit = {},
-    private val browserCastHtmlProvider: () -> String = { "<html><body>UniversalCast Web Sender</body></html>" }
+    private val browserCastHtmlProvider: () -> String = { "<html><body>UniversalCast Web Sender</body></html>" },
+    private val browserWatchHtmlProvider: () -> String = { "<html><body>UniversalCast Live Viewer</body></html>" },
+    private val watchTokenProvider: () -> String = { "" }
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
     private val activeSockets = CopyOnWriteArrayList<Socket>()
+    private val mjpegClients = CopyOnWriteArrayList<Pair<Socket, BufferedOutputStream>>()
     @Volatile private var activeSender: ((String, JSONObject) -> Unit)? = null
+    @Volatile private var lastBroadcastMs: Long = 0L
     var listeningPort: Int = 48210
         private set
+
+    fun broadcastMjpegFrame(jpegBytes: ByteArray) {
+        if (mjpegClients.isEmpty() || jpegBytes.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (now - lastBroadcastMs < 45L) return // cap ~20 FPS smooth
+        lastBroadcastMs = now
+
+        val header = ("--ucframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpegBytes.size}\r\n\r\n")
+            .toByteArray(Charsets.US_ASCII)
+        val tail = "\r\n".toByteArray(Charsets.US_ASCII)
+
+        for (pair in mjpegClients) {
+            val (sock, out) = pair
+            try {
+                if (sock.isClosed) {
+                    mjpegClients.remove(pair)
+                    continue
+                }
+                synchronized(out) {
+                    out.write(header)
+                    out.write(jpegBytes)
+                    out.write(tail)
+                    out.flush()
+                }
+            } catch (_: Exception) {
+                mjpegClients.remove(pair)
+                try { sock.close() } catch (_: Exception) {}
+            }
+        }
+    }
 
     fun sendToActivePeer(type: String, payload: JSONObject): Boolean {
         val sender = activeSender ?: return false
@@ -111,6 +145,10 @@ class LocalSignalingServer(
 
     fun stop() {
         running.set(false)
+        for ((sock, _) in mjpegClients) {
+            try { sock.close() } catch (_: Exception) {}
+        }
+        mjpegClients.clear()
         stopAllSessions("Receiver stopped")
         try { serverSocket?.close() } catch (_: Exception) {}
         serverSocket = null
@@ -162,6 +200,55 @@ class LocalSignalingServer(
                 rawOut.write(httpResp.toByteArray(Charsets.US_ASCII))
                 rawOut.write(htmlBytes)
                 rawOut.flush()
+                return
+            }
+
+            // Serve zero-install Browser Watch viewer at GET /watch?t=<token>
+            if (wsKey.isNullOrBlank() && reqPath.startsWith("/watch", ignoreCase = true)) {
+                val htmlBytes = browserWatchHtmlProvider().toByteArray(Charsets.UTF_8)
+                val httpResp = "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: text/html; charset=utf-8\r\n" +
+                    "Content-Length: ${htmlBytes.size}\r\n" +
+                    "Cache-Control: no-store\r\n" +
+                    "Connection: close\r\n\r\n"
+                rawOut.write(httpResp.toByteArray(Charsets.US_ASCII))
+                rawOut.write(htmlBytes)
+                rawOut.flush()
+                return
+            }
+
+            // Stream live MJPEG video to ANY browser display (Smart TV / PC / Mac / iPad) over plain HTTP
+            if (wsKey.isNullOrBlank() && reqPath.startsWith("/stream.mjpeg", ignoreCase = true)) {
+                val expectedToken = watchTokenProvider()
+                val query = reqPath.substringAfter("?", "")
+                val providedToken = query.split("&")
+                    .firstOrNull { it.startsWith("t=") }
+                    ?.substringAfter("t=")
+                    ?.trim() ?: ""
+                if (expectedToken.isNotBlank() && !expectedToken.equals(providedToken, ignoreCase = true)) {
+                    val deny = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    rawOut.write(deny.toByteArray(Charsets.US_ASCII))
+                    rawOut.flush()
+                    return
+                }
+                val hdr = "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: multipart/x-mixed-replace; boundary=ucframe\r\n" +
+                    "Cache-Control: no-cache, no-store, must-revalidate\r\n" +
+                    "Pragma: no-cache\r\n" +
+                    "Connection: close\r\n\r\n"
+                rawOut.write(hdr.toByteArray(Charsets.US_ASCII))
+                rawOut.flush()
+                val entry = socket to rawOut
+                mjpegClients.add(entry)
+                // Keep socket alive until client disconnects or server stops
+                try {
+                    while (running.get() && !socket.isClosed) {
+                        if (rawIn.read() == -1) break
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    mjpegClients.remove(entry)
+                }
                 return
             }
 

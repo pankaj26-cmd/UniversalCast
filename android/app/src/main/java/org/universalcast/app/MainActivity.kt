@@ -333,6 +333,65 @@ class MainActivity : ComponentActivity() {
             var settingsPort by remember { mutableStateOf(settings.signalingPort.toString()) }
             val btStatus = remember { btManager.getStatus() }
             val localIps = remember { getLocalIpv4Addresses() }
+            var watchToken by remember {
+                val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+                val rng = SecureRandom()
+                mutableStateOf((1..8).map { chars[rng.nextInt(chars.length)] }.joinToString(""))
+            }
+            var isBrowserCasting by remember { mutableStateOf(false) }
+
+            fun buildWatchUrl(): String {
+                val base = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                    "http://${localIps.firstOrNull() ?: "127.0.0.1"}:$serverPort"
+                }
+                return "$base/watch?t=$watchToken"
+            }
+
+            fun copyToClipboard(label: String, text: String) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+                statusMessage = "Copied: $text"
+            }
+
+            fun sharePlainText(subject: String, text: String) {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, subject)
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                startActivity(Intent.createChooser(sendIntent, subject))
+            }
+
+            fun shareAppLinks(mode: String) {
+                val ver = UpdateChecker.CURRENT_VERSION
+                val apkUrl = "https://github.com/pankaj26-cmd/UniversalCast/releases/download/v$ver/UniversalCast-v$ver-android-release.apk"
+                val exeUrl = "https://github.com/pankaj26-cmd/UniversalCast/releases/download/v$ver/UniversalCast-v$ver-win-x64.exe"
+                val repoUrl = "https://github.com/pankaj26-cmd/UniversalCast/releases/latest"
+                val msg = when (mode) {
+                    "apk" -> "Download UniversalCast v$ver for Android (APK):\n$apkUrl\n\nAll releases: $repoUrl"
+                    "exe" -> "Download UniversalCast v$ver for Windows PC (EXE):\n$exeUrl\n\nAll releases: $repoUrl"
+                    else -> "UniversalCast v$ver — Free, Ad-Free, Offline Screen Mirroring!\n\nAndroid Phone (APK):\n$apkUrl\n\nWindows PC (EXE):\n$exeUrl\n\nGitHub: $repoUrl"
+                }
+                sharePlainText("Share UniversalCast v$ver", msg)
+            }
+
+            fun shareInstalledApkFile() {
+                try {
+                    val srcApk = java.io.File(applicationInfo.sourceDir)
+                    val outDir = java.io.File(cacheDir, "updates").apply { mkdirs() }
+                    val outApk = java.io.File(outDir, "UniversalCast-v${UpdateChecker.CURRENT_VERSION}.apk")
+                    srcApk.copyTo(outApk, overwrite = true)
+                    val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "${packageName}.fileprovider", outApk)
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/vnd.android.package-archive"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(intent, "Send UniversalCast APK"))
+                } catch (e: Exception) {
+                    statusMessage = "Could not share APK file: ${e.message}"
+                }
+            }
 
             fun buildShareLink(): String {
                 val base = settingsPublicUrl.trim().trimEnd('/').ifBlank {
@@ -359,6 +418,7 @@ class MainActivity : ComponentActivity() {
                 ScreenCaptureService.audioListener = null
                 startService(Intent(this@MainActivity, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
                 isCasting = false
+                isBrowserCasting = false
                 isConnecting = false
                 canReconnect = lastEndpoint != null
                 statusMessage = if (canReconnect) "Casting stopped — tap Reconnect to resume" else "Casting stopped"
@@ -371,6 +431,7 @@ class MainActivity : ComponentActivity() {
                 if (result.resultCode == Activity.RESULT_OK && result.data != null) {
                     ScreenCaptureService.frameListener = { jpeg, w, h ->
                         signalingClient?.sendEncryptedVideoFrame(jpeg, w, h)
+                        if (isBrowserCasting) signalingServer?.broadcastMjpegFrame(jpeg)
                     }
                     ScreenCaptureService.audioListener = { pcm, sr, ch ->
                         signalingClient?.sendEncryptedAudioFrame(pcm, sr, ch)
@@ -387,7 +448,11 @@ class MainActivity : ComponentActivity() {
                     isCasting = true
                     val resMode = if (settings.preserveNativeResolution) "NATIVE 1:1" else "1280p"
                     val audMode = if (settings.audioEnabled) " + Audio" else ""
-                    statusMessage = "CASTING LIVE ($resMode$audMode · AES-256-GCM)!"
+                    statusMessage = if (isBrowserCasting) {
+                        "BROWSER CAST LIVE ($resMode) — open link on display!"
+                    } else {
+                        "CASTING LIVE ($resMode$audMode · AES-256-GCM)!"
+                    }
                     fileLogger.info("Cast", statusMessage)
                 } else {
                     statusMessage = "Screen capture permission denied."
@@ -746,7 +811,12 @@ class MainActivity : ComponentActivity() {
                     browserCastHtmlProvider = {
                         try { assets.open("browser_cast.html").bufferedReader().use { it.readText() } }
                         catch (_: Exception) { "<html><body>UniversalCast Web Sender unavailable</body></html>" }
-                    }
+                    },
+                    browserWatchHtmlProvider = {
+                        try { assets.open("browser_watch.html").bufferedReader().use { it.readText() } }
+                        catch (_: Exception) { "<html><body>UniversalCast Browser Display unavailable</body></html>" }
+                    },
+                    watchTokenProvider = { watchToken }
                 )
                 val boundPort = server.start(settings.signalingPort)
                 signalingServer = server
@@ -900,6 +970,20 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text("Share App (PC EXE & Mobile APK)", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
+                                                Text("Send UniversalCast to friends via WhatsApp, Telegram, SMS, or Quick Share.", fontSize = 11.sp, color = mutedTextColor)
+                                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Button(onClick = { shareAppLinks("both") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Share Both") }
+                                                    OutlinedButton(onClick = { shareAppLinks("apk") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("APK Link") }
+                                                    OutlinedButton(onClick = { shareAppLinks("exe") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("EXE Link") }
+                                                    OutlinedButton(onClick = { shareInstalledApkFile() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Send APK File") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    item {
                                         Text("Discovered Local Devices (${devices.size})", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
                                     }
                                     items(devices, key = { it.deviceId }) { dev ->
@@ -924,6 +1008,34 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 "Cast" -> {
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text("Cast to Any Display Browser (No App Needed)", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
+                                                Text("Type or share this link on any TV, laptop, Mac, or iPad browser on the same Wi-Fi:", fontSize = 11.sp, color = mutedTextColor)
+                                                val watchUrl = buildWatchUrl()
+                                                Text(watchUrl, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = accentColor)
+                                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Button(
+                                                        onClick = {
+                                                            if (isBrowserCasting && isCasting) {
+                                                                stopCasting()
+                                                            } else {
+                                                                isBrowserCasting = true
+                                                                val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                                                mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                                                            }
+                                                        },
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                    ) { Text(if (isBrowserCasting && isCasting) "Stop Browser Cast" else "Start Browser Cast") }
+                                                    OutlinedButton(onClick = { copyToClipboard("UniversalCast Watch Link", watchUrl) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Copy Link") }
+                                                    OutlinedButton(onClick = {
+                                                        sharePlainText("Watch My Screen Live", "Open this link in your browser to see my phone screen live (no app needed): $watchUrl")
+                                                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Share Link") }
+                                                }
+                                            }
+                                        }
+                                    }
                                     item {
                                         Card(modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1234,6 +1346,14 @@ class MainActivity : ComponentActivity() {
                                                     OutlinedButton(onClick = {
                                                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/pankaj26-cmd/UniversalCast/releases/latest")))
                                                     }) { Text("Releases") }
+                                                }
+                                                HorizontalDivider()
+                                                Text("Share App (PC EXE & Mobile APK)", fontWeight = FontWeight.SemiBold, color = primaryTextColor, fontSize = 13.sp)
+                                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Button(onClick = { shareAppLinks("both") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Share Both") }
+                                                    OutlinedButton(onClick = { shareAppLinks("apk") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("APK Link") }
+                                                    OutlinedButton(onClick = { shareAppLinks("exe") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("EXE Link") }
+                                                    OutlinedButton(onClick = { shareInstalledApkFile() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Send APK File") }
                                                 }
                                             }
                                         }
