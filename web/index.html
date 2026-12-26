@@ -68,14 +68,15 @@
     .stage {
       width: 100%; height: clamp(300px, 64vh, 720px); background: #000;
       border-radius: 12px; display: flex; align-items: center; justify-content: center;
-      overflow: hidden; position: relative;
+      overflow: hidden; position: relative; contain: strict;
     }
     .stage:fullscreen, .stage:-webkit-full-screen {
       width: 100vw; height: 100vh; max-height: none; border-radius: 0;
     }
     .stage video, .stage canvas {
       width: 100%; height: 100%; object-fit: contain; object-position: center center;
-      display: block; background: #000; image-rendering: auto;
+      display: block; background: #000;
+      transform: translateZ(0); backface-visibility: hidden; will-change: transform;
     }
     .stage.fill-mode video, .stage.fill-mode canvas {
       object-fit: cover;
@@ -94,16 +95,15 @@
       background: linear-gradient(135deg, #4f46e5, #0d9488); color: #fff;
     }
     .fs-bar {
-      position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+      position: absolute; bottom: 16px; left: 50%; transform: translate3d(-50%, 0, 0);
       display: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px;
       padding: 8px 12px; border-radius: 14px;
-      background: rgba(15, 16, 36, 0.78); border: 1px solid rgba(99, 102, 241, 0.55);
-      backdrop-filter: blur(8px); z-index: 6; max-width: calc(100vw - 24px);
-      transition: opacity 0.25s ease;
+      background: rgba(15, 16, 36, 0.92); border: 1px solid rgba(99, 102, 241, 0.6);
+      z-index: 6; max-width: calc(100vw - 24px);
     }
     .stage:fullscreen .fs-bar, .stage:-webkit-full-screen .fs-bar { display: flex; }
-    .fs-bar.idle { opacity: 0.12; }
-    .fs-bar:hover, .fs-bar:focus-within { opacity: 1 !important; }
+    .fs-bar.idle { opacity: 0; pointer-events: none; }
+    .fs-bar:hover, .fs-bar:focus-within { opacity: 1 !important; pointer-events: auto !important; }
     .fs-bar button { padding: 6px 10px; font-size: 12px; }
     @media (max-width: 640px) {
       .stage { height: clamp(260px, 56vh, 520px); }
@@ -112,7 +112,7 @@
     .stage-hint { position: absolute; color: #94a3b8; font-size: 13px; text-align: center; padding: 16px; pointer-events: none; z-index: 2; }
     .conn-overlay {
       position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
-      gap: 10px; background: rgba(10, 12, 30, 0.80); backdrop-filter: blur(4px); z-index: 4; padding: 18px; text-align: center;
+      gap: 10px; background: rgba(10, 12, 30, 0.90); z-index: 4; padding: 18px; text-align: center;
     }
     .conn-overlay.show { display: flex; }
     .spinner {
@@ -305,7 +305,7 @@
     const stageHint = document.getElementById('stageHint');
     const videoEl = document.getElementById('video');
     const canvasEl = document.getElementById('liveCanvas');
-    const ctx = canvasEl.getContext('2d');
+    const ctx = canvasEl.getContext('2d', { alpha: false, desynchronized: true }) || canvasEl.getContext('2d');
     const chatList = document.getElementById('chatList');
     const chatInput = document.getElementById('chatInput');
     const chatStatusEl = document.getElementById('chatStatus');
@@ -338,11 +338,19 @@
     let sigReconnectTimer = null, sigReconnectAttempt = 0;
     const MAX_AUTO_RECONNECT = 5;
 
+    let lastStatusText = '', lastBadgeKey = '', lastAudioBarKey = '', lastStageMode = '';
     const getCode = () => codeEl.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
-    const setStatus = m => { statusEl.textContent = m; };
+    const setStatus = m => {
+      if (m === lastStatusText) return;
+      lastStatusText = m;
+      statusEl.textContent = m;
+    };
     const setBadge = (txt, mode) => {
-      badgeEl.textContent = txt;
       const cls = mode === true || mode === 'ok' ? 'ok' : mode === 'err' ? 'err' : 'warn';
+      const key = `${cls}|${txt}`;
+      if (key === lastBadgeKey) return;
+      lastBadgeKey = key;
+      badgeEl.textContent = txt;
       dotEl.className = 'dot ' + cls;
       badgeEl.className = 'pill ' + cls;
     };
@@ -366,53 +374,47 @@
       btnRetryTop.style.display = showRetry ? 'inline-flex' : 'none';
     }
 
+    function applyAudioBar(cls, text, showUnlock) {
+      const key = `${cls}|${showUnlock ? 1 : 0}|${text}`;
+      if (key === lastAudioBarKey) return;
+      lastAudioBarKey = key;
+      audioBar.className = cls;
+      audioBarText.textContent = text;
+      audioUnlockBtn.style.display = showUnlock ? 'inline-flex' : 'none';
+    }
+
     function updateAudioBar() {
       const aMode = document.getElementById('audioSel').value;
       if (aMode === 'none' || speakerMuted) {
-        audioBar.className = 'audio-bar show warn';
-        audioBarText.textContent = aMode === 'none' ? 'Audio mode set to Off — change dropdown to hear sender audio.' : 'Browser speaker is muted — click Speaker ON to listen.';
-        audioUnlockBtn.style.display = 'none';
+        applyAudioBar('audio-bar show warn', aMode === 'none' ? 'Audio mode set to Off — change dropdown to hear sender audio.' : 'Browser speaker is muted — click Speaker ON to listen.', false);
         return;
       }
       if (aMode === 'mic') {
-        audioBar.className = 'audio-bar show';
-        audioBarText.textContent = micOn ? 'Microphone Only mode — live mic ON.' : 'Microphone Only mode — click Mic Off to talk.';
-        audioUnlockBtn.style.display = 'none';
+        applyAudioBar('audio-bar show', micOn ? 'Microphone Only mode — live mic ON.' : 'Microphone Only mode — click Mic Off to talk.', false);
         return;
       }
       const needsUnlock = !audioCtx || audioCtx.state === 'suspended';
       const recentPcm = (Date.now() - lastAudioPktTs) < 2500;
       if (needsUnlock && (recentPcm || senderAudioState === 'active')) {
-        audioBar.className = 'audio-bar show warn';
-        audioBarText.textContent = 'Sender phone audio is ready — tap Enable Audio to unmute browser playback.';
-        audioUnlockBtn.style.display = 'inline-flex';
+        applyAudioBar('audio-bar show warn', 'Sender phone audio is ready — tap Enable Audio to unmute browser playback.', true);
         return;
       }
-      audioUnlockBtn.style.display = 'none';
       if (recentPcm && senderAudioState !== 'silent_hint') {
-        audioBar.className = 'audio-bar show ok';
-        audioBarText.textContent = '🔊 Sender Audio LIVE (16 kHz PCM synced with video)';
+        applyAudioBar('audio-bar show ok', '🔊 Sender Audio LIVE (16 kHz PCM synced with video)', false);
       } else if (senderAudioState === 'disabled_by_sender') {
-        audioBar.className = 'audio-bar show warn';
-        audioBarText.textContent = '⚠ Sender has "Send Phone Audio" OFF — turn it ON on the sender phone to hear audio.';
+        applyAudioBar('audio-bar show warn', '⚠ Sender has "Send Phone Audio" OFF — turn it ON on the sender phone to hear audio.', false);
       } else if (senderAudioState === 'permission_missing') {
-        audioBar.className = 'audio-bar show err';
-        audioBarText.textContent = '⚠ Sender needs Microphone permission for phone audio capture.';
+        applyAudioBar('audio-bar show err', '⚠ Sender needs Microphone permission for phone audio capture.', false);
       } else if (senderAudioState === 'error' || senderAudioState === 'unsupported') {
-        audioBar.className = 'audio-bar show err';
-        audioBarText.textContent = `⚠ Sender audio unavailable: ${senderAudioDetail || senderAudioState}`;
+        applyAudioBar('audio-bar show err', `⚠ Sender audio unavailable: ${senderAudioDetail || senderAudioState}`, false);
       } else if (senderAudioState === 'silent_hint') {
-        audioBar.className = 'audio-bar show warn';
-        audioBarText.textContent = 'Audio capture is active, waiting for playable media (some DRM apps like Netflix block capture).';
+        applyAudioBar('audio-bar show warn', 'Audio capture is active, waiting for playable media (some DRM apps like Netflix block capture).', false);
       } else if (senderAudioState === 'active') {
-        audioBar.className = 'audio-bar show ok';
-        audioBarText.textContent = '🔊 Sender audio capture ACTIVE — waiting for sound from sender.';
+        applyAudioBar('audio-bar show ok', '🔊 Sender audio capture ACTIVE — waiting for sound from sender.', false);
       } else if (role === 'viewer' && (webrtcVideoActive || lastVideoFrameTs > 0)) {
-        audioBar.className = 'audio-bar show';
-        audioBarText.textContent = needsUnlock ? 'Tip: tap Enable Audio if browser blocks sound.' : 'Listening for sender audio...';
-        audioUnlockBtn.style.display = needsUnlock ? 'inline-flex' : 'none';
+        applyAudioBar('audio-bar show', needsUnlock ? 'Tip: tap Enable Audio if browser blocks sound.' : 'Listening for sender audio...', needsUnlock);
       } else {
-        audioBar.className = 'audio-bar';
+        applyAudioBar('audio-bar', '', false);
       }
     }
 
@@ -791,16 +793,23 @@
         while (pendingBlob && !webrtcVideoActive) {
           const b = pendingBlob; pendingBlob = null;
           const bmp = await createImageBitmap(b);
-          canvasEl.width = bmp.width; canvasEl.height = bmp.height;
+          // Only reallocate canvas backing store when frame dimensions actually change (huge perf win!)
+          if (canvasEl.width !== bmp.width || canvasEl.height !== bmp.height) {
+            canvasEl.width = bmp.width;
+            canvasEl.height = bmp.height;
+          }
           ctx.drawImage(bmp, 0, 0);
           bmp.close?.();
-          videoEl.style.display = 'none';
-          canvasEl.style.display = 'block';
-          stageHint.style.display = 'none';
+          if (lastStageMode !== 'canvas') {
+            lastStageMode = 'canvas';
+            videoEl.style.display = 'none';
+            canvasEl.style.display = 'block';
+            stageHint.style.display = 'none';
+          }
 
           rxFrameCount++;
           lastVideoFrameTs = Date.now();
-          showConnOverlay('connected', '', '', false);
+          if (connState !== 'connected') showConnOverlay('connected', '', '', false);
           setBadge(`Connected · ${getCode()}`, 'ok');
           const now = Date.now();
           if (now - fpsWindowTs >= 1000) {
@@ -906,6 +915,7 @@
       pc.onicecandidate = e => { if (e.candidate) sendSig({ type: 'ice', data: e.candidate }); };
       pc.ontrack = e => {
         const stream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
+        lastStageMode = 'video';
         videoEl.srcObject = stream;
         videoEl.muted = true; // Guarantee instant autoplay on Brave/Chrome/Safari mobile!
         canvasEl.style.display = 'none';
@@ -1193,13 +1203,17 @@
       wakeFsBar();
     }
 
-    function wakeFsBar() {
+    let lastFsWakeMs = 0;
+    function wakeFsBar(force = false) {
       const bar = document.getElementById('fsBar');
       if (!bar) return;
+      const now = Date.now();
+      if (!force && !bar.classList.contains('idle') && (now - lastFsWakeMs) < 350) return;
+      lastFsWakeMs = now;
       bar.classList.remove('idle');
       if (fsIdleTimer) clearTimeout(fsIdleTimer);
       if (document.fullscreenElement || document.webkitFullscreenElement) {
-        fsIdleTimer = setTimeout(() => bar.classList.add('idle'), 2800);
+        fsIdleTimer = setTimeout(() => bar.classList.add('idle'), 2600);
       }
     }
 
@@ -1214,10 +1228,10 @@
     }
 
     ['mousemove', 'pointerdown', 'touchstart'].forEach(evt => {
-      document.getElementById('stage')?.addEventListener(evt, wakeFsBar, { passive: true });
+      document.getElementById('stage')?.addEventListener(evt, () => wakeFsBar(false), { passive: true });
     });
-    document.addEventListener('fullscreenchange', wakeFsBar);
-    document.addEventListener('webkitfullscreenchange', wakeFsBar);
+    document.addEventListener('fullscreenchange', () => wakeFsBar(true));
+    document.addEventListener('webkitfullscreenchange', () => wakeFsBar(true));
     window.addEventListener('keydown', e => {
       const tag = (document.activeElement?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -1252,6 +1266,7 @@
       stopMediaOnly();
       lastVideoFrameTs = 0;
       lastAudioPktTs = 0;
+      lastStageMode = '';
       showConnOverlay('idle', '', '', false);
       setBadge('Disconnected', 'err');
       stageHint.style.display = 'block';
