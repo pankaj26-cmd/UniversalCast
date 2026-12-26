@@ -1,5 +1,6 @@
 {
   "cleanUrls": true,
+  "regions": ["iad1"],
   "rewrites": [
     { "source": "/watch", "destination": "/" },
     { "source": "/cast", "destination": "/" },
