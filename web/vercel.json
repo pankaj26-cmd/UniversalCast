@@ -1,9 +1,9 @@
 {
   "cleanUrls": true,
   "rewrites": [
-    { "source": "/watch", "destination": "/index.html" },
-    { "source": "/cast", "destination": "/index.html" },
-    { "source": "/owner/reports", "destination": "/owner.html" },
+    { "source": "/watch", "destination": "/" },
+    { "source": "/cast", "destination": "/" },
+    { "source": "/owner/reports", "destination": "/owner" },
     { "source": "/api/reports", "destination": "/api/report" }
   ],
   "headers": [
