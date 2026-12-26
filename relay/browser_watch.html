@@ -137,7 +137,7 @@
     const btnFit = document.getElementById('btnFit');
     const btnReload = document.getElementById('btnReload');
     const btnFull = document.getElementById('btnFull');
-    let ws = null, lastObjUrl = null, frames = 0;
+    let ws = null, lastObjUrl = null, frames = 0, fpsCount = 0, lastFpsTs = Date.now(), lastKb = 0;
 
     function showLive(src) {
       hint.style.display = 'none';
@@ -163,15 +163,21 @@
       status.textContent = 'Connecting globally...';
       ws = new WebSocket(`${proto}//${location.host}/ws/watch?room=${encodeURIComponent(token)}`);
       ws.binaryType = 'blob';
-      ws.onopen = () => { status.textContent = 'Connected — waiting for frames...'; };
+      ws.onopen = () => { status.textContent = 'Connected — waiting for frames...'; fpsCount = 0; lastFpsTs = Date.now(); };
       ws.onmessage = (ev) => {
         if (!(ev.data instanceof Blob)) return;
+        lastKb = Math.round(ev.data.size / 1024);
         const url = URL.createObjectURL(ev.data);
         showLive(url);
         if (lastObjUrl) URL.revokeObjectURL(lastObjUrl);
         lastObjUrl = url;
-        frames++;
-        status.textContent = `LIVE Globally · #${frames}`;
+        frames++; fpsCount++;
+        const now = Date.now();
+        if (now - lastFpsTs >= 1000) {
+          const fps = (fpsCount * 1000 / (now - lastFpsTs)).toFixed(1);
+          status.textContent = `LIVE · ${fps} FPS · ${lastKb} KB`;
+          fpsCount = 0; lastFpsTs = now;
+        }
       };
       ws.onerror = () => { status.textContent = 'Retrying via MJPEG...'; };
       ws.onclose = () => {

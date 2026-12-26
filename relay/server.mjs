@@ -63,8 +63,8 @@ function broadcastFrame(room, jpegBuf) {
         wset.delete(sock);
         continue;
       }
-      // Drop frame for slow viewer instead of blowing memory
-      if (sock.writableLength > 2 * 1024 * 1024) continue;
+      // Tight backpressure so viewers stay REAL-TIME instead of falling seconds behind!
+      if (sock.writableLength > 256 * 1024) continue;
       try { sock.write(wsPacket); } catch { wset.delete(sock); }
     }
   }
