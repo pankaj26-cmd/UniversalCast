@@ -342,11 +342,8 @@ class MainActivity : ComponentActivity() {
             var btStatus = remember { btManager.getStatus() }
             var localIps by remember { mutableStateOf(getLocalIpv4Addresses()) }
             var isCellularOnly by remember { mutableStateOf(isOnlyCellularIp()) }
-
-            LaunchedEffect(activeTab) {
-                localIps = getLocalIpv4Addresses()
-                isCellularOnly = isOnlyCellularIp()
-            }
+            val rxDecodeBusy = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+            var watchRoomInput by remember { mutableStateOf("") }
             var watchToken by remember {
                 val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
                 val rng = SecureRandom()
@@ -677,6 +674,17 @@ class MainActivity : ComponentActivity() {
                 activeInviteConsumed = false
             }
 
+            // Refresh Wi-Fi/Hotspot IP & regenerate QR automatically when switching tabs
+            LaunchedEffect(activeTab) {
+                val refreshed = getLocalIpv4Addresses()
+                val ipChanged = refreshed.firstOrNull() != localIps.firstOrNull()
+                localIps = refreshed
+                isCellularOnly = isOnlyCellularIp()
+                if (activeTab == "Receive" && (ipChanged || qrBitmap == null)) {
+                    regenerateQr()
+                }
+            }
+
             // Silent non-blocking update check on launch (keeps notifying until latest version installed)
             LaunchedEffect(Unit) {
                 while (true) {
@@ -757,17 +765,28 @@ class MainActivity : ComponentActivity() {
                             if (!isRxAudioMuted) audioPlayer.playPcm16(frame.payload, frame.width, frame.height)
                             return@LocalSignalingServer
                         }
-                        val bmp = BitmapFactory.decodeByteArray(frame.payload, 0, frame.payload.size)
-                        if (bmp != null) {
-                            runOnUiThread {
-                                rxFrameCount++
-                                receivedBitmap = bmp
-                                rxSessionText = "LIVE ${frame.width}×${frame.height} · Frame #$rxFrameCount"
+                        // Drop frame if previous frame is still decoding (prevents OOM/freeze on mobile-to-mobile!)
+                        if (!rxDecodeBusy.compareAndSet(false, true)) return@LocalSignalingServer
+                        try {
+                            val opts = BitmapFactory.Options().apply {
+                                inPreferredConfig = Bitmap.Config.RGB_565 // 2x faster & half RAM on Android!
                             }
-                        } else {
-                            runOnUiThread {
-                                statusMessage = "Received frame but JPEG decode failed (${frame.payload.size} B)"
+                            val bmp = BitmapFactory.decodeByteArray(frame.payload, 0, frame.payload.size, opts)
+                            if (bmp != null) {
+                                runOnUiThread {
+                                    rxFrameCount++
+                                    receivedBitmap = bmp
+                                    rxSessionText = "LIVE ${frame.width}×${frame.height} · Frame #$rxFrameCount"
+                                }
+                            } else {
+                                runOnUiThread {
+                                    statusMessage = "Received frame but JPEG decode failed (${frame.payload.size} B)"
+                                }
                             }
+                        } catch (_: OutOfMemoryError) {
+                            fileLogger.warn("Receive", "Dropped oversized frame (OOM guard)")
+                        } finally {
+                            rxDecodeBusy.set(false)
                         }
                     },
                     onSessionStopped = { reason ->
@@ -844,7 +863,8 @@ class MainActivity : ComponentActivity() {
                         try { assets.open("browser_watch.html").bufferedReader().use { it.readText() } }
                         catch (_: Exception) { "<html><body>UniversalCast Browser Display unavailable</body></html>" }
                     },
-                    watchTokenProvider = { watchToken }
+                    watchTokenProvider = { watchToken },
+                    autoAcceptTrustedProvider = { settings.autoAcceptTrusted }
                 )
                 val boundPort = server.start(settings.signalingPort)
                 signalingServer = server
@@ -1221,6 +1241,25 @@ class MainActivity : ComponentActivity() {
                                                 Text(activeInviteCode, fontFamily = FontFamily.Monospace, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = accentColor)
                                                 Text(inviteCountdown, fontSize = 12.sp, color = mutedTextColor)
                                                 OutlinedButton(onClick = { regenerateInviteCode() }) { Text("Regenerate Code") }
+                                                HorizontalDivider()
+                                                Text("Watch Another Phone Anywhere (Room Code)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = primaryTextColor)
+                                                OutlinedTextField(
+                                                    value = watchRoomInput,
+                                                    onValueChange = { watchRoomInput = it.uppercase().take(16) },
+                                                    label = { Text("Enter sender's 8-char Room Code") },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    singleLine = true
+                                                )
+                                                Button(
+                                                    enabled = watchRoomInput.trim().isNotBlank(),
+                                                    onClick = {
+                                                        val pub = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                                                            org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                                                        }
+                                                        val url = "$pub/watch?room=${watchRoomInput.trim()}"
+                                                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                    }
+                                                ) { Text("Watch Live (Any Network)") }
                                                 HorizontalDivider()
                                                 Text("Shareable Browser Cast Link (No App Needed)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = primaryTextColor)
                                                 Text(buildShareLink(), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = accentColor)

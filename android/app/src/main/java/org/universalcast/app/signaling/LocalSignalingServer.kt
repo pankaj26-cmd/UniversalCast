@@ -63,7 +63,8 @@ class LocalSignalingServer(
     private val onRemoteFileTransferError: (JSONObject) -> Unit = {},
     private val browserCastHtmlProvider: () -> String = { "<html><body>UniversalCast Web Sender</body></html>" },
     private val browserWatchHtmlProvider: () -> String = { "<html><body>UniversalCast Live Viewer</body></html>" },
-    private val watchTokenProvider: () -> String = { "" }
+    private val watchTokenProvider: () -> String = { "" },
+    private val autoAcceptTrustedProvider: () -> Boolean = { false }
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
@@ -440,15 +441,23 @@ class LocalSignalingServer(
                                 }
                                 authenticated = true
 
-                                val decisionLatch = java.util.concurrent.CountDownLatch(1)
-                                var decision = PairingDecision(false, false, "Timed out")
-                                onApprovalNeeded(
-                                    IncomingPairingRequest(peerId, peerName, peerPlatform, peerFp, peerSpki, method)
-                                ) { d ->
-                                    decision = d
-                                    decisionLatch.countDown()
+                                val isTrustedMatch = trustStore.getTrustedDevices()
+                                    .any { it.deviceId == peerId && it.fingerprintHex.equals(peerFp, ignoreCase = true) }
+
+                                val decision = if (isTrustedMatch && autoAcceptTrustedProvider()) {
+                                    PairingDecision(true, true, "Trusted device")
+                                } else {
+                                    val decisionLatch = java.util.concurrent.CountDownLatch(1)
+                                    var d = PairingDecision(false, false, "Timed out")
+                                    onApprovalNeeded(
+                                        IncomingPairingRequest(peerId, peerName, peerPlatform, peerFp, peerSpki, method)
+                                    ) { reply ->
+                                        d = reply
+                                        decisionLatch.countDown()
+                                    }
+                                    decisionLatch.await(60, java.util.concurrent.TimeUnit.SECONDS)
+                                    d
                                 }
-                                decisionLatch.await(60, java.util.concurrent.TimeUnit.SECONDS)
 
                                 if (!decision.approved) {
                                     sendJson("pair_decision", JSONObject().put("approved", false).put("reason", decision.reason))

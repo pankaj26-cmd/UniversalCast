@@ -217,6 +217,8 @@ class LocalSignalingClient(
     fun sendEncryptedVideoFrame(jpegBytes: ByteArray, width: Int, height: Int): Boolean {
         val cipher = frameCipher ?: return false
         val ws = webSocket ?: return false
+        // Prevent flooding Android/Windows receivers on slow Wi-Fi — drop stale frames!
+        if (ws.queueSize() > 512 * 1024L) return false
         val encrypted = cipher.encryptFrame(jpegBytes, width, height, SessionFrameCipher.FLAG_JPEG_VIDEO)
         return ws.send(encrypted.toByteString(0, encrypted.size))
     }
