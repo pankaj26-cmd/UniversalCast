@@ -12,6 +12,7 @@ import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.KeyPair
@@ -114,9 +115,15 @@ class LocalSignalingServer(
     fun start(preferredPort: Int = 48210): Int {
         if (running.getAndSet(true)) return listeningPort
         val ss = try {
-            ServerSocket(preferredPort)
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress("0.0.0.0", preferredPort), 50)
+            }
         } catch (_: Exception) {
-            ServerSocket(0)
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress("0.0.0.0", 0), 50)
+            }
         }
         serverSocket = ss
         listeningPort = ss.localPort
@@ -189,31 +196,40 @@ class LocalSignalingServer(
                 .firstOrNull { it.startsWith("Sec-WebSocket-Key:", ignoreCase = true) }
                 ?.substringAfter(":")?.trim()
 
-            // Serve zero-install shareable Browser Cast web app at GET / or GET /cast
-            if (wsKey.isNullOrBlank() && (reqPath == "/" || reqPath.startsWith("/cast", ignoreCase = true))) {
-                val htmlBytes = browserCastHtmlProvider().toByteArray(Charsets.UTF_8)
-                val httpResp = "HTTP/1.1 200 OK\r\n" +
-                    "Content-Type: text/html; charset=utf-8\r\n" +
-                    "Content-Length: ${htmlBytes.size}\r\n" +
+            fun writeHttpAndClose(status: String, contentType: String, body: ByteArray) {
+                val httpResp = "HTTP/1.1 $status\r\n" +
+                    "Content-Type: $contentType\r\n" +
+                    "Content-Length: ${body.size}\r\n" +
                     "Cache-Control: no-store\r\n" +
+                    "Access-Control-Allow-Origin: *\r\n" +
                     "Connection: close\r\n\r\n"
                 rawOut.write(httpResp.toByteArray(Charsets.US_ASCII))
-                rawOut.write(htmlBytes)
+                if (body.isNotEmpty()) rawOut.write(body)
                 rawOut.flush()
+                try { socket.shutdownOutput() } catch (_: Exception) {}
+                try { Thread.sleep(80) } catch (_: Exception) {}
+            }
+
+            if (wsKey.isNullOrBlank() && reqPath.startsWith("/favicon.ico", ignoreCase = true)) {
+                writeHttpAndClose("204 No Content", "image/x-icon", ByteArray(0))
+                return
+            }
+
+            if (wsKey.isNullOrBlank() && reqPath.startsWith("/health", ignoreCase = true)) {
+                val json = """{"ok":true,"author":"Pankaj (pankaj26-cmd)"}""".toByteArray(Charsets.UTF_8)
+                writeHttpAndClose("200 OK", "application/json", json)
+                return
+            }
+
+            // Serve zero-install shareable Browser Cast web app at GET / or GET /cast
+            if (wsKey.isNullOrBlank() && (reqPath == "/" || reqPath.startsWith("/cast", ignoreCase = true))) {
+                writeHttpAndClose("200 OK", "text/html; charset=utf-8", browserCastHtmlProvider().toByteArray(Charsets.UTF_8))
                 return
             }
 
             // Serve zero-install Browser Watch viewer at GET /watch?t=<token>
             if (wsKey.isNullOrBlank() && reqPath.startsWith("/watch", ignoreCase = true)) {
-                val htmlBytes = browserWatchHtmlProvider().toByteArray(Charsets.UTF_8)
-                val httpResp = "HTTP/1.1 200 OK\r\n" +
-                    "Content-Type: text/html; charset=utf-8\r\n" +
-                    "Content-Length: ${htmlBytes.size}\r\n" +
-                    "Cache-Control: no-store\r\n" +
-                    "Connection: close\r\n\r\n"
-                rawOut.write(httpResp.toByteArray(Charsets.US_ASCII))
-                rawOut.write(htmlBytes)
-                rawOut.flush()
+                writeHttpAndClose("200 OK", "text/html; charset=utf-8", browserWatchHtmlProvider().toByteArray(Charsets.UTF_8))
                 return
             }
 
@@ -222,13 +238,11 @@ class LocalSignalingServer(
                 val expectedToken = watchTokenProvider()
                 val query = reqPath.substringAfter("?", "")
                 val providedToken = query.split("&")
-                    .firstOrNull { it.startsWith("t=") }
-                    ?.substringAfter("t=")
+                    .firstOrNull { it.startsWith("t=") || it.startsWith("room=") }
+                    ?.substringAfter("=")
                     ?.trim() ?: ""
                 if (expectedToken.isNotBlank() && !expectedToken.equals(providedToken, ignoreCase = true)) {
-                    val deny = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    rawOut.write(deny.toByteArray(Charsets.US_ASCII))
-                    rawOut.flush()
+                    writeHttpAndClose("403 Forbidden", "text/plain", "Invalid watch token".toByteArray(Charsets.UTF_8))
                     return
                 }
                 val hdr = "HTTP/1.1 200 OK\r\n" +

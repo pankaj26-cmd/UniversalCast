@@ -335,8 +335,14 @@ class MainActivity : ComponentActivity() {
             var settingsPublicUrl by remember { mutableStateOf(settings.publicShareBaseUrl) }
             var settingsName by remember { mutableStateOf(settings.deviceName) }
             var settingsPort by remember { mutableStateOf(settings.signalingPort.toString()) }
-            val btStatus = remember { btManager.getStatus() }
-            val localIps = remember { getLocalIpv4Addresses() }
+            var btStatus = remember { btManager.getStatus() }
+            var localIps by remember { mutableStateOf(getLocalIpv4Addresses()) }
+            var isCellularOnly by remember { mutableStateOf(isOnlyCellularIp()) }
+
+            LaunchedEffect(activeTab) {
+                localIps = getLocalIpv4Addresses()
+                isCellularOnly = isOnlyCellularIp()
+            }
             var watchToken by remember {
                 val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
                 val rng = SecureRandom()
@@ -1032,12 +1038,21 @@ class MainActivity : ComponentActivity() {
                                                 )
                                                 val watchUrl = buildWatchUrl()
                                                 Text(watchUrl, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = accentColor)
+                                                if (settingsPublicUrl.isBlank() && isCellularOnly) {
+                                                    Text(
+                                                        "⚠ You are on Mobile Data (4G/5G carrier IP). Direct links get ERR_CONNECTION_ABORTED on mobile data. Turn ON Wi-Fi / Hotspot, OR paste your free HTTPS Relay URL in Settings (relay/README.md).",
+                                                        fontSize = 11.sp,
+                                                        color = Color(0xFFF59E0B)
+                                                    )
+                                                }
                                                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                     Button(
                                                         onClick = {
                                                             if (isBrowserCasting && isCasting) {
                                                                 stopCasting()
                                                             } else {
+                                                                localIps = getLocalIpv4Addresses()
+                                                                isCellularOnly = isOnlyCellularIp()
                                                                 isBrowserCasting = true
                                                                 if (settingsPublicUrl.isNotBlank()) {
                                                                     relayPublisher.connect(settingsPublicUrl, watchToken)
@@ -1049,6 +1064,9 @@ class MainActivity : ComponentActivity() {
                                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                                     ) { Text(if (isBrowserCasting && isCasting) "Stop Browser Cast" else "Start Browser Cast") }
                                                     OutlinedButton(onClick = { copyToClipboard("UniversalCast Watch Link", watchUrl) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Copy Link") }
+                                                    OutlinedButton(onClick = {
+                                                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:$serverPort/watch?t=$watchToken")))
+                                                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Test Local") }
                                                     OutlinedButton(onClick = {
                                                         sharePlainText("Watch My Screen Live", "Open this link in your browser to see my phone screen live (no app needed): $watchUrl")
                                                     }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Share Link") }
@@ -1570,9 +1588,31 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun isOnlyCellularIp(): Boolean = try {
+        val ifaces = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
+        val hasWifiOrHotspot = ifaces.any { iface ->
+            val n = iface.name.lowercase()
+            (n.startsWith("wlan") || n.startsWith("ap") || n.startsWith("swlan") || n.startsWith("softap") || n.startsWith("rndis") || n.startsWith("eth")) &&
+                iface.inetAddresses.toList().any { it is Inet4Address }
+        }
+        !hasWifiOrHotspot
+    } catch (_: Exception) {
+        false
+    }
+
     private fun getLocalIpv4Addresses(): List<String> = try {
-        NetworkInterface.getNetworkInterfaces().toList()
-            .filter { it.isUp && !it.isLoopback }
+        val ifaces = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
+        fun rank(name: String): Int {
+            val n = name.lowercase()
+            return when {
+                n.startsWith("wlan") -> 0
+                n.startsWith("ap") || n.startsWith("swlan") || n.startsWith("softap") -> 1
+                n.startsWith("rndis") || n.startsWith("eth") -> 2
+                n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("pdp") -> 9
+                else -> 5
+            }
+        }
+        ifaces.sortedBy { rank(it.name) }
             .flatMap { it.inetAddresses.toList() }
             .filterIsInstance<Inet4Address>()
             .mapNotNull { it.hostAddress }

@@ -3,629 +3,312 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>UniversalCast v0.6.0 — Live Interactive Simulator</title>
+  <title>UniversalCast v1.0.0 — Live Interactive Simulator</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     :root { --background:#12102c; --content:#191540; --card:#231d57; --border:#4338ca; --card-border:#312e81; --foreground:#f8fafc; --muted-foreground:#c4b5fd; --primary:#6366f1; --primary-foreground:#ffffff; --link:#38bdf8; color-scheme:dark; }
     @media (prefers-color-scheme: light) { :root { --background:#eff4f9; --content:#e2e8f0; --card:#ffffff; --border:#cbd5e1; --card-border:#e2e8f0; --foreground:#0f172a; --muted-foreground:#334155; --primary:#2563eb; --primary-foreground:#ffffff; --link:#0f766e; color-scheme:light; } }
     @keyframes ucPulse { 0%,100%{transform:scale(1);opacity:.92} 50%{transform:scale(1.07);opacity:1} }
-    @keyframes ucRipple { 0%{transform:translate(-50%,-50%) scale(.3);opacity:.95} 100%{transform:translate(-50%,-50%) scale(2.4);opacity:0} }
-    @keyframes ucScan { 0%,100%{top:14%} 50%{top:82%} }
-    @keyframes ucBar { 0%,100%{height:28%} 50%{height:92%} }
+    @keyframes ucEq { 0%,100%{height:26%} 50%{height:94%} }
     .uc-pulse { animation: ucPulse 1.8s ease-in-out infinite; }
-    .uc-ripple { animation: ucRipple .65s ease-out forwards; }
-    .uc-scanline { animation: ucScan 2.2s ease-in-out infinite; }
-    .uc-eq { animation: ucBar .65s ease-in-out infinite; }
+    .uc-eq { animation: ucEq .65s ease-in-out infinite; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
   </style>
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-3 sm:p-5 space-y-4">
 
-  <!-- Top Controls -->
+  <!-- Top Bar -->
   <header class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-3">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3 min-w-0">
-        <div id="headerLogo" class="w-10 h-10 rounded-xl overflow-hidden shadow shrink-0"></div>
+        <div id="hdrLogo" class="w-10 h-10 rounded-xl overflow-hidden shadow shrink-0"></div>
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2">
-            <h1 class="text-base font-bold leading-tight">UniversalCast v0.6.0</h1>
+            <h1 class="text-base font-bold leading-tight">UniversalCast v1.0.0</h1>
             <span class="text-xs px-2 py-0.5 rounded-full bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)] font-medium">Simulated Preview</span>
           </div>
-          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">Windows + Android + Zero-Install Web `/cast` · MIT · ₹0 cost · AES-256-GCM</p>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">© 2026 Pankaj (pankaj26-cmd) · MIT · Windows + Android + Any-Network Web `/watch` &amp; `/cast`</p>
         </div>
       </div>
-
       <div class="flex flex-wrap items-center gap-2 text-xs">
-        <button id="btnReplaySplash" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] hover:opacity-90 font-medium transition">Replay Splash</button>
-        <button id="btnTriggerUpdate" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 font-semibold transition">Simulate v0.7.0 Update</button>
+        <button id="btnReplaySplash" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] font-medium">Replay Splash</button>
+        <button id="btnOpenFiles" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold">Test Files &amp; Transfer</button>
       </div>
     </div>
 
-    <!-- Tabs + Distinct Themes -->
+    <!-- Tabs + Network Mode + Theme -->
     <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--card-border)]">
-      <nav id="viewTabs" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-xs pb-0.5">
-        <button data-tab="live" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap transition">Live Mirror</button>
-        <button data-tab="pair" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap transition">Pair &amp; Share Link</button>
-        <button data-tab="browser" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap transition">Friend's Browser (`/cast`)</button>
-        <button data-tab="dashboard" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap transition">Dashboard</button>
-        <button data-tab="settings" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap transition">Settings</button>
-        <button data-tab="logs" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap transition">Logs &amp; About</button>
+      <nav class="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-xs pb-0.5">
+        <button data-tab="watch" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">Browser Display (`/watch`)</button>
+        <button data-tab="share" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">Share App (EXE/APK)</button>
+        <button data-tab="live" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">Live Mirror &amp; Volume</button>
+        <button data-tab="settings" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">All Files &amp; Settings</button>
       </nav>
-
       <div class="flex items-center gap-1.5 text-xs overflow-x-auto no-scrollbar">
-        <span class="text-[var(--muted-foreground)] whitespace-nowrap">Theme:</span>
-        <button data-theme="spatial" class="theme-btn px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap transition">Spatial Glass</button>
-        <button data-theme="daylight" class="theme-btn px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap transition">Daylight Crisp</button>
-        <button data-theme="stage" class="theme-btn px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap transition">Stage Focus</button>
+        <span class="text-[var(--muted-foreground)]">Theme:</span>
+        <button data-theme="spatial" class="theme-btn px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap">Spatial Glass</button>
+        <button data-theme="daylight" class="theme-btn px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap">Daylight Crisp</button>
+        <button data-theme="stage" class="theme-btn px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap">Stage Focus</button>
       </div>
     </div>
 
-    <!-- Feature Toggles -->
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-[var(--card-border)] text-xs text-[var(--muted-foreground)]">
-      <label class="inline-flex items-center gap-1.5 cursor-pointer select-none"><input id="chkAudio" type="checkbox" checked class="accent-[var(--primary)]" /><span>Live Audio (PCM16)</span></label>
-      <label class="inline-flex items-center gap-1.5 cursor-pointer select-none"><input id="chkMediaCtrl" type="checkbox" checked class="accent-[var(--primary)]" /><span>Media &amp; Volume</span></label>
-      <label class="inline-flex items-center gap-1.5 cursor-pointer select-none"><input id="chkFiles" type="checkbox" checked class="accent-[var(--primary)]" /><span>Sender File Access</span></label>
-      <label class="inline-flex items-center gap-1.5 cursor-pointer select-none"><input id="chkNativeRes" type="checkbox" checked class="accent-[var(--primary)]" /><span>Native 1:1 Res</span></label>
-      <label class="inline-flex items-center gap-1.5 cursor-pointer select-none"><input id="chkHub" type="checkbox" class="accent-[var(--primary)]" /><span>Hub Server</span></label>
-      <label class="inline-flex items-center gap-1.5 cursor-pointer select-none"><input id="chkApi403" type="checkbox" class="accent-[var(--primary)]" /><span>Test API 403 Fallback</span></label>
+    <!-- Network Simulation Switcher (shows why 4G needed relay + graceful HTTP close fix!) -->
+    <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--card-border)] text-xs">
+      <span class="text-[var(--muted-foreground)] font-medium">Simulate Phone Network:</span>
+      <button data-net="relay" class="net-btn px-2.5 py-1 rounded-full border font-medium">Global Relay (Any Network)</button>
+      <button data-net="wifi" class="net-btn px-2.5 py-1 rounded-full border font-medium">Wi-Fi / Hotspot (Fixed!)</button>
+      <button data-net="cell" class="net-btn px-2.5 py-1 rounded-full border font-medium">4G Mobile Data (No Relay)</button>
     </div>
   </header>
 
-  <!-- Dual Device Simulator Stage -->
-  <main id="simulatorStage" class="grid grid-cols-1 xl:grid-cols-[1.65fr_1fr] gap-4 items-start"></main>
+  <!-- Main Stage -->
+  <main id="stage" class="grid grid-cols-1 xl:grid-cols-[1.65fr_1fr] gap-4 items-start"></main>
 
-  <!-- Toast Banner -->
-  <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2 rounded-full text-xs font-semibold shadow-lg border" style="background:#0f172a;color:#5eead4;border-color:#2dd4bf;"></div>
-
-  <!-- Feature Cards -->
+  <!-- Feature Summary -->
   <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
     <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-1">
-      <div class="font-bold">Zero-Install `/cast` Link</div>
-      <p class="text-[var(--muted-foreground)] leading-relaxed">Friends without the app open the link in Chrome/Edge/Firefox and cast using WebCrypto AES-256-GCM. Supports HTTPS tunnel URLs too.</p>
+      <div class="font-bold">Fixed `ERR_CONNECTION_ABORTED`</div>
+      <p class="text-[var(--muted-foreground)]">Graceful TCP `shutdownOutput()` + FIN linger, `0.0.0.0` bind, `204 /favicon.ico`, and Wi-Fi/Hotspot IP priority over 4G carrier `rmnet`.</p>
     </div>
     <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-1">
-      <div class="font-bold">3 Truly Distinct Themes</div>
-      <p class="text-[var(--muted-foreground)] leading-relaxed">Spatial Glass (indigo-violet), Daylight Crisp (crisp white + dark slate ink — zero faded text), and Stage Focus (pure OLED black + teal).</p>
+      <div class="font-bold">Any-Network Browser Relay</div>
+      <p class="text-[var(--muted-foreground)]">Phone pushes outbound to `relay/server.mjs` so ANY TV, laptop, or phone on 4G/5G/any Wi-Fi opens `/watch?room=CODE` live!</p>
     </div>
     <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-1">
-      <div class="font-bold">Volume + Sender Files + Audio</div>
-      <p class="text-[var(--muted-foreground)] leading-relaxed">Receiver controls sender volume (`🔉-` `🔊+` `🔇`), plays/opens any file on the sender (opt-in), and hears encrypted 16 kHz PCM16 audio.</p>
+      <div class="font-bold">Download EXE &amp; APK + Share</div>
+      <p class="text-[var(--muted-foreground)]">Direct PC `.exe` &amp; Android `.apk` download buttons right on the web page, plus offline **Send APK File** inside the mobile app.</p>
     </div>
     <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-1">
-      <div class="font-bold">Bulletproof In-App Updates</div>
-      <p class="text-[var(--muted-foreground)] leading-relaxed">12s check timeout + automatic HTML redirect fallback when GitHub API hits 403/429. Downloads strictly in-app with no browser redirect.</p>
+      <div class="font-bold">All Files + File Transfer</div>
+      <p class="text-[var(--muted-foreground)]">Android `MANAGE_EXTERNAL_STORAGE` Grant button fixes 0-item folders; **`Save`** transfers files in 96 KB chunks to `Downloads/UniversalCast`.</p>
     </div>
   </section>
 
-  <!-- Sender Files Modal -->
-  <div id="filesModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4" style="background:rgba(2,6,23,0.8);">
-    <div id="filesModalCard" class="w-full max-w-lg rounded-2xl p-4 space-y-3 border-2"></div>
+  <!-- Files & Transfer Modal -->
+  <div id="filesModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4" style="background:rgba(2,6,23,.82)">
+    <div id="filesCard" class="w-full max-w-lg rounded-2xl p-4 space-y-3 border-2"></div>
   </div>
 
-  <!-- Fullscreen Receiver Modal -->
-  <div id="fullscreenOverlay" class="fixed inset-0 z-50 hidden items-center justify-center p-4" style="background:rgba(0,0,0,0.96);">
-    <div class="w-full max-w-4xl space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2 text-xs" style="color:#f8fafc;">
-        <div class="flex items-center gap-2">
-          <span class="inline-block w-2 h-2 rounded-full" style="background:#2dd4bf;"></span>
-          <strong>Nothing A069 · Full Screen Receiver (F11 / Esc)</strong>
-          <span id="fsResBadge" class="font-mono px-2 py-0.5 rounded-full" style="background:rgba(45,212,191,0.18);color:#5eead4;">1080×2400 · Native 1:1</span>
-        </div>
-        <button id="btnExitFs" class="px-3 py-1.5 rounded-full font-semibold" style="background:#ef4444;color:#fff;">Exit Full Screen (Esc)</button>
-      </div>
-      <div id="fsCanvas" class="relative w-full rounded-2xl overflow-hidden border" style="height:min(70vh,480px);border-color:rgba(255,255,255,0.2);"></div>
-    </div>
-  </div>
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2 rounded-full text-xs font-semibold shadow-lg border" style="background:#0f172a;color:#5eead4;border-color:#2dd4bf;"></div>
 
-  <!-- 2.3s Launch Splash -->
-  <div id="splashOverlay" class="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 transition-opacity duration-500" style="background:radial-gradient(circle at 20% 15%, rgba(99,102,241,0.48), transparent 50%), radial-gradient(circle at 80% 85%, rgba(13,148,136,0.44), transparent 50%), #12102c; color:#f8fafc;">
-    <div id="splashLogo" class="w-24 h-24 rounded-3xl overflow-hidden shadow-2xl uc-pulse"></div>
-    <div class="text-center space-y-1">
-      <div class="text-2xl font-extrabold tracking-tight">UniversalCast</div>
-      <div class="text-xs font-mono" style="color:#38bdf8;">v0.6.0 · Mirror · Audio · Files · Web Cast</div>
+  <!-- Splash -->
+  <div id="splash" class="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 transition-opacity duration-500" style="background:radial-gradient(circle at 20% 15%, rgba(99,102,241,0.5), transparent 50%), #12102c; color:#fff;">
+    <div id="splLogo" class="w-24 h-24 rounded-3xl overflow-hidden shadow-2xl uc-pulse"></div>
+    <div class="text-center">
+      <div class="text-2xl font-extrabold">UniversalCast v1.0.0</div>
+      <div class="text-xs font-mono mt-1" style="color:#5eead4">© 2026 Pankaj (pankaj26-cmd)</div>
     </div>
-    <div class="w-44 h-1 rounded-full overflow-hidden" style="background:rgba(255,255,255,0.16);">
-      <div id="splashBar" class="h-full rounded-full transition-all duration-100" style="width:0%;background:linear-gradient(90deg,#6366f1,#2dd4bf);"></div>
-    </div>
-    <button id="btnSkipSplash" class="text-xs px-3 py-1 rounded-full border" style="border-color:rgba(255,255,255,0.24);color:#e2e8f0;">Skip</button>
+    <button id="btnSkipSplash" class="text-xs px-3 py-1 rounded-full border" style="border-color:rgba(255,255,255,.25);color:#e2e8f0">Skip</button>
   </div>
 
   <footer class="bg-[var(--card)] border border-[var(--border)] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
-    <span>Interactive browser simulation of <strong class="text-[var(--foreground)]">UniversalCast v0.6.0</strong> (Windows Avalonia + Android Compose + Web `/cast`).</span>
-    <span class="font-mono">MIT · <a href="https://github.com/pankaj26-cmd/UniversalCast" target="_blank" rel="noopener noreferrer" class="underline text-[var(--link)]">github.com/pankaj26-cmd/UniversalCast</a></span>
+    <span>© 2026 <strong class="text-[var(--foreground)]">Pankaj (pankaj26-cmd)</strong> · UniversalCast v1.0.0 · Simulated Preview</span>
+    <span class="font-mono"><a href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" rel="noopener noreferrer" class="underline text-[var(--link)]">Latest Release</a></span>
   </footer>
 
   <script>
-    const castPulseSvg = (sz, uid = "g") => `
-      <svg width="${sz}" height="${sz}" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Cast Pulse Logo">
-        <defs><linearGradient id="cp_${uid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#312e81"/><stop offset="100%" stop-color="#0d9488"/></linearGradient></defs>
-        <rect width="100" height="100" fill="url(#cp_${uid})"/>
-        <circle cx="28" cy="72" r="9" fill="#f8fafc"/>
-        <path d="M28 50 A22 22 0 0 1 50 72" fill="none" stroke="#f8fafc" stroke-width="7" stroke-linecap="round"/>
-        <path d="M28 30 A42 42 0 0 1 70 72" fill="none" stroke="#a5f3fc" stroke-width="7" stroke-linecap="round" opacity="0.94"/>
-        <circle cx="72" cy="28" r="7" fill="#5eead4"/>
-      </svg>`;
+    const castPulseSvg = (sz, uid="g") => `<svg width="${sz}" height="${sz}" viewBox="0 0 100 100"><defs><linearGradient id="cp_${uid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#312e81"/><stop offset="100%" stop-color="#0d9488"/></linearGradient></defs><rect width="100" height="100" fill="url(#cp_${uid})"/><circle cx="28" cy="72" r="9" fill="#f8fafc"/><path d="M28 50 A22 22 0 0 1 50 72" fill="none" stroke="#f8fafc" stroke-width="7" stroke-linecap="round"/><path d="M28 30 A42 42 0 0 1 70 72" fill="none" stroke="#a5f3fc" stroke-width="7" stroke-linecap="round"/><circle cx="72" cy="28" r="7" fill="#5eead4"/></svg>`;
 
-    const qrSvg = (size) => {
-      let c = ""; const n = 11, s = size / n;
-      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-        const f = (x < 3 && y < 3) || (x >= n - 3 && y < 3) || (x < 3 && y >= n - 3);
-        if (f || ((x * 7 + y * 13 + x * y * 3) % 5 === 0) || ((x + y * 2) % 4 === 0 && x > 3 && y > 3))
-          c += `<rect x="${(x*s).toFixed(1)}" y="${(y*s).toFixed(1)}" width="${(s+.2).toFixed(1)}" height="${(s+.2).toFixed(1)}" fill="#0f172a"/>`;
-      }
-      return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="background:#fff;border-radius:12px;padding:7px;display:block;flex-shrink:0">${c}</svg>`;
-    };
-
-    // Exact v0.6.0 palettes matching MainWindowViewModel.cs & MainActivity.kt
     const THEMES = {
-      spatial: {
-        name: "Spatial Glass",
-        bg: "radial-gradient(circle at 12% 10%, rgba(99,102,241,0.34), transparent 50%), radial-gradient(circle at 90% 90%, rgba(56,189,248,0.22), transparent 50%), #12102c",
-        chrome: "#191540",
-        card: "#231d57",
-        panel: "#161238",
-        border: "#4338ca",
-        text: "#f8fafc",
-        muted: "#c4b5fd",
-        accent: "#6366f1",
-        highlight: "#38bdf8",
-        badgeOkBg: "rgba(56,189,248,0.18)",
-        badgeOkFg: "#38bdf8",
-        isLight: false
-      },
-      daylight: {
-        name: "Daylight Crisp",
-        bg: "#eff4f9",
-        chrome: "#ffffff",
-        card: "#ffffff",
-        panel: "#e2e8f0",
-        border: "#cbd5e1",
-        text: "#0f172a",
-        muted: "#334155",
-        accent: "#2563eb",
-        highlight: "#0f766e",
-        badgeOkBg: "#dcfce7",
-        badgeOkFg: "#166534",
-        isLight: true
-      },
-      stage: {
-        name: "Stage Focus",
-        bg: "#000000",
-        chrome: "#060909",
-        card: "#0b1110",
-        panel: "#030606",
-        border: "#115e59",
-        text: "#ecfeff",
-        muted: "#99f6e4",
-        accent: "#0d9488",
-        highlight: "#2dd4bf",
-        badgeOkBg: "rgba(45,212,191,0.16)",
-        badgeOkFg: "#2dd4bf",
-        isLight: false
-      }
-    };
-
-    const MOCK_FS = {
-      "": [
-        { name: "Downloads", path: "/Downloads", dir: true, size: "Folder" },
-        { name: "Movies", path: "/Movies", dir: true, size: "Folder" },
-        { name: "Music", path: "/Music", dir: true, size: "Folder" },
-        { name: "Documents", path: "/Documents", dir: true, size: "Folder" }
-      ],
-      "/Downloads": [
-        { name: "Project_Demo.mp4", path: "/Downloads/Project_Demo.mp4", dir: false, size: "18.4 MB" },
-        { name: "Slide_Deck.pdf", path: "/Downloads/Slide_Deck.pdf", dir: false, size: "2.1 MB" }
-      ],
-      "/Movies": [
-        { name: "Family_Trip_4K.mp4", path: "/Movies/Family_Trip_4K.mp4", dir: false, size: "142 MB" },
-        { name: "Tutorial_Clip.mkv", path: "/Movies/Tutorial_Clip.mkv", dir: false, size: "34.7 MB" }
-      ],
-      "/Music": [
-        { name: "Ambient_Focus.mp3", path: "/Music/Ambient_Focus.mp3", dir: false, size: "5.2 MB" },
-        { name: "LoFi_Beats.flac", path: "/Music/LoFi_Beats.flac", dir: false, size: "22.8 MB" }
-      ],
-      "/Documents": [
-        { name: "Notes.txt", path: "/Documents/Notes.txt", dir: false, size: "4.1 KB" },
-        { name: "Budget.xlsx", path: "/Documents/Budget.xlsx", dir: false, size: "88 KB" }
-      ]
+      spatial: { name:"Spatial Glass", bg:"#12102c", chrome:"#191540", card:"#231d57", panel:"#161238", border:"#4338ca", text:"#f8fafc", muted:"#c4b5fd", accent:"#6366f1", hl:"#38bdf8", okBg:"rgba(56,189,248,.18)", okFg:"#38bdf8" },
+      daylight:{ name:"Daylight Crisp", bg:"#eff4f9", chrome:"#ffffff", card:"#ffffff", panel:"#e2e8f0", border:"#cbd5e1", text:"#0f172a", muted:"#334155", accent:"#2563eb", hl:"#0f766e", okBg:"#dcfce7", okFg:"#166534" },
+      stage:   { name:"Stage Focus", bg:"#000000", chrome:"#060909", card:"#0b1110", panel:"#030606", border:"#115e59", text:"#ecfeff", muted:"#99f6e4", accent:"#0d9488", hl:"#2dd4bf", okBg:"rgba(45,212,191,.16)", okFg:"#2dd4bf" }
     };
 
     const state = {
-      tab: "live",
-      theme: "daylight", // start on Daylight Crisp to clearly show the readability fix!
-      audioEnabled: true,
-      rxAudioMuted: false,
-      mediaCtrlEnabled: true,
-      filesEnabled: true,
-      nativeRes: true,
-      hubEnabled: false,
-      testApi403: false,
-      publicUrl: "",
-      volume: 65,
-      senderMuted: false,
-      mediaPlaying: true,
-      trackIndex: 0,
-      tracks: ["Ambient_Focus.mp3", "Project_Demo.mp4", "Workshop_Recording.mp4"],
-      openedFile: "",
-      connected: true,
-      fit: "Uniform",
-      qrSeconds: 112,
-      filePath: "",
-      lastTap: null,
-      updateState: "idle", // idle | available | downloading | installed
-      updatePct: 0,
-      updateNote: "",
-      webCasting: false,
-      webFrame: 14,
-      logs: [
-        { cat: "App", msg: "UniversalCast v0.6.0 ready (10.62.173.64:48210)" },
-        { cat: "WebCast", msg: "Embedded /cast WebCrypto sender ready at GET / and GET /cast" },
-        { cat: "Audio", msg: "PCM16 16 kHz mono encrypted stream active (FlagPcmAudio=3)" },
-        { cat: "Pairing", msg: "Invite consumed: [REDACTED-CODE] token=[REDACTED]" }
+      tab: "watch",
+      theme: "spatial",
+      net: "relay", // relay | wifi | cell
+      allFilesGranted: true,
+      volume: 70,
+      muted: false,
+      playing: true,
+      dlName: "",
+      dlPct: 0,
+      files: [
+        { name: "Campus_Ep1.mp4", size: "42.6 MB", dir: false },
+        { name: "Project_Slides.pdf", size: "3.1 MB", dir: false },
+        { name: "Vacation_Photo.jpg", size: "4.8 MB", dir: false }
       ]
     };
 
-    function addLog(cat, msg) {
-      state.logs.push({ cat, msg: String(msg).replace(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/g, "[REDACTED-CODE]") });
-      if (state.logs.length > 20) state.logs.shift();
+    let toastT = null;
+    function toast(msg) {
+      const el = document.getElementById("toast"); el.textContent = msg; el.classList.remove("hidden");
+      clearTimeout(toastT); toastT = setTimeout(()=>el.classList.add("hidden"), 2500);
     }
+    const watchUrl = () =>
+      state.net === "relay" ? "https://your-relay.up.railway.app/watch?room=P3CLFHPN" :
+      state.net === "wifi"  ? "http://192.168.1.42:48210/watch?t=P3CLFHPN" :
+                              "http://10.111.184.144:48210/watch?t=P3CLFHPN";
 
-    let toastTimer = null;
-    function showToast(msg) {
-      const el = document.getElementById("toast");
-      el.textContent = msg;
-      el.classList.remove("hidden");
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => el.classList.add("hidden"), 2500);
-    }
-
-    function esc(s) {
-      return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
-    }
-
-    function shareLink() {
-      const base = (state.publicUrl.trim().replace(/\/+$/,"")) || "http://10.62.173.64:48210";
-      return `${base}/cast?code=PVW8-TMVW`;
-    }
-
-    function updateBannerHtml(t) {
-      if (state.updateState === "idle") return "";
-      let btn = "";
-      if (state.updateState === "available") {
-        btn = `<button onclick="startDownload()" style="padding:5px 12px;border-radius:999px;background:${t.accent};color:#fff;border:none;font-weight:700;font-size:12px;cursor:pointer;white-space:nowrap">Install In-App</button>`;
-      } else if (state.updateState === "downloading") {
-        btn = `<div style="width:96px;height:7px;border-radius:999px;background:rgba(148,163,184,0.35);overflow:hidden"><div style="width:${state.updatePct}%;height:100%;background:${t.highlight}"></div></div>`;
-      } else if (state.updateState === "installed") {
-        btn = `<button onclick="resetUpdate()" style="padding:4px 10px;border-radius:999px;border:1px solid ${t.border};color:${t.text};background:transparent;font-size:12px;cursor:pointer">Done</button>`;
-      }
-      return `<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:12px;background:${t.badgeOkBg};border:1px solid ${t.border};color:${t.text};font-size:12px;"><span>${esc(state.updateNote)}</span>${btn}</div>`;
-    }
-
-    function eqHtml(active) {
-      if (!active) return `<span style="font-size:12px;color:#fca5a5;">Muted</span>`;
-      return `<span style="display:inline-flex;align-items:flex-end;gap:2px;height:14px;width:16px;">
-        <span class="uc-eq" style="width:3px;background:#2dd4bf;border-radius:2px;animation-delay:0s"></span>
-        <span class="uc-eq" style="width:3px;background:#38bdf8;border-radius:2px;animation-delay:.18s"></span>
-        <span class="uc-eq" style="width:3px;background:#5eead4;border-radius:2px;animation-delay:.34s"></span>
-      </span>`;
-    }
-
-    function mirrorSurfaceHtml(t, isFs = false) {
-      const resLabel = state.nativeRes ? "1080×2400 · Native 1:1" : "960×540 · Scaled";
-      const audioLive = state.audioEnabled && !state.rxAudioMuted && !state.senderMuted && state.volume > 0;
-      const track = state.openedFile || state.tracks[state.trackIndex];
-      const ripple = state.lastTap ? `<div class="uc-ripple" style="position:absolute;left:${state.lastTap.x}%;top:${state.lastTap.y}%;width:28px;height:28px;border-radius:999px;border:2px solid #5eead4;background:rgba(94,234,212,.22);pointer-events:none"></div>` : "";
-      if (!state.connected) {
-        return `<div style="height:${isFs?'100%':'248px'};border-radius:18px;border:1px dashed ${t.border};background:${t.card};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;">
-          <div style="font-size:15px;font-weight:700;color:${t.text}">Disconnected</div>
-          <button onclick="reconnect()" style="padding:8px 18px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;font-size:12px;border:none;cursor:pointer">Reconnect Last</button>
-        </div>`;
-      }
-      return `
-        <div onclick="stageTap(event)" style="position:relative;height:${isFs?'100%':'248px'};border-radius:18px;overflow:hidden;border:1px solid ${t.border};background:linear-gradient(135deg,#1e1b4b 0%,#0f172a 55%,#0f766e 100%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:16px;cursor:crosshair;">
-          <div style="position:absolute;top:10px;left:10px;right:10px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;font-size:12px;">
-            <span style="padding:3px 10px;border-radius:999px;background:rgba(0,0,0,.68);color:#5eead4;font-family:monospace;">● LIVE · ${resLabel}</span>
-            <span style="padding:3px 10px;border-radius:999px;background:rgba(0,0,0,.68);color:#fff;font-family:monospace;display:inline-flex;align-items:center;gap:6px;">Vol ${state.senderMuted?0:state.volume}% · ${eqHtml(audioLive)}</span>
-          </div>
-
-          <div style="text-align:center;${state.nativeRes?'':'filter:blur(.7px)'};">
-            <div style="font-size:18px;font-weight:800;color:#fff;">Nothing A069 Screen</div>
-            <div style="margin-top:6px;padding:7px 14px;border-radius:12px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#fff;font-size:12px;">
-              ${state.mediaPlaying?'▶':'⏸'} <strong>${esc(track)}</strong> · ${state.mediaPlaying?'Playing':'Paused'}
-            </div>
-            <div style="margin-top:6px;width:180px;height:6px;border-radius:999px;background:rgba(255,255,255,.2);margin-inline:auto;overflow:hidden;">
-              <div style="width:${state.senderMuted?0:state.volume}%;height:100%;background:#2dd4bf;transition:width .15s;"></div>
-            </div>
-            ${state.lastTap?`<div style="margin-top:4px;font-size:12px;font-family:monospace;color:#5eead4">Tap (${state.lastTap.x}%, ${state.lastTap.y}%)</div>`:''}
-          </div>
-          ${ripple}
-
-          <div onclick="event.stopPropagation()" style="position:absolute;bottom:10px;left:50%;transform:translateX(-50%);padding:5px 8px;border-radius:999px;background:rgba(5,8,18,.88);border:1px solid rgba(255,255,255,.2);display:flex;align-items:center;gap:4px;font-size:12px;max-width:96%;overflow-x:auto;">
-            ${state.mediaCtrlEnabled ? `
-              <button onclick="media('prev')" style="padding:4px 7px;border-radius:999px;background:rgba(255,255,255,.14);color:#fff;border:none;cursor:pointer">⏮</button>
-              <button onclick="media('play_pause')" style="padding:4px 8px;border-radius:999px;background:#2dd4bf;color:#051414;font-weight:800;border:none;cursor:pointer">${state.mediaPlaying?'⏸':'▶'}</button>
-              <button onclick="media('next')" style="padding:4px 7px;border-radius:999px;background:rgba(255,255,255,.14);color:#fff;border:none;cursor:pointer">⏭</button>
-              <button onclick="media('vol_down')" style="padding:4px 7px;border-radius:999px;background:rgba(255,255,255,.14);color:#fff;border:none;cursor:pointer">🔉-</button>
-              <button onclick="media('vol_up')" style="padding:4px 7px;border-radius:999px;background:rgba(255,255,255,.14);color:#fff;border:none;cursor:pointer">🔊+</button>
-              <button onclick="media('mute')" style="padding:4px 7px;border-radius:999px;background:${state.senderMuted?'#dc2626':'rgba(255,255,255,.14)'};color:#fff;border:none;cursor:pointer">🔇</button>
-            ` : `<span style="padding:4px 8px;color:#94a3b8;white-space:nowrap">Ctrl off</span>`}
-            <button onclick="toggleRxAudio()" style="padding:4px 8px;border-radius:999px;background:rgba(255,255,255,.14);color:${state.rxAudioMuted?'#fca5a5':'#5eead4'};border:none;cursor:pointer;white-space:nowrap">${state.rxAudioMuted?'🔇 Rx':'🔊 Rx'}</button>
-            <button onclick="openFiles()" style="padding:4px 9px;border-radius:999px;background:#0d9488;color:#fff;font-weight:700;border:none;cursor:pointer;white-space:nowrap">📁 Files</button>
-            ${!isFs?`<button onclick="openFs()" style="padding:4px 9px;border-radius:999px;background:#4f46e5;color:#fff;font-weight:700;border:none;cursor:pointer;white-space:nowrap">Full</button>`:''}
-            <button onclick="disconnect()" style="padding:4px 8px;border-radius:999px;background:#dc2626;color:#fff;font-weight:700;border:none;cursor:pointer">End</button>
-          </div>
-        </div>`;
-    }
-
-    function renderWindows() {
+    function renderDesktop() {
       const t = THEMES[state.theme];
-      let body = "";
-      if (state.tab === "live") {
-        body = mirrorSurfaceHtml(t, false);
-      } else if (state.tab === "pair") {
-        body = `
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
-            <div style="background:${t.card};border:1px solid ${t.border};border-radius:16px;padding:14px;display:flex;gap:12px;align-items:center;">
-              ${qrSvg(96)}
-              <div style="min-width:0">
-                <div style="font-size:12px;color:${t.muted}">Scan from Android</div>
-                <div style="font-family:monospace;font-size:20px;font-weight:800;color:${t.highlight}">PVW8-TMVW</div>
-                <div style="font-size:12px;color:${t.muted}">Expires in ${state.qrSeconds}s</div>
-              </div>
+      if (state.tab === "watch") {
+        if (state.net === "cell") {
+          return `<section style="background:#18181b;color:#f8fafc;border-radius:22px;padding:18px;border:1px solid #f59e0b;min-height:360px;display:flex;flex-direction:column;justify-content:center;gap:12px;">
+            <div style="font-size:12px;font-family:monospace;color:#fbbf24;background:rgba(245,158,11,.15);padding:6px 10px;border-radius:8px;word-break:break-all">${watchUrl()}</div>
+            <div style="font-size:20px;font-weight:800;">Why 4G IP Fails Without Relay</div>
+            <p style="font-size:13px;color:#d4d4d8;line-height:1.5;"><code>10.111.184.144</code> is a <strong>mobile carrier CGNAT IP</strong> — mobile carriers block direct incoming links with <code>ERR_CONNECTION_ABORTED</code>. Notice the new <strong>v1.0.0</strong> app detects this and shows a yellow warning with two instant fixes:</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px;">
+              <button onclick="setNet('wifi')" style="padding:8px 14px;border-radius:999px;background:#0d9488;color:#fff;font-weight:700;border:none;cursor:pointer">Switch to Wi-Fi / Hotspot</button>
+              <button onclick="setNet('relay')" style="padding:8px 14px;border-radius:999px;background:#4f46e5;color:#fff;font-weight:700;border:none;cursor:pointer">Enable Free Global Relay</button>
             </div>
-            <div style="background:${t.card};border:1px solid ${t.border};border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:8px;">
-              <div style="font-weight:700;font-size:13px;color:${t.text}">Shareable Browser Link (No App!)</div>
-              <input readonly value="${esc(shareLink())}" style="width:100%;padding:7px 10px;border-radius:10px;border:1px solid ${t.border};background:${t.panel};color:${t.highlight};font-family:monospace;font-size:12px;" />
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button onclick="copyShare()" style="padding:7px 13px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;font-size:12px;border:none;cursor:pointer">Copy Share Link</button>
-                <button onclick="setTab('browser')" style="padding:7px 13px;border-radius:999px;border:1px solid ${t.border};background:transparent;color:${t.text};font-weight:600;font-size:12px;cursor:pointer">Open /cast Preview</button>
-              </div>
-            </div>
-          </div>`;
-      } else if (state.tab === "browser") {
-        body = `
-          <div style="background:radial-gradient(circle at 15% 15%, rgba(99,102,241,0.34), transparent 48%), #0d0b22;border:1px solid #4338ca;border-radius:18px;padding:16px;color:#f8fafc;display:flex;flex-direction:column;gap:10px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:12px;">
-              <span style="padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.12);font-family:monospace;color:#38bdf8;">Chrome · ${esc(shareLink())}</span>
-              <span style="color:#5eead4;font-weight:600;">No App Installed!</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:10px;">
-              <div style="width:38px;height:38px;border-radius:11px;overflow:hidden;flex-shrink:0">${castPulseSvg(38,"wb")}</div>
-              <div><div style="font-weight:800;font-size:15px;">UniversalCast Web Sender</div><div style="font-size:12px;color:#cbd5e1;">WebCrypto ECDSA P-256 + AES-256-GCM</div></div>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;">
-              <div style="background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.16);border-radius:10px;padding:8px;">Name: <strong>Friend's Laptop</strong></div>
-              <div style="background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.16);border-radius:10px;padding:8px;font-family:monospace;color:#5eead4;">Code: PVW8-TMVW</div>
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <button onclick="toggleWebCast()" style="padding:8px 16px;border-radius:10px;background:${state.webCasting?'#dc2626':'linear-gradient(135deg,#4f46e5,#0d9488)'};color:#fff;font-weight:700;font-size:12px;border:none;cursor:pointer">${state.webCasting?'Stop Browser Cast':'Share My Screen'}</button>
-              <span style="font-size:12px;color:#cbd5e1;">${state.webCasting?`LIVE casting 1920×1080 · Frame #${state.webFrame}`:'Ready — uses browser getDisplayMedia()'}</span>
-            </div>
-          </div>`;
-      } else if (state.tab === "dashboard") {
-        body = `
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;">
-            <div style="background:${t.card};border:1px solid ${t.border};border-radius:16px;padding:14px;">
-              <div style="font-weight:800;font-size:15px;color:${t.text}">Cast My Screen</div>
-              <div style="font-size:12px;color:${t.muted};margin:4px 0 10px">Share display + optional live PCM16 audio.</div>
-              <button onclick="setTab('live')" style="padding:7px 14px;border-radius:999px;background:${t.accent};color:#fff;font-size:12px;font-weight:700;border:none;cursor:pointer">Open Stage</button>
-            </div>
-            <div style="background:${t.card};border:1px solid ${t.border};border-radius:16px;padding:14px;">
-              <div style="font-weight:800;font-size:15px;color:${t.text}">Receive a Screen</div>
-              <div style="font-size:12px;color:${t.muted};margin:4px 0 10px">Show QR, invite code &amp; shareable /cast link.</div>
-              <button onclick="setTab('pair')" style="padding:7px 14px;border-radius:999px;border:1px solid ${t.border};background:transparent;color:${t.text};font-size:12px;font-weight:700;cursor:pointer">Share Link</button>
+          </section>`;
+        }
+        return `<section style="background:#000;color:#f8fafc;border-radius:22px;overflow:hidden;border:1px solid ${t.border};display:flex;flex-direction:column;min-height:360px;">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:9px 14px;background:rgba(18,16,44,.95);border-bottom:1px solid rgba(99,102,241,.4);font-size:12px;">
+            <div style="display:flex;align-items:center;gap:8px;"><span style="width:8px;height:8px;border-radius:50%;background:#2dd4bf;"></span><strong>UniversalCast · Live Display</strong><span style="color:#5eead4">${state.net==='relay'?'LIVE (Any Network)':'LIVE (Wi-Fi Fixed!)'}</span></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <a href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" style="padding:5px 10px;border-radius:999px;background:linear-gradient(135deg,#4f46e5,#0d9488);color:#fff;font-weight:700;text-decoration:none">Download PC (.exe)</a>
+              <a href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" style="padding:5px 10px;border-radius:999px;background:rgba(13,148,136,.3);border:1px solid #2dd4bf;color:#99f6e4;font-weight:700;text-decoration:none">Download Android (.apk)</a>
             </div>
           </div>
-          <div style="margin-top:10px;background:${t.card};border:1px solid ${t.border};border-radius:16px;padding:12px;display:flex;justify-content:space-between;align-items:center;">
-            <div>
-              <div style="font-weight:700;color:${t.text};font-size:13px">Nothing A069 · Ready</div>
-              <div style="font-size:12px;color:${t.muted}">Theme: ${esc(t.name)} — crisp readable contrast verified!</div>
-            </div>
-            <span style="padding:4px 10px;border-radius:999px;background:${t.badgeOkBg};color:${t.badgeOkFg};font-size:12px;font-weight:700">${state.hubEnabled?'HUB ON':'Direct LAN'}</span>
-          </div>`;
-      } else if (state.tab === "settings") {
-        body = `
-          <div style="background:${t.card};border:1px solid ${t.border};border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:9px;font-size:12px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;color:${t.text}"><strong>Public HTTPS Share URL (optional)</strong><span style="color:${t.muted}">For friends on other Wi-Fi</span></div>
-            <input value="${esc(state.publicUrl)}" onchange="state.publicUrl=this.value;render()" placeholder="https://your-tunnel.trycloudflare.com" style="width:100%;padding:7px 10px;border-radius:10px;border:1px solid ${t.border};background:${t.panel};color:${t.text};font-family:monospace;font-size:12px;" />
-            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding-top:6px;border-top:1px solid ${t.border};">
-              <div>
-                <div style="font-weight:700;color:${t.text}">App Updates (12s timeout + HTML fallback)</div>
-                <div style="color:${t.muted}">${state.testApi403?'Simulating API 403 rate-limit → redirect fallback':'Using GitHub Releases latest feed'}</div>
-              </div>
-              <button onclick="checkUpdate()" style="padding:6px 14px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">Check for Updates</button>
-            </div>
-            <div style="color:${t.muted};padding-top:4px;border-top:1px solid ${t.border}">Notice how every label stays razor sharp in <strong>Daylight Crisp</strong>, and <strong>Spatial Glass</strong> (indigo) vs <strong>Stage Focus</strong> (OLED black/teal) look completely different!</div>
-          </div>`;
-      } else {
-        body = `
-          <div style="background:${t.card};border:1px solid ${t.border};border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:6px;font-size:12px;">
-            <div style="display:flex;justify-content:space-between;color:${t.text}"><strong>Parallel Daily File Logs</strong><span style="font-family:monospace;color:${t.highlight}">universalcast-2026-12-26.log</span></div>
-            <div style="background:${t.panel};border:1px solid ${t.border};border-radius:10px;padding:8px;font-family:monospace;color:${t.text};max-height:150px;overflow-y:auto;">
-              ${state.logs.slice(-6).map(l=>`<div><span style="color:${t.highlight}">[${esc(l.cat)}]</span> ${esc(l.msg)}</div>`).join("")}
-            </div>
-          </div>`;
-      }
-
-      return `
-        <section style="background:${t.bg};color:${t.text};border-radius:22px;padding:16px;border:1px solid ${t.border};display:flex;flex-direction:column;gap:12px;min-height:360px;">
-          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;background:${t.chrome};border:1px solid ${t.border};border-radius:14px;padding:8px 12px;">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <div style="width:26px;height:26px;border-radius:7px;overflow:hidden">${castPulseSvg(26,"win")}</div>
-              <strong style="font-size:13px;color:${t.text}">UniversalCast · Windows</strong>
-              <span style="font-size:12px;color:${t.muted}">${esc(t.name)}</span>
-            </div>
-            <span style="padding:2px 9px;border-radius:999px;background:${t.badgeOkBg};color:${t.badgeOkFg};font-family:monospace;font-size:12px">● 10.62.173.64:48210</span>
+          <div style="flex:1;background:linear-gradient(135deg,#1e1b4b,#0f172a,#0f766e);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;text-align:center;">
+            <div style="font-size:12px;font-family:monospace;color:#99f6e4;background:rgba(0,0,0,.45);padding:4px 10px;border-radius:999px">${watchUrl()}</div>
+            <div style="font-size:22px;font-weight:800;">Nothing A069 Screen · LIVE</div>
+            <div style="font-size:12px;color:#e2e8f0">Zero app installed · Full Screen · Graceful TCP FIN (No ERR_CONNECTION_ABORTED!)</div>
           </div>
-          ${updateBannerHtml(t)}
-          <div style="flex:1">${body}</div>
+          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 14px;background:rgba(10,12,28,.96);border-top:1px solid rgba(99,102,241,.3);font-size:12px;color:#cbd5e1;">
+            <span>© 2026 <strong style="color:#fff">Pankaj (pankaj26-cmd)</strong> · UniversalCast · MIT</span>
+            <span style="color:#5eead4">GitHub · All Releases</span>
+          </div>
         </section>`;
-    }
-
-    function renderAndroid() {
-      const t = THEMES[state.theme];
-      const track = state.openedFile || state.tracks[state.trackIndex];
-      return `
-        <aside style="background:${t.bg};color:${t.text};border-radius:30px;padding:15px;border:1px solid ${t.border};max-width:360px;width:100%;margin:0 auto;display:flex;flex-direction:column;justify-content:space-between;gap:12px;min-height:360px;">
+      }
+      if (state.tab === "share") {
+        return `<section style="background:${t.bg};color:${t.text};border-radius:22px;padding:18px;border:1px solid ${t.border};display:flex;flex-direction:column;gap:12px;min-height:360px;">
+          <strong style="font-size:18px;">Share UniversalCast (PC EXE &amp; Mobile APK)</strong>
+          <p style="font-size:12px;color:${t.muted};">Forward directly over WhatsApp, Telegram, SMS, Email, or offline Quick Share / Bluetooth.</p>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;font-size:12px;">
+            <button onclick="toast('Shared BOTH PC .exe + Android .apk download links!')" style="padding:14px;border-radius:14px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer;text-align:left">Share Both Links<div style="font-weight:400;opacity:.9;margin-top:3px">PC EXE + Android APK</div></button>
+            <button onclick="toast('Shared Android .apk download link!')" style="padding:14px;border-radius:14px;background:${t.card};color:${t.text};border:1px solid ${t.border};font-weight:700;cursor:pointer;text-align:left">APK Link Only<div style="font-weight:400;color:${t.muted};margin-top:3px">Direct GitHub download</div></button>
+            <button onclick="toast('Shared Windows .exe download link!')" style="padding:14px;border-radius:14px;background:${t.card};color:${t.text};border:1px solid ${t.border};font-weight:700;cursor:pointer;text-align:left">EXE Link Only<div style="font-weight:400;color:${t.muted};margin-top:3px">Windows 10/11 portable</div></button>
+            <button onclick="toast('Sending installed UniversalCast-v1.0.0.apk offline via FileProvider!')" style="padding:14px;border-radius:14px;background:${t.card};color:${t.hl};border:1px solid ${t.hl};font-weight:700;cursor:pointer;text-align:left">Send APK File (Offline)<div style="font-weight:400;color:${t.muted};margin-top:3px">No internet required</div></button>
+          </div>
+          <div style="margin-top:auto;font-size:12px;color:${t.muted};border-top:1px solid ${t.border};padding-top:10px;">© 2026 Pankaj (pankaj26-cmd) · MIT License · ₹0 Cloud</div>
+        </section>`;
+      }
+      if (state.tab === "live") {
+        return `<section style="background:${t.bg};color:${t.text};border-radius:22px;padding:16px;border:1px solid ${t.border};display:flex;flex-direction:column;gap:10px;min-height:360px;">
           <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
-            <div style="display:flex;align-items:center;gap:7px;"><div style="width:24px;height:24px;border-radius:7px;overflow:hidden">${castPulseSvg(24,"and")}</div><strong>Nothing A069</strong></div>
-            <span style="color:${t.highlight};font-family:monospace">${esc(t.name)}</span>
+            <strong>Windows Receiver · ${t.name}</strong>
+            <span style="color:${t.hl};font-family:monospace">Vol ${state.muted?0:state.volume}% · Audio ON</span>
           </div>
-          ${state.tab === "pair" ? `
-            <div style="background:${t.card};border:1px solid ${t.border};border-radius:18px;padding:12px;text-align:center;display:flex;flex-direction:column;gap:8px;font-size:12px;">
-              <div style="font-weight:700;color:${t.text}">Share Link (WhatsApp / SMS)</div>
-              <div style="font-family:monospace;color:${t.highlight};word-break:break-all">${esc(shareLink())}</div>
-              <button onclick="showToast('Opened Android Share Sheet (WhatsApp / Telegram / SMS)')" style="padding:8px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">Share Link</button>
-            </div>` :
-          `<div style="background:${t.card};border:1px solid ${t.border};border-radius:18px;padding:14px;text-align:center;display:flex;flex-direction:column;gap:8px;font-size:12px;">
-            <div style="width:48px;height:48px;border-radius:14px;overflow:hidden;margin:0 auto">${castPulseSvg(48,"andm")}</div>
-            <div style="font-weight:800;font-size:15px;color:${t.text}">${state.connected?'Casting + Audio':'Paused'}</div>
-            <div style="padding:7px;border-radius:10px;background:${t.panel};border:1px solid ${t.border};color:${t.text}">${state.mediaPlaying?'▶':'⏸'} ${esc(track)}</div>
-            <div style="display:flex;justify-content:space-between;color:${t.muted}"><span>Phone Volume</span><strong style="color:${t.highlight}">${state.senderMuted?'MUTED':state.volume+'%'}</strong></div>
-            <div style="height:6px;border-radius:999px;background:${t.panel};overflow:hidden"><div style="width:${state.senderMuted?0:state.volume}%;height:100%;background:${t.highlight}"></div></div>
-            <div style="display:flex;justify-content:center;gap:6px;">
-              <button onclick="openFiles()" style="padding:6px 12px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">Browse Files</button>
+          <div style="flex:1;min-height:220px;border-radius:16px;background:linear-gradient(135deg,#1e1b4b,#0f172a,#0f766e);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#fff;">
+            <div style="font-size:20px;font-weight:800">Nothing A069 · 1080×2400 Native 1:1</div>
+            <div style="width:180px;height:6px;border-radius:999px;background:rgba(255,255,255,.2);overflow:hidden"><div style="width:${state.muted?0:state.volume}%;height:100%;background:#2dd4bf"></div></div>
+            <div style="display:flex;gap:6px;margin-top:6px;font-size:12px;">
+              <button onclick="state.playing=!state.playing;render()" style="padding:5px 10px;border-radius:999px;background:#2dd4bf;color:#052e16;font-weight:700;border:none;cursor:pointer">${state.playing?'⏸ Pause':'▶ Play'}</button>
+              <button onclick="state.volume=Math.max(0,state.volume-10);render()" style="padding:5px 10px;border-radius:999px;background:rgba(255,255,255,.16);color:#fff;border:none;cursor:pointer">🔉-</button>
+              <button onclick="state.muted=false;state.volume=Math.min(100,state.volume+10);render()" style="padding:5px 10px;border-radius:999px;background:rgba(255,255,255,.16);color:#fff;border:none;cursor:pointer">🔊+</button>
+              <button onclick="state.muted=!state.muted;render()" style="padding:5px 10px;border-radius:999px;background:${state.muted?'#dc2626':'rgba(255,255,255,.16)'};color:#fff;border:none;cursor:pointer">🔇</button>
+              <button onclick="openFiles()" style="padding:5px 11px;border-radius:999px;background:#0d9488;color:#fff;font-weight:700;border:none;cursor:pointer">📁 Files</button>
             </div>
-          </div>`}
-          <div style="background:${t.chrome};border:1px solid ${t.border};border-radius:999px;padding:7px;display:flex;justify-content:space-around;font-size:12px;color:${t.muted}">
-            <button onclick="setTab('dashboard')" style="background:none;border:none;color:${state.tab==='dashboard'?t.highlight:t.muted};font-weight:600;cursor:pointer">Home</button>
-            <button onclick="setTab('pair')" style="background:none;border:none;color:${state.tab==='pair'?t.highlight:t.muted};font-weight:600;cursor:pointer">Share</button>
-            <button onclick="setTab('live')" style="background:none;border:none;color:${state.tab==='live'?t.highlight:t.muted};font-weight:600;cursor:pointer">Live</button>
-            <button onclick="setTab('settings')" style="background:none;border:none;color:${state.tab==='settings'?t.highlight:t.muted};font-weight:600;cursor:pointer">Settings</button>
           </div>
-        </aside>`;
+        </section>`;
+      }
+      return `<section style="background:${t.bg};color:${t.text};border-radius:22px;padding:18px;border:1px solid ${t.border};display:flex;flex-direction:column;gap:10px;min-height:360px;font-size:12px;">
+        <strong style="font-size:17px;">Android All Files Access &amp; Relay Settings</strong>
+        <div style="background:${t.card};border:1px solid ${t.border};border-radius:14px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div>
+            <div style="font-weight:700;">MANAGE_EXTERNAL_STORAGE (All Files Access)</div>
+            <div style="color:${state.allFilesGranted?'#16a34a':'#f59e0b'}">${state.allFilesGranted?'✓ Granted — Download/Movies/Documents all visible!':'⚠ Not granted — Android hides folder files (0 items)'}</div>
+          </div>
+          <button onclick="state.allFilesGranted=!state.allFilesGranted;render()" style="padding:6px 12px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">${state.allFilesGranted?'Revoke Demo':'Grant'}</button>
+        </div>
+        <div style="background:${t.card};border:1px solid ${t.border};border-radius:14px;padding:12px;">
+          <div style="font-weight:700;margin-bottom:4px;">Public Share / Relay URL (for Any Network)</div>
+          <div style="font-family:monospace;color:${t.hl};background:${t.panel};padding:8px;border-radius:8px;">${state.net==='relay'?'https://your-relay.up.railway.app':'(blank — same Wi-Fi mode)'}</div>
+        </div>
+        <button onclick="openFiles()" style="align-self:flex-start;padding:8px 16px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">Open Sender Files Browser</button>
+      </section>`;
     }
 
-    function renderFilesModal() {
+    function renderPhone() {
+      const t = THEMES[state.theme];
+      return `<aside style="background:${t.bg};color:${t.text};border-radius:30px;padding:15px;border:1px solid ${t.border};max-width:360px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:10px;min-height:360px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+          <div style="display:flex;align-items:center;gap:7px;"><div style="width:24px;height:24px;border-radius:7px;overflow:hidden">${castPulseSvg(24,"ph")}</div><strong>Nothing A069</strong></div>
+          <span style="font-family:monospace;color:${state.net==='cell'?'#f59e0b':t.hl}">${state.net==='relay'?'● Relay':state.net==='wifi'?'● Wi-Fi':'● 4G+'}</span>
+        </div>
+        <div style="background:${t.card};border:1px solid ${t.border};border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:7px;font-size:12px;">
+          <strong>Cast to Any Display Browser</strong>
+          <div style="font-family:monospace;font-size:12px;color:${t.hl};word-break:break-all;background:${t.panel};padding:7px;border-radius:8px;">${watchUrl()}</div>
+          ${state.net==='cell'?`<div style="color:#f59e0b;font-size:12px;">⚠ On Mobile Data (4G/5G carrier IP). Turn ON Wi-Fi/Hotspot or set Relay URL in Settings!</div>`:''}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button onclick="toast('Copied: ' + watchUrl())" style="padding:6px 10px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">Copy Link</button>
+            <button onclick="toast('Opened http://127.0.0.1:48210/watch (OK!)')" style="padding:6px 10px;border-radius:999px;border:1px solid ${t.border};background:transparent;color:${t.text};cursor:pointer">Test Local</button>
+          </div>
+        </div>
+        <div style="background:${t.card};border:1px solid ${t.border};border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:7px;font-size:12px;margin-top:auto;">
+          <strong>Share App (PC EXE &amp; APK)</strong>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button onclick="toast('Shared BOTH links!')" style="padding:5px 9px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">Both</button>
+            <button onclick="toast('Shared APK link!')" style="padding:5px 9px;border-radius:999px;border:1px solid ${t.border};background:transparent;color:${t.text};cursor:pointer">APK</button>
+            <button onclick="toast('Shared EXE link!')" style="padding:5px 9px;border-radius:999px;border:1px solid ${t.border};background:transparent;color:${t.text};cursor:pointer">EXE</button>
+            <button onclick="toast('Sending installed APK offline!')" style="padding:5px 9px;border-radius:999px;border:1px solid ${t.hl};background:transparent;color:${t.hl};cursor:pointer">Send File</button>
+          </div>
+        </div>
+      </aside>`;
+    }
+
+    function renderFiles() {
       const ov = document.getElementById("filesModal");
       if (ov.classList.contains("hidden")) return;
       const t = THEMES[state.theme];
-      const card = document.getElementById("filesModalCard");
-      card.style.background = t.card; card.style.borderColor = t.highlight; card.style.color = t.text;
-      if (!state.filesEnabled) {
+      const card = document.getElementById("filesCard");
+      card.style.background = t.card; card.style.borderColor = t.hl; card.style.color = t.text;
+      if (!state.allFilesGranted) {
         card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>Sender Device Files</strong><button onclick="closeFiles()" style="padding:4px 10px;border-radius:999px;background:#dc2626;color:#fff;border:none;cursor:pointer;font-size:12px">Close</button></div>
-          <div style="font-size:12px;color:${t.muted};padding:12px 0">Remote file access is disabled on sender. Toggle <strong>Sender File Access</strong> ON in Settings to browse &amp; play files.</div>`;
+          <div style="font-size:12px;color:#f59e0b;padding:8px 0">Android hid files in this folder (0 visible). Open UniversalCast Settings on phone and tap <strong>Grant</strong> (All Files Access).</div>
+          <button onclick="state.allFilesGranted=true;renderFiles()" style="padding:7px 14px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer;font-size:12px">Simulate Grant Access</button>`;
         return;
       }
-      const list = MOCK_FS[state.filePath] || MOCK_FS[""];
-      card.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-          <strong>📁 Sender Device Files</strong>
-          <div style="display:flex;gap:6px;font-size:12px;">
-            <button onclick="browseDir('')" style="padding:4px 10px;border-radius:8px;border:1px solid ${t.border};background:${t.panel};color:${t.text};cursor:pointer">Home</button>
-            <button onclick="closeFiles()" style="padding:4px 10px;border-radius:8px;background:#dc2626;color:#fff;border:none;cursor:pointer">Close</button>
-          </div>
-        </div>
-        <div style="font-size:12px;font-family:monospace;color:${t.highlight}">${state.filePath || '/ (Sender Folders)'}</div>
-        <div style="display:flex;flex-direction:column;gap:6px;max-height:280px;overflow-y:auto;">
-          ${list.map(it => `
-            <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:10px;background:${t.panel};border:1px solid ${t.border};font-size:12px;">
-              <div><div style="font-weight:700;color:${t.text}">${it.dir?'📁':'📄'} ${esc(it.name)}</div><div style="color:${t.muted}">${it.size}</div></div>
-              <button onclick="${it.dir?`browseDir('${it.path}')`:`playFile('${esc(it.name)}')`}" style="padding:5px 12px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">${it.dir?'Open':'Play'}</button>
-            </div>`).join("")}
+      card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>📁 /Download/Campus.Diaries (3 items)</strong><button onclick="closeFiles()" style="padding:4px 10px;border-radius:999px;background:#dc2626;color:#fff;border:none;cursor:pointer;font-size:12px">Close</button></div>
+        ${state.dlName?`<div style="font-size:12px;color:${t.hl};font-family:monospace">Downloading ${state.dlName}... ${state.dlPct}% → Downloads/UniversalCast/</div>`:''}
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          ${state.files.map(f=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:10px;background:${t.panel};border:1px solid ${t.border};font-size:12px;">
+            <div><strong>📄 ${f.name}</strong><div style="color:${t.muted}">${f.size}</div></div>
+            <div style="display:flex;gap:6px;">
+              <button onclick="startDl('${f.name}')" style="padding:5px 10px;border-radius:999px;border:1px solid ${t.border};background:transparent;color:${t.text};cursor:pointer">Save</button>
+              <button onclick="toast('Playing ${f.name} on sender!')" style="padding:5px 11px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">Play</button>
+            </div>
+          </div>`).join("")}
         </div>`;
     }
 
-    function render() {
-      document.querySelectorAll(".tab-btn").forEach(b => {
-        const a = b.dataset.tab === state.tab;
-        b.style.background = a ? "var(--primary)" : "transparent";
-        b.style.color = a ? "var(--primary-foreground)" : "var(--foreground)";
-        b.style.borderColor = a ? "var(--primary)" : "var(--border)";
-      });
-      document.querySelectorAll(".theme-btn").forEach(b => {
-        const a = b.dataset.theme === state.theme;
-        b.style.background = a ? "var(--content)" : "transparent";
-        b.style.borderColor = a ? "var(--primary)" : "var(--border)";
-      });
-      document.getElementById("simulatorStage").innerHTML = renderWindows() + renderAndroid();
-      const fs = document.getElementById("fullscreenOverlay");
-      if (!fs.classList.contains("hidden")) {
-        document.getElementById("fsResBadge").textContent = state.nativeRes ? "1080×2400 · Native 1:1" : "960×540 · Scaled";
-        document.getElementById("fsCanvas").innerHTML = mirrorSurfaceHtml(THEMES[state.theme], true);
-      }
-      renderFilesModal();
-    }
-
-    window.setTab = (tab) => { state.tab = tab; render(); };
-    window.media = (a) => {
-      if (!state.mediaCtrlEnabled) return;
-      if (a === "play_pause") state.mediaPlaying = !state.mediaPlaying;
-      else if (a === "next") { state.openedFile = ""; state.trackIndex = (state.trackIndex + 1) % state.tracks.length; }
-      else if (a === "prev") { state.openedFile = ""; state.trackIndex = (state.trackIndex - 1 + state.tracks.length) % state.tracks.length; }
-      else if (a === "vol_up") { state.senderMuted = false; state.volume = Math.min(100, state.volume + 10); }
-      else if (a === "vol_down") { state.volume = Math.max(0, state.volume - 10); }
-      else if (a === "mute") state.senderMuted = !state.senderMuted;
-      addLog("Media", `Action=${a} vol=${state.volume}% muted=${state.senderMuted}`);
-      render();
+    let dlT = null;
+    window.startDl = (n) => {
+      clearInterval(dlT); state.dlName = n; state.dlPct = 0; renderFiles();
+      dlT = setInterval(()=>{ state.dlPct = Math.min(100, state.dlPct+20); renderFiles(); if(state.dlPct>=100){ clearInterval(dlT); toast('Saved to Downloads/UniversalCast/'+n); } }, 180);
     };
-    window.toggleRxAudio = () => { state.rxAudioMuted = !state.rxAudioMuted; showToast(state.rxAudioMuted?"Receiver audio muted":"Receiver audio ON"); render(); };
-    window.openFiles = () => { document.getElementById("filesModal").classList.remove("hidden"); document.getElementById("filesModal").classList.add("flex"); renderFilesModal(); };
+    window.openFiles = () => { document.getElementById("filesModal").classList.remove("hidden"); document.getElementById("filesModal").classList.add("flex"); renderFiles(); };
     window.closeFiles = () => { document.getElementById("filesModal").classList.add("hidden"); document.getElementById("filesModal").classList.remove("flex"); };
-    window.browseDir = (p) => { state.filePath = p; renderFilesModal(); };
-    window.playFile = (name) => { state.openedFile = name; state.mediaPlaying = true; addLog("RemoteFiles", `Opened ${name} on sender`); closeFiles(); showToast(`Playing ${name} on sender device!`); render(); };
-    window.copyShare = () => { try { navigator.clipboard?.writeText(shareLink()); } catch {} showToast("Copied: " + shareLink()); addLog("WebCast", "Copied shareable /cast link"); };
-    window.toggleWebCast = () => { state.webCasting = !state.webCasting; addLog("WebCast", state.webCasting?"Browser started WebCrypto screen cast":"Browser stopped cast"); render(); };
-    window.stageTap = (ev) => { const r = ev.currentTarget.getBoundingClientRect(); state.lastTap = { x: Math.round(((ev.clientX-r.left)/r.width)*100), y: Math.round(((ev.clientY-r.top)/r.height)*100) }; render(); setTimeout(()=>{state.lastTap=null;render();},800); };
-    window.openFs = () => { const f = document.getElementById("fullscreenOverlay"); f.classList.remove("hidden"); f.classList.add("flex"); render(); };
-    window.closeFs = () => { const f = document.getElementById("fullscreenOverlay"); f.classList.add("hidden"); f.classList.remove("flex"); };
-    window.disconnect = () => { state.connected = false; render(); };
-    window.reconnect = () => { state.connected = true; render(); };
+    window.setNet = (n) => { state.net = n; render(); };
 
-    let updTimer = null;
-    window.checkUpdate = () => {
-      state.updateState = "available";
-      state.updateNote = state.testApi403
-        ? "API 403 rate-limited → HTML redirect fallback found v0.7.0! Strict in-app install ready."
-        : "Update v0.7.0 available (installed: v0.6.0). Strict in-app install ready.";
-      addLog("Updates", state.updateNote);
-      render();
-    };
-    window.startDownload = () => {
-      clearInterval(updTimer); state.updateState = "downloading"; state.updatePct = 0; state.updateNote = "Downloading v0.7.0 in-app... 0%"; render();
-      updTimer = setInterval(() => {
-        state.updatePct = Math.min(100, state.updatePct + 15);
-        state.updateNote = `Downloading v0.7.0 in-app... ${state.updatePct}%`;
-        if (state.updatePct >= 100) { clearInterval(updTimer); state.updateState = "installed"; state.updateNote = "v0.7.0 verified & ready to relaunch (zero browser redirect)."; }
-        render();
-      }, 150);
-    };
-    window.resetUpdate = () => { clearInterval(updTimer); state.updateState = "idle"; render(); };
-
-    let splashT = null;
-    function playSplash() {
-      const ov = document.getElementById("splashOverlay"), bar = document.getElementById("splashBar");
-      clearInterval(splashT); ov.style.display = "flex"; ov.style.opacity = "1"; bar.style.width = "0%";
-      let ms = 0;
-      splashT = setInterval(() => {
-        ms += 100; bar.style.width = Math.min(100, Math.round(ms/20)) + "%";
-        if (ms >= 2100) { clearInterval(splashT); ov.style.opacity = "0"; setTimeout(()=>ov.style.display="none",400); }
-      }, 100);
+    function render() {
+      document.querySelectorAll(".tab-btn").forEach(b=>{ const a=b.dataset.tab===state.tab; b.style.background=a?"var(--primary)":"transparent"; b.style.color=a?"var(--primary-foreground)":"var(--foreground)"; b.style.borderColor=a?"var(--primary)":"var(--border)"; });
+      document.querySelectorAll(".theme-btn").forEach(b=>{ const a=b.dataset.theme===state.theme; b.style.background=a?"var(--content)":"transparent"; b.style.borderColor=a?"var(--primary)":"var(--border)"; });
+      document.querySelectorAll(".net-btn").forEach(b=>{ const a=b.dataset.net===state.net; b.style.background=a?"var(--primary)":"transparent"; b.style.color=a?"var(--primary-foreground)":"var(--foreground)"; b.style.borderColor=a?"var(--primary)":"var(--border)"; });
+      document.getElementById("stage").innerHTML = renderDesktop() + renderPhone();
+      renderFiles();
     }
 
-    document.getElementById("headerLogo").innerHTML = castPulseSvg(40,"hdr");
-    document.getElementById("splashLogo").innerHTML = castPulseSvg(96,"spl");
-    document.querySelectorAll(".tab-btn").forEach(b => b.onclick = () => setTab(b.dataset.tab));
-    document.querySelectorAll(".theme-btn").forEach(b => b.onclick = () => { state.theme = b.dataset.theme; addLog("Theme", `Switched to ${THEMES[state.theme].name}`); render(); });
-    document.getElementById("chkAudio").onchange = e => { state.audioEnabled = e.target.checked; render(); };
-    document.getElementById("chkMediaCtrl").onchange = e => { state.mediaCtrlEnabled = e.target.checked; render(); };
-    document.getElementById("chkFiles").onchange = e => { state.filesEnabled = e.target.checked; render(); };
-    document.getElementById("chkNativeRes").onchange = e => { state.nativeRes = e.target.checked; render(); };
-    document.getElementById("chkHub").onchange = e => { state.hubEnabled = e.target.checked; render(); };
-    document.getElementById("chkApi403").onchange = e => { state.testApi403 = e.target.checked; };
+    function playSplash() {
+      const s = document.getElementById("splash"); s.style.display="flex"; s.style.opacity="1";
+      setTimeout(()=>{ s.style.opacity="0"; setTimeout(()=>s.style.display="none",420); }, 1800);
+    }
+
+    document.getElementById("hdrLogo").innerHTML = castPulseSvg(40,"h");
+    document.getElementById("splLogo").innerHTML = castPulseSvg(96,"s");
+    document.querySelectorAll(".tab-btn").forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;render();});
+    document.querySelectorAll(".theme-btn").forEach(b=>b.onclick=()=>{state.theme=b.dataset.theme;render();});
+    document.querySelectorAll(".net-btn").forEach(b=>b.onclick=()=>{state.net=b.dataset.net;render();});
     document.getElementById("btnReplaySplash").onclick = playSplash;
-    document.getElementById("btnSkipSplash").onclick = () => { clearInterval(splashT); document.getElementById("splashOverlay").style.display = "none"; };
-    document.getElementById("btnTriggerUpdate").onclick = checkUpdate;
-    document.getElementById("btnExitFs").onclick = closeFs;
-    document.addEventListener("keydown", e => { if (e.key === "Escape") { closeFs(); closeFiles(); } });
-
-    setInterval(() => {
-      state.qrSeconds = state.qrSeconds > 1 ? state.qrSeconds - 1 : 120;
-      if (state.webCasting) state.webFrame++;
-      if (state.tab === "pair" || (state.tab === "browser" && state.webCasting)) render();
-    }, 1000);
-
+    document.getElementById("btnOpenFiles").onclick = openFiles;
+    document.getElementById("btnSkipSplash").onclick = ()=>{ document.getElementById("splash").style.display="none"; };
     render();
     playSplash();
   </script>

@@ -192,15 +192,26 @@ public sealed class LocalSignalingServer : IAsyncDisposable
                 return;
             }
 
+            if (string.IsNullOrEmpty(wsKey) && reqPath.StartsWith("/favicon.ico", StringComparison.OrdinalIgnoreCase))
+            {
+                var emptyHdr = Encoding.ASCII.GetBytes("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(emptyHdr, token).ConfigureAwait(false);
+                await stream.FlushAsync(token).ConfigureAwait(false);
+                try { client.Client.Shutdown(SocketShutdown.Send); } catch { }
+                return;
+            }
+
             // Serve zero-install shareable Browser Cast web app at GET / or GET /cast
             if (string.IsNullOrEmpty(wsKey) && (reqPath == "/" || reqPath.StartsWith("/cast", StringComparison.OrdinalIgnoreCase)))
             {
                 var bodyBytes = Encoding.UTF8.GetBytes(BrowserCastPage.Html);
                 var header = Encoding.ASCII.GetBytes(
-                    $"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {bodyBytes.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+                    $"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {bodyBytes.Length}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
                 await stream.WriteAsync(header, token).ConfigureAwait(false);
                 await stream.WriteAsync(bodyBytes, token).ConfigureAwait(false);
                 await stream.FlushAsync(token).ConfigureAwait(false);
+                try { client.Client.Shutdown(SocketShutdown.Send); } catch { }
+                await Task.Delay(50, token).ConfigureAwait(false);
                 return;
             }
 
@@ -864,7 +875,7 @@ public sealed class LocalSignalingServer : IAsyncDisposable
                     return (false, null, "");
 
                 var reqPath = parts[1];
-                if (reqPath == "/" || reqPath.StartsWith("/cast", StringComparison.OrdinalIgnoreCase))
+                if (reqPath == "/" || reqPath.StartsWith("/cast", StringComparison.OrdinalIgnoreCase) || reqPath.StartsWith("/favicon.ico", StringComparison.OrdinalIgnoreCase))
                     return (true, null, reqPath);
 
                 if (!reqPath.StartsWith(PathPrefix, StringComparison.OrdinalIgnoreCase))
