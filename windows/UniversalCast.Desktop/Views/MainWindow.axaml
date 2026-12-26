@@ -309,12 +309,14 @@
                                                 </Grid>
                                             </Border>
                                             <WrapPanel Orientation="Horizontal">
-                                                <Button Content="⏮" ToolTip.Tip="Previous track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="9,4" Margin="0,0,5,5" />
-                                                <Button Content="⏯" ToolTip.Tip="Play / Pause" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" Margin="0,0,5,5" />
-                                                <Button Content="⏭" ToolTip.Tip="Next track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="9,4" Margin="0,0,5,5" />
-                                                <Button Content="🔉 -" ToolTip.Tip="Sender Volume Down" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="9,4" Margin="0,0,5,5" />
-                                                <Button Content="🔊 +" ToolTip.Tip="Sender Volume Up" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="9,4" Margin="0,0,5,5" />
-                                                <Button Content="🔇" ToolTip.Tip="Sender Mute" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="⏮" ToolTip.Tip="Previous track (Shift+← / J)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="⏪" ToolTip.Tip="Seek Backward 10s (←)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="seek_back" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="⏯" ToolTip.Tip="Play / Pause (Space / K)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" Margin="0,0,5,5" />
+                                                <Button Content="⏩" ToolTip.Tip="Seek Forward 10s (→)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="seek_forward" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="⏭" ToolTip.Tip="Next track (Shift+→ / L)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="🔉 -" ToolTip.Tip="Sender Volume Down (↓)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="🔊 +" ToolTip.Tip="Sender Volume Up (↑)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="🔇" ToolTip.Tip="Sender Mute (M)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="9,4" Margin="0,0,5,5" />
                                                 <Button Content="🎤 Sender Mic" ToolTip.Tip="Mute/Unmute Sender Mic" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mic_toggle" Padding="9,4" Margin="0,0,5,5" />
                                                 <Button Content="{Binding TalkMicButtonText}" ToolTip.Tip="Two-way voice mic talkback" Command="{Binding ToggleTalkMicCommand}" Padding="9,4" Margin="0,0,5,5" />
                                                 <Button Content="{Binding ChatButtonText}" Command="{Binding ToggleChatCommand}" Padding="9,4" Margin="0,0,5,5" />

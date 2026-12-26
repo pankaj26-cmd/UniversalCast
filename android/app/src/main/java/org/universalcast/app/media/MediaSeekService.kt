@@ -24,23 +24,74 @@ class MediaSeekService : NotificationListenerService() {
             return flat.contains(cn, ignoreCase = true)
         }
 
+        private fun getActiveController(context: Context): MediaController? {
+            if (!isEnabled(context)) return null
+            return try {
+                val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+                    ?: return null
+                val sessions = msm.getActiveSessions(ComponentName(context, MediaSeekService::class.java))
+                if (sessions.isEmpty()) return null
+                // Prefer actively PLAYING session; otherwise pick first session with a PlaybackState
+                sessions.firstOrNull {
+                    it.playbackState?.state == PlaybackState.STATE_PLAYING
+                } ?: sessions.firstOrNull {
+                    it.playbackState?.state == PlaybackState.STATE_PAUSED ||
+                        it.playbackState?.state == PlaybackState.STATE_BUFFERING
+                } ?: sessions.firstOrNull { it.playbackState != null } ?: sessions.first()
+            } catch (_: SecurityException) {
+                null
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        /**
+         * Controls the active MediaSession directly (works in YouTube, VLC, MX Player, Gallery/Photos, Spotify, Chrome).
+         * Returns true if a live session handled the action.
+         */
+        fun controlMedia(context: Context, action: String): Boolean {
+            return when (action.lowercase()) {
+                "seek_back", "rewind" -> seekBy(context, -10_000L)
+                "seek_forward", "fast_forward" -> seekBy(context, 10_000L)
+                "play_pause" -> {
+                    val controller = getActiveController(context) ?: return false
+                    try {
+                        val state = controller.playbackState?.state
+                        if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) {
+                            controller.transportControls.pause()
+                        } else {
+                            controller.transportControls.play()
+                        }
+                        true
+                    } catch (_: Exception) { false }
+                }
+                "play" -> {
+                    val controller = getActiveController(context) ?: return false
+                    try { controller.transportControls.play(); true } catch (_: Exception) { false }
+                }
+                "pause" -> {
+                    val controller = getActiveController(context) ?: return false
+                    try { controller.transportControls.pause(); true } catch (_: Exception) { false }
+                }
+                "next" -> {
+                    val controller = getActiveController(context) ?: return false
+                    try { controller.transportControls.skipToNext(); true } catch (_: Exception) { false }
+                }
+                "prev", "previous" -> {
+                    val controller = getActiveController(context) ?: return false
+                    try { controller.transportControls.skipToPrevious(); true } catch (_: Exception) { false }
+                }
+                else -> false
+            }
+        }
+
         /**
          * Seeks the currently playing or most recent active MediaSession by deltaMs (e.g. +10_000L / -10_000L).
          * Returns true if a live session handled seekTo().
          */
         fun seekBy(context: Context, deltaMs: Long): Boolean {
-            if (!isEnabled(context)) return false
+            val controller = getActiveController(context) ?: return false
             return try {
-                val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
-                    ?: return false
-                val sessions = msm.getActiveSessions(ComponentName(context, MediaSeekService::class.java))
-                if (sessions.isEmpty()) return false
-
-                // Prefer actively PLAYING session; otherwise pick first session with a PlaybackState
-                val controller: MediaController = sessions.firstOrNull {
-                    it.playbackState?.state == PlaybackState.STATE_PLAYING
-                } ?: sessions.firstOrNull { it.playbackState != null } ?: sessions.first()
-
                 val pb = controller.playbackState ?: return false
                 var currentPos = pb.position
                 if (pb.state == PlaybackState.STATE_PLAYING && pb.lastPositionUpdateTime > 0L) {

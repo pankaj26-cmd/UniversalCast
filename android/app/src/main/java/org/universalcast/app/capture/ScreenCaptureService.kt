@@ -183,18 +183,18 @@ class ScreenCaptureService : Service() {
             handler
         )
 
-        if (browserFast) {
-            heartbeatRunning = true
-            Thread({
-                while (heartbeatRunning) {
-                    try { Thread.sleep(1200L) } catch (_: Exception) { break }
-                    val b = lastJpegBytes
-                    if (heartbeatRunning && b != null && (System.currentTimeMillis() - lastFrameMs) >= 1000L) {
-                        frameListener?.invoke(b, lastWidth, lastHeight)
-                    }
+        heartbeatRunning = true
+        val hbInterval = if (browserFast) 1200L else 2500L
+        val hbIdleThreshold = if (browserFast) 1000L else 2200L
+        Thread({
+            while (heartbeatRunning) {
+                try { Thread.sleep(hbInterval) } catch (_: Exception) { break }
+                val b = lastJpegBytes
+                if (heartbeatRunning && b != null && (System.currentTimeMillis() - lastFrameMs) >= hbIdleThreshold) {
+                    frameListener?.invoke(b, lastWidth, lastHeight)
                 }
-            }, "uc-mp-hb").apply { isDaemon = true; start() }
-        }
+            }
+        }, "uc-mp-hb").apply { isDaemon = true; start() }
 
         if (captureAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startAudioPlaybackCapture(proj)
@@ -237,16 +237,18 @@ class ScreenCaptureService : Service() {
                 val buf = ByteArray(3200) // ~100 ms @ 16 kHz PCM16 mono
                 while (audioRunning.get()) {
                     val read = try { rec.read(buf, 0, buf.size) } catch (_: Exception) { -1 }
-                    if (read > 0 && !isMicMuted) {
+                    if (read > 0) {
                         audioListener?.invoke(buf.copyOf(read), sampleRate, 1)
                     } else if (read < 0) {
                         break
                     }
                 }
             }, "uc-audio-cap").apply { isDaemon = true; start() }
+            onStatusChanged?.invoke("Phone audio capture ACTIVE (system/media audio)")
         } catch (_: SecurityException) {
-            // RECORD_AUDIO not granted — continue with video-only gracefully
-        } catch (_: Exception) {
+            onCaptureError?.invoke("Phone audio needs Microphone permission — grant it and restart cast.")
+        } catch (e: Exception) {
+            onCaptureError?.invoke("Phone audio capture unavailable: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 

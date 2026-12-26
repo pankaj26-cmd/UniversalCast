@@ -128,10 +128,18 @@ class MainActivity : ComponentActivity() {
 
         fun dispatchAndroidMediaKey(action: String) {
             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            when (action.lowercase()) {
+            val act = action.lowercase()
+            when (act) {
                 "play_pause", "play", "pause" -> {
-                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
-                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+                    if (!org.universalcast.app.media.MediaSeekService.controlMedia(this@MainActivity, act)) {
+                        val key = when (act) {
+                            "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+                            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                            else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                        }
+                        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+                    }
                 }
                 "seek_back", "rewind" -> {
                     val didSeek = org.universalcast.app.media.MediaSeekService.seekBy(this@MainActivity, -10_000L)
@@ -139,7 +147,11 @@ class MainActivity : ComponentActivity() {
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND))
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_REWIND))
                         if (!org.universalcast.app.media.MediaSeekService.isEnabled(this@MainActivity)) {
-                            runOnUiThread { onRelayStatus?.invoke("For ±10s seek in YouTube/VLC, tap 'Enable Media Seek' in Settings.") }
+                            val hint = "For ±10s seek in YouTube/VLC/Gallery, tap 'Enable Media Seek' in Settings."
+                            runOnUiThread {
+                                onRelayStatus?.invoke(hint)
+                                android.widget.Toast.makeText(this@MainActivity, hint, android.widget.Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 }
@@ -149,24 +161,32 @@ class MainActivity : ComponentActivity() {
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD))
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD))
                         if (!org.universalcast.app.media.MediaSeekService.isEnabled(this@MainActivity)) {
-                            runOnUiThread { onRelayStatus?.invoke("For ±10s seek in YouTube/VLC, tap 'Enable Media Seek' in Settings.") }
+                            val hint = "For ±10s seek in YouTube/VLC/Gallery, tap 'Enable Media Seek' in Settings."
+                            runOnUiThread {
+                                onRelayStatus?.invoke(hint)
+                                android.widget.Toast.makeText(this@MainActivity, hint, android.widget.Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 }
                 "next" -> {
-                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT))
-                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_NEXT))
+                    if (!org.universalcast.app.media.MediaSeekService.controlMedia(this@MainActivity, act)) {
+                        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT))
+                        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_NEXT))
+                    }
                 }
                 "prev", "previous" -> {
-                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
-                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+                    if (!org.universalcast.app.media.MediaSeekService.controlMedia(this@MainActivity, act)) {
+                        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+                        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+                    }
                 }
                 "vol_up" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
                 "vol_down" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
                 "mute" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
                 else -> return
             }
-            fileLogger.info("Media", "Dispatched media/volume action: $action")
+            fileLogger.info("Media", "Dispatched media/volume action: $act")
         }
 
         // Single-use QR token & invitation code state on receiver side
@@ -349,18 +369,43 @@ class MainActivity : ComponentActivity() {
             }
 
             var isSenderMicMuted by remember { mutableStateOf(false) }
+            val stopTalkMicActionRef = remember { java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null) }
+            var pendingMicForCastAudio by remember { mutableStateOf(false) }
+            fun handleRemoteMediaAction(action: String) {
+                if (!settingsRepo.load().allowRemoteMediaControl) {
+                    val msg = "Blocked '$action' — turn ON 'Allow Media Play/Pause & Volume' in Settings."
+                    fileLogger.warn("Security", msg)
+                    runOnUiThread {
+                        statusMessage = msg
+                        android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    return
+                }
+                when (action.lowercase()) {
+                    "mic_mute" -> runOnUiThread { isSenderMicMuted = true; ScreenCaptureService.isMicMuted = true; if (isTalkMicOn) { stopTalkMicActionRef.get()?.invoke(); isTalkMicOn = false }; statusMessage = "Sender mic muted by receiver" }
+                    "mic_unmute" -> runOnUiThread { isSenderMicMuted = false; ScreenCaptureService.isMicMuted = false; statusMessage = "Sender mic unmuted by receiver" }
+                    "mic_toggle" -> runOnUiThread {
+                        val next = !isSenderMicMuted
+                        isSenderMicMuted = next
+                        ScreenCaptureService.isMicMuted = next
+                        if (next && isTalkMicOn) { stopTalkMicActionRef.get()?.invoke(); isTalkMicOn = false }
+                        statusMessage = if (next) "Sender mic muted by receiver" else "Sender mic unmuted by receiver"
+                    }
+                    else -> runOnUiThread { dispatchAndroidMediaKey(action) }
+                }
+            }
             LaunchedEffect(Unit) {
                 onRelayStatus = { statusMessage = it }
                 onRelayVoice = { pcm ->
-                    if (settings.allowMutualComm && !isRxAudioMuted) {
+                    if (settingsRepo.load().allowMutualComm && !isRxAudioMuted) {
                         audioPlayer.playPcm16(pcm, VoiceMicHelper.SAMPLE_RATE, VoiceMicHelper.CHANNELS)
                     }
                 }
                 onRelayChat = { from, _, text, _, self ->
-                    if (settings.allowMutualComm || self) pushChat(from, text, self)
+                    if (settingsRepo.load().allowMutualComm || self) pushChat(from, text, self)
                 }
                 onRelayVoiceNote = { from, b64, dur, sr, self ->
-                    if (settings.allowMutualComm || self) pushChat(from, "", self, b64, dur, sr)
+                    if (settingsRepo.load().allowMutualComm || self) pushChat(from, "", self, b64, dur, sr)
                 }
                 onRelayViewers = { count -> relayViewerCount = count }
             }
@@ -605,10 +650,18 @@ class MainActivity : ComponentActivity() {
                     onError = { err -> runOnUiThread { isTalkMicOn = false; isRecordingVoiceNote = false; statusMessage = err } }
                 )
             }
+            SideEffect {
+                stopTalkMicActionRef.set { voiceMicRouted.stop() }
+            }
 
             val micPermissionLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
             ) { granted ->
+                if (pendingMicForCastAudio) {
+                    pendingMicForCastAudio = false
+                    statusMessage = if (granted) "Audio permission granted — restart cast to stream phone audio!" else "Audio permission denied — phone media audio won't stream."
+                    return@rememberLauncherForActivityResult
+                }
                 if (granted) {
                     if (voiceMicRouted.start()) {
                         isTalkMicOn = true
@@ -908,20 +961,27 @@ class MainActivity : ComponentActivity() {
                     val targetRelay = settingsPublicUrl.trim().ifBlank {
                         org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
                     }
+                    val liveSettings = settingsRepo.load()
+                    if (liveSettings.audioEnabled && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        pendingMicForCastAudio = true
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        statusMessage = "Grant Microphone permission to send phone audio when casting."
+                    }
+                    ScreenCaptureService.isMicMuted = false
                     val svcIntent = Intent(this@MainActivity, ScreenCaptureService::class.java)
                         .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                         .putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
-                        .putExtra(ScreenCaptureService.EXTRA_NATIVE_RES, if (fastBrowserMode) false else settings.preserveNativeResolution)
+                        .putExtra(ScreenCaptureService.EXTRA_NATIVE_RES, if (fastBrowserMode) false else liveSettings.preserveNativeResolution)
                         .putExtra(ScreenCaptureService.EXTRA_BROWSER_FAST, fastBrowserMode)
-                        .putExtra(ScreenCaptureService.EXTRA_AUDIO_ENABLED, settings.audioEnabled)
+                        .putExtra(ScreenCaptureService.EXTRA_AUDIO_ENABLED, liveSettings.audioEnabled)
                     if (fastBrowserMode) {
                         svcIntent.putExtra(ScreenCaptureService.EXTRA_WEBRTC_RELAY, targetRelay)
                         svcIntent.putExtra(ScreenCaptureService.EXTRA_WEBRTC_ROOM, watchToken)
                     }
                     ContextCompat.startForegroundService(this@MainActivity, svcIntent)
                     isCasting = true
-                    val resMode = if (settings.preserveNativeResolution) "NATIVE 1:1" else "1280p"
-                    val audMode = if (settings.audioEnabled) " + Audio" else ""
+                    val resMode = if (liveSettings.preserveNativeResolution) "NATIVE 1:1" else "1280p"
+                    val audMode = if (liveSettings.audioEnabled) " + Audio" else ""
                     statusMessage = if (isBrowserCasting) {
                         "WEBRTC P2P HD LIVE (30 FPS · Direct) — open link!"
                     } else {
@@ -999,14 +1059,7 @@ class MainActivity : ComponentActivity() {
                             mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
                         }
                     },
-                    onRemoteMediaControl = { action ->
-                        if (settingsRepo.load().allowRemoteMediaControl) {
-                            runOnUiThread { dispatchAndroidMediaKey(action) }
-                        } else {
-                            fileLogger.warn("Security", "Blocked remote media control '$action' (disabled in Settings)")
-                            runOnUiThread { statusMessage = "Blocked '$action' — turn ON 'Allow Media Play/Pause & Volume' in Settings." }
-                        }
-                    },
+                    onRemoteMediaControl = { action -> handleRemoteMediaAction(action) },
                     onRemoteFileListRequested = { path ->
                         if (!settingsRepo.load().allowRemoteFileAccess) {
                             signalingClient?.sendRemoteFileListResponse(
@@ -1019,14 +1072,14 @@ class MainActivity : ComponentActivity() {
                     },
                     onRemoteFileListReceived = { obj -> runOnUiThread { applyRemoteFiles(obj) } },
                     onRemoteFileOpenRequested = { path ->
-                        if (settings.allowRemoteFileAccess) {
+                        if (settingsRepo.load().allowRemoteFileAccess) {
                             val (ok, msg) = RemoteFileHelper.openFile(this@MainActivity, path)
                             signalingClient?.sendRemoteFileOpenResult(ok, path, msg)
                         }
                     },
                     onRemoteFileOpenResultReceived = { _, _, msg -> runOnUiThread { remoteFilesStatus = msg; statusMessage = msg } },
                     onRemoteFileDownloadRequested = { path ->
-                        if (settings.allowRemoteFileAccess) {
+                        if (settingsRepo.load().allowRemoteFileAccess) {
                             RemoteFileHelper.sendFileInBackground(
                                 requestedPath = path,
                                 sendStart = { st -> signalingClient?.sendRemoteFileTransferStart(st) },
@@ -1040,15 +1093,15 @@ class MainActivity : ComponentActivity() {
                     onRemoteFileTransferError = { er -> handleTransferError(er) },
                     onVideoFrameReceived = { frame ->
                         if (frame.flags == SessionFrameCipher.FLAG_PCM_AUDIO || frame.flags == SessionFrameCipher.FLAG_VOICE_AUDIO) {
-                            val allowed = frame.flags != SessionFrameCipher.FLAG_VOICE_AUDIO || settings.allowMutualComm
+                            val allowed = frame.flags != SessionFrameCipher.FLAG_VOICE_AUDIO || settingsRepo.load().allowMutualComm
                             if (allowed && !isRxAudioMuted) audioPlayer.playPcm16(frame.payload, frame.width, frame.height)
                         }
                     },
                     onChatMessageReceived = { sender, _, text, _ ->
-                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, text, false) }
+                        if (settingsRepo.load().allowMutualComm) runOnUiThread { pushChat(sender, text, false) }
                     },
                     onVoiceNoteReceived = { sender, b64, dur, sr ->
-                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, "", false, b64, dur, sr) }
+                        if (settingsRepo.load().allowMutualComm) runOnUiThread { pushChat(sender, "", false, b64, dur, sr) }
                     },
                     onClosed = { reason ->
                         runOnUiThread {
@@ -1108,25 +1161,9 @@ class MainActivity : ComponentActivity() {
                             mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
                         }
                     },
-                    onRemoteMediaControl = { action ->
-                        if (settingsRepo.load().allowRemoteMediaControl) {
-                            when (action.lowercase()) {
-                                "mic_mute" -> runOnUiThread { isSenderMicMuted = true; ScreenCaptureService.isMicMuted = true; statusMessage = "Sender mic muted by receiver" }
-                                "mic_unmute" -> runOnUiThread { isSenderMicMuted = false; ScreenCaptureService.isMicMuted = false; statusMessage = "Sender mic unmuted by receiver" }
-                                "mic_toggle" -> runOnUiThread {
-                                    val next = !isSenderMicMuted
-                                    isSenderMicMuted = next
-                                    ScreenCaptureService.isMicMuted = next
-                                    statusMessage = if (next) "Sender mic muted by receiver" else "Sender mic unmuted by receiver"
-                                }
-                                else -> runOnUiThread { dispatchAndroidMediaKey(action) }
-                            }
-                        } else {
-                            fileLogger.warn("Security", "Blocked remote media control (disabled in Settings)")
-                        }
-                    },
+                    onRemoteMediaControl = { action -> handleRemoteMediaAction(action) },
                     onRemoteFileListRequested = { path ->
-                        if (!settings.allowRemoteFileAccess) {
+                        if (!settingsRepo.load().allowRemoteFileAccess) {
                             val denied = JSONObject()
                                 .put("path", path)
                                 .put("parentPath", "")
@@ -1143,7 +1180,7 @@ class MainActivity : ComponentActivity() {
                         runOnUiThread { applyRemoteFiles(obj) }
                     },
                     onRemoteFileOpenRequested = { path ->
-                        if (!settings.allowRemoteFileAccess) {
+                        if (!settingsRepo.load().allowRemoteFileAccess) {
                             signalingClient?.sendRemoteFileOpenResult(false, path, "Remote file access is disabled on this phone.")
                         } else {
                             val (ok, msg) = RemoteFileHelper.openFile(this@MainActivity, path)
@@ -1158,7 +1195,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onRemoteFileDownloadRequested = { path ->
-                        if (!settings.allowRemoteFileAccess) {
+                        if (!settingsRepo.load().allowRemoteFileAccess) {
                             signalingClient?.sendRemoteFileTransferError(JSONObject().put("transferId", "denied").put("message", "Remote file access is disabled on this phone."))
                         } else {
                             RemoteFileHelper.sendFileInBackground(
@@ -1174,13 +1211,13 @@ class MainActivity : ComponentActivity() {
                     onRemoteFileTransferError = { er -> handleTransferError(er) },
                     onVideoFrameReceived = { frame ->
                         if (frame.flags == SessionFrameCipher.FLAG_PCM_AUDIO || frame.flags == SessionFrameCipher.FLAG_VOICE_AUDIO) {
-                            val allowed = frame.flags != SessionFrameCipher.FLAG_VOICE_AUDIO || settings.allowMutualComm
+                            val allowed = frame.flags != SessionFrameCipher.FLAG_VOICE_AUDIO || settingsRepo.load().allowMutualComm
                             if (allowed && !isRxAudioMuted) audioPlayer.playPcm16(frame.payload, frame.width, frame.height)
                             return@LocalSignalingClient
                         }
                     },
                     onChatMessageReceived = { sender, _, text, _ ->
-                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, text, false) }
+                        if (settingsRepo.load().allowMutualComm) runOnUiThread { pushChat(sender, text, false) }
                     },
                     onClosed = { reason ->
                         runOnUiThread {
@@ -1502,16 +1539,9 @@ class MainActivity : ComponentActivity() {
                             rxSessionText = diag
                         }
                     },
-                    onRemoteMediaControl = { action ->
-                        if (settingsRepo.load().allowRemoteMediaControl) {
-                            runOnUiThread { dispatchAndroidMediaKey(action) }
-                        } else {
-                            fileLogger.warn("Security", "Blocked remote media control '$action' (disabled in Settings)")
-                            runOnUiThread { statusMessage = "Blocked '$action' — turn ON 'Allow Media Play/Pause & Volume' in Settings." }
-                        }
-                    },
+                    onRemoteMediaControl = { action -> handleRemoteMediaAction(action) },
                     onRemoteFileListRequested = { path, reply ->
-                        if (!settings.allowRemoteFileAccess) {
+                        if (!settingsRepo.load().allowRemoteFileAccess) {
                             reply(
                                 JSONObject()
                                     .put("path", path)
@@ -1529,7 +1559,7 @@ class MainActivity : ComponentActivity() {
                         runOnUiThread { applyRemoteFiles(obj) }
                     },
                     onRemoteFileOpenRequested = { path, reply ->
-                        if (!settings.allowRemoteFileAccess) {
+                        if (!settingsRepo.load().allowRemoteFileAccess) {
                             reply(false, path, "Remote file access is disabled on this phone.")
                         } else {
                             val (ok, msg) = RemoteFileHelper.openFile(this@MainActivity, path)
@@ -1544,7 +1574,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onRemoteFileDownloadRequested = { path, replyStart, replyChunk, replyError ->
-                        if (!settings.allowRemoteFileAccess) {
+                        if (!settingsRepo.load().allowRemoteFileAccess) {
                             replyError(JSONObject().put("transferId", "denied").put("message", "Remote file access is disabled on this phone."))
                         } else {
                             RemoteFileHelper.sendFileInBackground(path, replyStart, replyChunk, replyError)
@@ -1562,12 +1592,12 @@ class MainActivity : ComponentActivity() {
                         catch (_: Exception) { "<html><body>UniversalCast Browser Display unavailable</body></html>" }
                     },
                     watchTokenProvider = { watchToken },
-                    autoAcceptTrustedProvider = { settings.autoAcceptTrusted },
+                    autoAcceptTrustedProvider = { settingsRepo.load().autoAcceptTrusted },
                     onChatMessageReceived = { sender, _, text, _ ->
-                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, text, false) }
+                        if (settingsRepo.load().allowMutualComm) runOnUiThread { pushChat(sender, text, false) }
                     },
                     onVoiceNoteReceived = { sender, b64, dur, sr ->
-                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, "", false, b64, dur, sr) }
+                        if (settingsRepo.load().allowMutualComm) runOnUiThread { pushChat(sender, "", false, b64, dur, sr) }
                     }
                 )
                 val boundPort = server.start(settings.signalingPort)
@@ -1661,13 +1691,7 @@ class MainActivity : ComponentActivity() {
                             rxSessionText = "Relay session ended ($reason)"
                         }
                     },
-                    onRemoteMediaControl = { action ->
-                        if (settingsRepo.load().allowRemoteMediaControl) {
-                            runOnUiThread { dispatchAndroidMediaKey(action) }
-                        } else {
-                            runOnUiThread { statusMessage = "Blocked '$action' — turn ON 'Allow Media Play/Pause & Volume' in Settings." }
-                        }
-                    },
+                    onRemoteMediaControl = { action -> handleRemoteMediaAction(action) },
                     onRemoteFileListRequested = { path, reply ->
                         if (!settingsRepo.load().allowRemoteFileAccess) {
                             reply(JSONObject().put("path", path).put("parentPath", "").put("allowed", false).put("error", "Remote file access disabled in Settings.").put("items", org.json.JSONArray()))
@@ -1676,21 +1700,21 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onRemoteFileOpenRequested = { path, reply ->
-                        if (settings.allowRemoteFileAccess) {
+                        if (settingsRepo.load().allowRemoteFileAccess) {
                             val (ok, msg) = RemoteFileHelper.openFile(this@MainActivity, path)
                             reply(ok, path, msg)
                         } else reply(false, path, "Remote file access disabled in Settings.")
                     },
                     onRemoteFileDownloadRequested = { path, replyStart, replyChunk, replyError ->
-                        if (settings.allowRemoteFileAccess) {
+                        if (settingsRepo.load().allowRemoteFileAccess) {
                             RemoteFileHelper.sendFileInBackground(path, replyStart, replyChunk, replyError)
                         } else replyError(JSONObject().put("transferId", "denied").put("message", "Remote file access disabled in Settings."))
                     },
                     onChatMessageReceived = { sender, _, text, _ ->
-                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, text, false) }
+                        if (settingsRepo.load().allowMutualComm) runOnUiThread { pushChat(sender, text, false) }
                     },
                     onVoiceNoteReceived = { sender, b64, dur, sr ->
-                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, "", false, b64, dur, sr) }
+                        if (settingsRepo.load().allowMutualComm) runOnUiThread { pushChat(sender, "", false, b64, dur, sr) }
                     }
                 )
                 activeBridgeRxRef.set(bridgeRx)
@@ -2316,6 +2340,11 @@ class MainActivity : ComponentActivity() {
                                                     Text("Send Phone Audio when Casting", fontSize = 12.sp, color = primaryTextColor)
                                                     Switch(checked = settings.audioEnabled, onCheckedChange = {
                                                         val next = settings.copy(audioEnabled = it); settingsRepo.save(next); settings = next
+                                                        if (it && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                                            pendingMicForCastAudio = true
+                                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                            statusMessage = "Grant Microphone permission so phone media audio can stream to PC."
+                                                        }
                                                     })
                                                 }
                                                 Text("Log file: ${fileLogger.currentLogPath}", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = mutedTextColor)

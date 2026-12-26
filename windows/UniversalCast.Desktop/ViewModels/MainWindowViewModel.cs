@@ -362,8 +362,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             });
         };
 
-        _signalingServer.SessionStopped += (_, reason) =>
+        _signalingServer.SessionStopped += (peer, reason) =>
         {
+            if (ReferenceEquals(_activeRxPeer, peer)) _activeRxPeer = null;
             Dispatcher.UIThread.Post(() =>
             {
                 if (IsReceiverFullScreen) ExitReceiverFullScreen();
@@ -476,6 +477,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 return;
             }
             if (frame.Flags != SessionFrameCipher.FlagJpegVideo) return;
+
+            _rxWindowFrames++;
+            _rxWindowBytes += frame.Payload.Length;
+            var now = DateTimeOffset.UtcNow;
+            var elapsed = (now - _lastRxWindowUtc).TotalSeconds;
+            if (elapsed >= 1.0)
+            {
+                var fps = _rxWindowFrames / elapsed;
+                var kbps = (_rxWindowBytes * 8.0 / 1000.0) / elapsed;
+                var dur = _sessionStartedUtc is { } s ? now - s : TimeSpan.Zero;
+                _rxWindowFrames = 0;
+                _rxWindowBytes = 0;
+                _lastRxWindowUtc = now;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    ActiveStatsText = $"Resolution: {frame.Width}×{frame.Height} | FPS: {fps:0.0} | Bitrate: {kbps:0} kbps | Duration: {dur:mm\\:ss}";
+                });
+            }
+
             if (Interlocked.Exchange(ref _rxFrameBusy, 1) == 1) return;
             Dispatcher.UIThread.Post(() =>
             {
@@ -1125,23 +1145,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         }
     }
 
+    private bool IsActiveRxPeerOpen => _activeRxPeer is not null && _activeRxPeer.Socket.State == System.Net.WebSockets.WebSocketState.Open;
+
     [RelayCommand]
     private async Task SendReceiverMediaActionAsync(string action)
     {
-        if (_activeRxPeer is not null)
+        if (IsActiveRxPeerOpen)
         {
-            await _signalingServer.SendAsync(_activeRxPeer, SignalingTypes.RemoteMediaControl, new { action });
-            StatusMessage = $"Sent media/volume control: {action}";
+            await _signalingServer.SendAsync(_activeRxPeer!, SignalingTypes.RemoteMediaControl, new { action });
+            StatusMessage = $"Sent control (LAN): {action}";
         }
         else if (_bridgeReceiver.HasActiveSession)
         {
             await _bridgeReceiver.SendAsync(SignalingTypes.RemoteMediaControl, new { action });
-            StatusMessage = $"Sent media/volume control (relay): {action}";
+            StatusMessage = $"Sent control (Relay): {action}";
         }
         else if (_activeClient is not null && _activeClient.IsConnected)
         {
             await _activeClient.SendRemoteMediaControlAsync(action);
-            StatusMessage = $"Sent media/volume control: {action}";
+            StatusMessage = $"Sent control (Cast): {action}";
         }
         else
         {
@@ -1180,8 +1202,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         RemoteFilesStatusText = $"Opening {entry.Name} on sender...";
         try
         {
-            if (_activeRxPeer is not null)
-                await _signalingServer.SendAsync(_activeRxPeer, SignalingTypes.RemoteFileOpen, new { path = entry.Path });
+            if (IsActiveRxPeerOpen)
+                await _signalingServer.SendAsync(_activeRxPeer!, SignalingTypes.RemoteFileOpen, new { path = entry.Path });
             else if (_bridgeReceiver.HasActiveSession)
                 await _bridgeReceiver.SendAsync(SignalingTypes.RemoteFileOpen, new { path = entry.Path });
             else if (_activeClient is not null && _activeClient.IsConnected)
@@ -1200,8 +1222,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         RemoteFilesStatusText = "Loading sender files...";
         try
         {
-            if (_activeRxPeer is not null)
-                await _signalingServer.SendAsync(_activeRxPeer, SignalingTypes.RemoteFileListRequest, new { path });
+            if (IsActiveRxPeerOpen)
+                await _signalingServer.SendAsync(_activeRxPeer!, SignalingTypes.RemoteFileListRequest, new { path });
             else if (_bridgeReceiver.HasActiveSession)
                 await _bridgeReceiver.SendAsync(SignalingTypes.RemoteFileListRequest, new { path });
             else if (_activeClient is not null && _activeClient.IsConnected)
@@ -1242,8 +1264,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         RemoteFilesStatusText = $"Requesting download: {entry.Name}...";
         try
         {
-            if (_activeRxPeer is not null)
-                await _signalingServer.SendAsync(_activeRxPeer, SignalingTypes.RemoteFileDownloadRequest, new { path = entry.Path });
+            if (IsActiveRxPeerOpen)
+                await _signalingServer.SendAsync(_activeRxPeer!, SignalingTypes.RemoteFileDownloadRequest, new { path = entry.Path });
             else if (_bridgeReceiver.HasActiveSession)
                 await _bridgeReceiver.SendAsync(SignalingTypes.RemoteFileDownloadRequest, new { path = entry.Path });
             else if (_activeClient is not null && _activeClient.IsConnected)
@@ -1574,6 +1596,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         await _signalingServer.StopActiveSessionsAsync();
         await _signalingServer.DisposeAsync();
+        _activeRxPeer = null;
         IsReceiving = false;
         HasReceivedFrame = false;
         var old = ReceivedFrameBitmap;
