@@ -35,6 +35,7 @@ class ScreenCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var workerThread: HandlerThread? = null
+    private var webRtcPublisher: org.universalcast.app.streaming.WebRtcScreenPublisher? = null
     private var lastFrameMs: Long = 0L
     @Volatile private var lastJpegBytes: ByteArray? = null
     @Volatile private var lastWidth: Int = 0
@@ -75,10 +76,22 @@ class ScreenCaptureService : Service() {
         }
 
         if (resultCode == Activity.RESULT_OK && dataIntent != null) {
-            val nativeRes = intent?.getBooleanExtra(EXTRA_NATIVE_RES, true) ?: true
-            val browserFast = intent?.getBooleanExtra(EXTRA_BROWSER_FAST, false) ?: false
-            val captureAudio = intent?.getBooleanExtra(EXTRA_AUDIO_ENABLED, false) ?: false
-            startProjection(resultCode, dataIntent, nativeRes, captureAudio, browserFast)
+            val webrtcRoom = intent?.getStringExtra(EXTRA_WEBRTC_ROOM).orEmpty()
+            val webrtcRelay = intent?.getStringExtra(EXTRA_WEBRTC_RELAY).orEmpty()
+            if (webrtcRoom.isNotBlank() && webrtcRelay.isNotBlank()) {
+                val rtc = org.universalcast.app.streaming.WebRtcScreenPublisher(
+                    context = this,
+                    onStatus = { msg -> onStatusChanged?.invoke(msg) },
+                    onStoppedBySystem = { onStoppedBySystem?.invoke(); cleanup(); stopSelf() }
+                )
+                webRtcPublisher = rtc
+                rtc.start(dataIntent, webrtcRelay, webrtcRoom)
+            } else {
+                val nativeRes = intent?.getBooleanExtra(EXTRA_NATIVE_RES, true) ?: true
+                val browserFast = intent?.getBooleanExtra(EXTRA_BROWSER_FAST, false) ?: false
+                val captureAudio = intent?.getBooleanExtra(EXTRA_AUDIO_ENABLED, false) ?: false
+                startProjection(resultCode, dataIntent, nativeRes, captureAudio, browserFast)
+            }
         }
 
         return START_NOT_STICKY
@@ -98,11 +111,12 @@ class ScreenCaptureService : Service() {
             metrics.widthPixels to metrics.heightPixels
         }
 
-        // Single crisp encode: for Browser Cast capture directly at 1280px Q76 (4-6x faster, zero double-JPEG!).
+        // Scale by SHORT side for portrait phone clarity (720×1600 crisp text, NOT blurry 384×854!)
+        val shortSide = minOf(fullW, fullH).coerceAtLeast(1)
         val scale = when {
-            browserFast -> minOf(1.0, 1280.0 / maxOf(fullW, fullH).toDouble())
+            browserFast -> minOf(1.0, 720.0 / shortSide.toDouble())
             preserveNativeRes -> 1.0
-            else -> minOf(1.0, 1280.0 / maxOf(fullW, fullH).toDouble())
+            else -> minOf(1.0, 720.0 / shortSide.toDouble())
         }
         val width = maxOf(320, (fullW * scale).toInt() and 0xFFFE)
         val height = maxOf(240, (fullH * scale).toInt() and 0xFFFE)
@@ -237,6 +251,8 @@ class ScreenCaptureService : Service() {
     }
 
     private fun cleanup() {
+        try { webRtcPublisher?.stop() } catch (_: Exception) {}
+        webRtcPublisher = null
         heartbeatRunning = false
         lastJpegBytes = null
         audioRunning.set(false)
@@ -273,6 +289,8 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_NATIVE_RES = "native_res"
         const val EXTRA_BROWSER_FAST = "browser_fast"
+        const val EXTRA_WEBRTC_RELAY = "webrtc_relay"
+        const val EXTRA_WEBRTC_ROOM = "webrtc_room"
         const val EXTRA_AUDIO_ENABLED = "audio_enabled"
 
         @Volatile var frameListener: ((ByteArray, Int, Int) -> Unit)? = null
@@ -280,5 +298,6 @@ class ScreenCaptureService : Service() {
         @Volatile var isMicMuted: Boolean = false
         @Volatile var onStoppedBySystem: (() -> Unit)? = null
         @Volatile var onCaptureError: ((String) -> Unit)? = null
+        @Volatile var onStatusChanged: ((String) -> Unit)? = null
     }
 }

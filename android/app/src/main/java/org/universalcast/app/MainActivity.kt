@@ -882,18 +882,28 @@ class MainActivity : ComponentActivity() {
                         fileLogger.error("Capture", err)
                         runOnUiThread { statusMessage = err }
                     }
+                    ScreenCaptureService.onStatusChanged = { msg ->
+                        runOnUiThread { statusMessage = msg }
+                    }
+                    val targetRelay = settingsPublicUrl.trim().ifBlank {
+                        org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                    }
                     val svcIntent = Intent(this@MainActivity, ScreenCaptureService::class.java)
                         .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                         .putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
                         .putExtra(ScreenCaptureService.EXTRA_NATIVE_RES, if (fastBrowserMode) false else settings.preserveNativeResolution)
                         .putExtra(ScreenCaptureService.EXTRA_BROWSER_FAST, fastBrowserMode)
                         .putExtra(ScreenCaptureService.EXTRA_AUDIO_ENABLED, settings.audioEnabled)
+                    if (fastBrowserMode) {
+                        svcIntent.putExtra(ScreenCaptureService.EXTRA_WEBRTC_RELAY, targetRelay)
+                        svcIntent.putExtra(ScreenCaptureService.EXTRA_WEBRTC_ROOM, watchToken)
+                    }
                     ContextCompat.startForegroundService(this@MainActivity, svcIntent)
                     isCasting = true
                     val resMode = if (settings.preserveNativeResolution) "NATIVE 1:1" else "1280p"
                     val audMode = if (settings.audioEnabled) " + Audio" else ""
                     statusMessage = if (isBrowserCasting) {
-                        "BROWSER CAST LIVE ($resMode) — open link on display!"
+                        "WEBRTC P2P HD LIVE (30 FPS · Direct) — open link!"
                     } else {
                         "CASTING LIVE ($resMode$audMode · AES-256-GCM)!"
                     }

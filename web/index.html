@@ -21,17 +21,18 @@
     }
     header {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 10px; padding: 12px 18px; background: var(--card); border-bottom: 1px solid var(--border);
+      gap: 10px; padding: 12px 16px; background: var(--card); border-bottom: 1px solid var(--border);
+      max-width: 100%; overflow-x: hidden;
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; }
+    .brand { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 800; font-size: 15.5px; }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); }
-    .wrap { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .wrap { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 100%; }
     .pill { font-size: 11.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); color: var(--hi); }
     main {
-      flex: 1; max-width: 1180px; width: 100%; margin: 0 auto; padding: 16px;
-      display: grid; grid-template-columns: 1fr; gap: 16px;
+      flex: 1; max-width: 1280px; width: 100%; margin: 0 auto; padding: 14px;
+      display: grid; grid-template-columns: 1fr; gap: 14px;
     }
-    @media (min-width: 900px) { main { grid-template-columns: 2fr 1fr; } }
+    @media (min-width: 960px) { main { grid-template-columns: minmax(0, 2.2fr) minmax(300px, 1fr); } }
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 16px;
       padding: 16px; display: flex; flex-direction: column; gap: 12px;
@@ -50,10 +51,10 @@
     button.primary, a.btn.primary { background: linear-gradient(135deg, #4f46e5, #0d9488); border: none; color: #fff; }
     button.danger { background: #dc2626; border: none; color: #fff; }
     .stage {
-      width: 100%; min-height: 240px; max-height: 480px; background: #000;
+      width: 100%; min-height: 280px; max-height: 76vh; background: #000;
       border-radius: 12px; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative;
     }
-    video, canvas { width: 100%; max-height: 480px; object-fit: contain; display: block; }
+    video, canvas { width: 100%; height: auto; max-height: 76vh; object-fit: contain; display: block; }
     #liveCanvas { display: none; }
     .stage-hint { position: absolute; color: #94a3b8; font-size: 13px; text-align: center; padding: 16px; pointer-events: none; }
     .chat-list {
@@ -94,9 +95,9 @@
       <span class="pill" id="relayBadge">Connecting...</span>
     </div>
     <div class="wrap">
-      <a class="btn primary" href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" rel="noopener">Download PC (.exe)</a>
-      <a class="btn" href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" rel="noopener">Download Android (.apk)</a>
-      <button onclick="document.body.classList.toggle('light')">Light / Dark</button>
+      <a class="btn primary" style="padding:7px 10px;font-size:12px;" href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" rel="noopener">PC (.exe)</a>
+      <a class="btn" style="padding:7px 10px;font-size:12px;" href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" rel="noopener">Android (.apk)</a>
+      <button style="padding:7px 10px;font-size:12px;" onclick="document.body.classList.toggle('light')">Theme</button>
     </div>
   </header>
 
@@ -218,7 +219,7 @@
     codeEl.value = (params.get('room') || params.get('code') || params.get('t') || String(Math.floor(100000 + Math.random() * 900000))).toUpperCase();
 
     let sigWs = null, watchWs = null, pc = null, dc = null;
-    let localStream = null, micStream = null, audioCtx = null, nextAudioTime = 0;
+    let localStream = null, micStream = null, micAudioCtx = null, micProc = null, audioCtx = null, nextAudioTime = 0;
     let role = 'viewer', micOn = false, speakerMuted = false, webrtcVideoActive = false;
     let viewerCount = 0, rxFrameCount = 0, fpsWindowTs = Date.now(), drawBusy = false, pendingBlob = null;
     let mediaRec = null, vnChunks = [], rxFileMeta = null, rxFileParts = [], rxBytes = 0;
@@ -368,11 +369,11 @@
         statsEl.textContent = statsEl.textContent.replace(/Viewers: \d+/, `Viewers: ${viewerCount}`);
       } else if (t === 'system' && msg.text) {
         if (!webrtcVideoActive) setStatus(msg.text);
-      } else if (t === 'offer' && role === 'viewer' && pc && msg.data && !pc.currentRemoteDescription) {
+      } else if (t === 'offer' && role === 'viewer' && pc && msg.data) {
         pc.setRemoteDescription(msg.data)
           .then(() => pc.createAnswer())
           .then(ans => pc.setLocalDescription(ans).then(() => sendSig({ type: 'answer', data: ans })))
-          .then(() => setStatus('WebRTC answer sent — connecting P2P...'))
+          .then(() => setStatus('WebRTC answer sent — connecting crisp P2P video...'))
           .catch(() => {});
       } else if (t === 'answer' && role === 'sender' && pc && msg.data && !pc.currentRemoteDescription) {
         pc.setRemoteDescription(msg.data).then(() => setStatus('Viewer connected — negotiating P2P...')).catch(() => {});
@@ -645,11 +646,64 @@
       }
     }
 
-    function toggleMic() {
+    function startLiveMicStreaming() {
       if (!micStream) return;
-      micOn = !micOn;
-      micStream.getAudioTracks().forEach(t => t.enabled = micOn);
-      document.getElementById('btnMic').textContent = micOn ? '🎤 Mic ON' : '🔇 Mic Off';
+      try {
+        if (!micAudioCtx) micAudioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+        if (micAudioCtx.state === 'suspended') micAudioCtx.resume();
+        const src = micAudioCtx.createMediaStreamSource(micStream);
+        micProc = micAudioCtx.createScriptProcessor(1024, 1, 1);
+        micProc.onaudioprocess = ev => {
+          if (!micOn || !watchWs || watchWs.readyState !== WebSocket.OPEN) return;
+          const f32 = ev.inputBuffer.getChannelData(0);
+          const pkt = new Uint8Array(3 + f32.length * 2);
+          pkt[0] = 0x55; pkt[1] = 0x41; pkt[2] = 2; // "UA" role=2 (viewer)
+          const dv = new DataView(pkt.buffer);
+          for (let i = 0; i < f32.length; i++) {
+            const s = Math.max(-1, Math.min(1, f32[i]));
+            dv.setInt16(3 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+          }
+          watchWs.send(pkt);
+        };
+        src.connect(micProc);
+        micProc.connect(micAudioCtx.destination);
+      } catch {}
+    }
+
+    function stopLiveMicStreaming() {
+      try { micProc?.disconnect(); } catch {} micProc = null;
+    }
+
+    async function toggleMic() {
+      const btn = document.getElementById('btnMic');
+      if (!micOn) {
+        try {
+          if (!micStream) {
+            micStream = await navigator.mediaDevices.getUserMedia({
+              audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
+            });
+            if (pc) { try { micStream.getTracks().forEach(t => pc.addTrack(t, micStream)); } catch {} }
+          }
+          micStream.getAudioTracks().forEach(t => t.enabled = true);
+          micOn = true;
+          startLiveMicStreaming();
+          btn.textContent = '🎤 Mic ON';
+          btn.style.background = '#0d9488';
+          btn.style.color = '#fff';
+          setStatus('Live Microphone ON — speaking to sender!');
+        } catch (e) {
+          micOn = false;
+          setStatus('Microphone blocked or unavailable: ' + (e.message || 'allow mic permission in browser'));
+        }
+      } else {
+        micOn = false;
+        stopLiveMicStreaming();
+        if (micStream) micStream.getAudioTracks().forEach(t => t.enabled = false);
+        btn.textContent = '🔇 Mic Off';
+        btn.style.background = '';
+        btn.style.color = '';
+        setStatus('Microphone muted.');
+      }
     }
     function toggleSpeaker() {
       speakerMuted = !speakerMuted; videoEl.muted = speakerMuted;
@@ -666,11 +720,15 @@
       setStatus(`Copied link: ${url}`);
     }
     function stopMediaOnly() {
+      micOn = false;
+      stopLiveMicStreaming();
       try { watchWs?.close(); } catch {} watchWs = null;
       try { dc?.close(); } catch {} dc = null;
       try { pc?.close(); } catch {} pc = null;
       try { localStream?.getTracks().forEach(t => t.stop()); } catch {} localStream = null;
       try { micStream?.getTracks().forEach(t => t.stop()); } catch {} micStream = null;
+      const btn = document.getElementById('btnMic');
+      if (btn) { btn.textContent = '🔇 Mic Off'; btn.style.background = ''; btn.style.color = ''; }
       webrtcVideoActive = false;
     }
     function hangup() {

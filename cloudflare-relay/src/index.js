@@ -137,6 +137,7 @@ export class RoomHub {
         if (this.lastOffer) {
           server.send(JSON.stringify({ type: 'offer', data: this.lastOffer }));
         }
+        this.broadcastToRoles(['sig_sender'], JSON.stringify({ type: 'viewer_joined', clientId }));
       } else if (role === 'sig_sender') {
         if (this.chatHistory.length > 0) {
           server.send(JSON.stringify({ type: 'chat_history', items: this.chatHistory }));
