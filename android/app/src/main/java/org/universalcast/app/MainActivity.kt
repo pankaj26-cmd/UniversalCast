@@ -1924,7 +1924,11 @@ class MainActivity : ComponentActivity() {
                                                     label = { Text("Or Paste QR Pairing URI") },
                                                     modifier = Modifier.fillMaxWidth(), singleLine = true
                                                 )
-                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                FlowRow(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
                                                     Button(
                                                         enabled = !isConnecting && !isCasting,
                                                         onClick = { initiateCastFromInputs() }
@@ -1942,7 +1946,7 @@ class MainActivity : ComponentActivity() {
                                                     if (isCasting || isConnecting) {
                                                         OutlinedButton(onClick = { toggleTalkMic() }) { Text(if (isTalkMicOn) "🎤 Talk ON" else "🔇 Talk Off") }
                                                         OutlinedButton(onClick = { showChatDialog = true; unreadChatCount = 0 }) { Text(if (unreadChatCount > 0) "💬 ($unreadChatCount)" else "💬 Chat") }
-                                                        OutlinedButton(onClick = { stopCasting() }) { Text("Stop") }
+                                                        Button(onClick = { stopCasting() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))) { Text("Stop", color = Color.White) }
                                                     }
                                                 }
                                             }
@@ -2431,14 +2435,18 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // True Full-Screen Receiver Video Overlay (double-tap to toggle, edge-to-edge black)
+                    // True Full-Screen Receiver Video Overlay (thumb-friendly dark bottom pill dock, tap to toggle, double-tap to exit!)
                     if (isRxFullScreen) {
+                        var showFsControls by remember { mutableStateOf(true) }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(Color.Black)
                                 .pointerInput(Unit) {
-                                    detectTapGestures(onDoubleTap = { isRxFullScreen = false })
+                                    detectTapGestures(
+                                        onTap = { showFsControls = !showFsControls },
+                                        onDoubleTap = { isRxFullScreen = false }
+                                    )
                                 }
                         ) {
                             val bmp = receivedBitmap
@@ -2452,30 +2460,96 @@ class MainActivity : ComponentActivity() {
                             } else {
                                 Text(rxSessionText, color = Color(0xFF94A3B8), modifier = Modifier.align(Alignment.Center))
                             }
-                            Row(
-                                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (rxFrameCount > 0) {
-                                    Text("#$rxFrameCount", color = Color(0xFF4ADE80), fontSize = 11.sp)
+
+                            if (showFsControls) {
+                                // Compact bottom thumb-friendly dock (never collides with notch/status bar, high contrast on light or dark screens!)
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(horizontal = 12.dp, vertical = 20.dp)
+                                        .fillMaxWidth()
+                                        .background(Color(0xE00F172A), RoundedCornerShape(20.dp))
+                                        .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(20.dp))
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            if (rxFrameCount > 0) "● LIVE · #$rxFrameCount  (tap video to hide)" else "Waiting for frames...",
+                                            color = Color(0xFF4ADE80),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Button(
+                                                onClick = { fitMode = !fitMode },
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155))
+                                            ) { Text(if (fitMode) "Fit" else "Fill", color = Color.White, fontSize = 12.sp) }
+                                            Button(
+                                                onClick = { isRxFullScreen = false },
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                                            ) { Text("Exit", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Button(
+                                            onClick = { sendMediaOrVolume("play_pause") },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
+                                        ) { Text("⏯ Play", color = Color.White, fontSize = 12.sp) }
+                                        Button(
+                                            onClick = { sendMediaOrVolume("vol_down") },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
+                                        ) { Text("🔉 Vol -", color = Color.White, fontSize = 12.sp) }
+                                        Button(
+                                            onClick = { sendMediaOrVolume("vol_up") },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
+                                        ) { Text("🔊 Vol +", color = Color.White, fontSize = 12.sp) }
+                                        Button(
+                                            onClick = { sendMediaOrVolume("mute") },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
+                                        ) { Text("🔇 Mute", color = Color.White, fontSize = 12.sp) }
+                                        Button(
+                                            onClick = { toggleTalkMic() },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = if (isTalkMicOn) Color(0xFF0D9488) else Color(0xFF1E293B))
+                                        ) { Text(if (isTalkMicOn) "🎤 Mic ON" else "🔇 Mic Off", color = Color.White, fontSize = 12.sp) }
+                                        Button(
+                                            onClick = { showChatDialog = true; unreadChatCount = 0 },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5))
+                                        ) { Text(if (unreadChatCount > 0) "💬 Chat ($unreadChatCount)" else "💬 Chat", color = Color.White, fontSize = 12.sp) }
+                                        Button(
+                                            onClick = {
+                                                isRxAudioMuted = !isRxAudioMuted
+                                                audioPlayer.isMuted = isRxAudioMuted
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
+                                        ) { Text(if (isRxAudioMuted) "🔇 Audio Off" else "🔊 Audio ON", color = Color.White, fontSize = 12.sp) }
+                                        Button(
+                                            onClick = {
+                                                showRemoteFiles = true
+                                                requestSenderFiles(remoteFilesPath)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
+                                        ) { Text("📁 Files", color = Color.White, fontSize = 12.sp) }
+                                    }
                                 }
-                                OutlinedButton(onClick = { sendMediaOrVolume("play_pause") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("⏯", color = Color.White) }
-                                OutlinedButton(onClick = { sendMediaOrVolume("vol_down") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🔉-", color = Color.White) }
-                                OutlinedButton(onClick = { sendMediaOrVolume("vol_up") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🔊+", color = Color.White) }
-                                OutlinedButton(onClick = { sendMediaOrVolume("mute") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🔇", color = Color.White) }
-                                OutlinedButton(onClick = { toggleTalkMic() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(if (isTalkMicOn) "🎤ON" else "🔇Mic", color = Color.White) }
-                                OutlinedButton(onClick = { showChatDialog = true; unreadChatCount = 0 }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(if (unreadChatCount > 0) "💬$unreadChatCount" else "💬", color = Color.White) }
-                                OutlinedButton(onClick = {
-                                    isRxAudioMuted = !isRxAudioMuted
-                                    audioPlayer.isMuted = isRxAudioMuted
-                                }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(if (isRxAudioMuted) "🔇Rx" else "🔊Rx", color = Color.White) }
-                                OutlinedButton(onClick = {
-                                    showRemoteFiles = true
-                                    requestSenderFiles(remoteFilesPath)
-                                }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("📁", color = Color.White) }
-                                OutlinedButton(onClick = { fitMode = !fitMode }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(if (fitMode) "Fit" else "Fill", color = Color.White) }
-                                Button(onClick = { isRxFullScreen = false }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) { Text("Exit") }
                             }
                         }
                     }
