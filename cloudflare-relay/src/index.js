@@ -322,7 +322,7 @@ export class RoomHub {
     }
 
     if (type === 'voice_note') {
-      const audioBase64 = String(json.audioBase64 || '').slice(0, 480_000);
+      const audioBase64 = String(json.audioBase64 || '').slice(0, 1_200_000);
       if (!audioBase64) return;
       const entry = {
         type: 'voice_note',
@@ -331,7 +331,7 @@ export class RoomHub {
         from: String(json.from || 'Peer').slice(0, 64),
         role: (role === 'publish' || role === 'sig_sender') ? 'sender' : 'viewer',
         audioBase64,
-        mime: String(json.mime || 'audio/pcm').slice(0, 40),
+        mime: String(json.mime || 'audio/wav').slice(0, 40),
         durationSec: Math.min(30, Math.max(1, Number(json.durationSec) || 1)),
         sampleRate: Number(json.sampleRate) || 16000,
         ts: Date.now()

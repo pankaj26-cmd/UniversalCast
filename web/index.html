@@ -198,8 +198,8 @@
           </select>
         </div>
         <div class="wrap">
-          <button class="primary" onclick="startSender()">📤 Share My Screen</button>
-          <button class="primary" onclick="startViewer()">📥 Watch Stream</button>
+          <button id="btnShare" class="primary" onclick="startSender()">📤 Share My Screen</button>
+          <button id="btnWatch" class="primary" onclick="startViewer()">📥 Watch Stream</button>
           <button onclick="copyShareLink()">📋 Copy Share Link</button>
           <button id="btnMic" onclick="toggleMic()">🔇 Mic Off</button>
           <button id="btnMute" onclick="toggleSpeaker()">🔊 Speaker ON</button>
@@ -330,7 +330,48 @@
     let sigWs = null, watchWs = null, pubWs = null, pc = null, dc = null;
     let localStream = null, micStream = null, micAudioCtx = null, micProc = null, audioCtx = null, nextAudioTime = 0;
     let role = 'viewer', micOn = false, speakerMuted = false, webrtcVideoActive = false;
-    let localPreviewEnabled = false, senderRtcConnected = false, senderRelayTimer = null, senderSnapVideo = null, senderSnapCanvas = null, senderOfferTs = 0, senderHasAnswer = false;
+    let localPreviewEnabled = false, senderRtcConnected = false, senderRelayTimer = null, senderSnapVideo = null, senderSnapCanvas = null, senderSnapBusy = false, senderOfferTs = 0, senderHasAnswer = false;
+    let vnTimer = null, vnStartMs = 0, rxFrameTimestamps = [];
+
+    function generateRoomCode(len = 8) {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let out = '';
+      if (window.crypto?.getRandomValues) {
+        const arr = new Uint32Array(len);
+        crypto.getRandomValues(arr);
+        for (let i = 0; i < len; i++) out += chars[arr[i] % chars.length];
+      } else {
+        for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      }
+      return out;
+    }
+
+    function sendRoomJson(obj) {
+      const str = JSON.stringify(obj);
+      let sent = false;
+      for (const sock of [sigWs, watchWs, pubWs]) {
+        if (sock && sock.readyState === WebSocket.OPEN) {
+          try { sock.send(str); sent = true; break; } catch {}
+        }
+      }
+      return sent;
+    }
+
+    function updateRoleButtons() {
+      const sharing = role === 'sender' && !!localStream;
+      const watchBtn = document.getElementById('btnWatch');
+      const shareBtn = document.getElementById('btnShare');
+      if (watchBtn) {
+        watchBtn.disabled = sharing;
+        watchBtn.style.opacity = sharing ? '0.45' : '1';
+        watchBtn.title = sharing ? 'Stop sharing first to watch another room' : 'Watch remote stream in this room';
+      }
+      if (shareBtn) {
+        shareBtn.textContent = sharing ? '🔄 Share New Screen' : '📤 Share My Screen';
+      }
+      codeEl.readOnly = sharing;
+      codeEl.title = sharing ? 'Room code is locked during an active sharing session' : 'Room code';
+    }
     let viewerCount = 0, rxFrameCount = 0, fpsWindowTs = Date.now(), drawBusy = false, pendingBlob = null;
     let mediaRec = null, vnChunks = [], rxFileMeta = null, rxFileParts = [], rxBytes = 0;
     let pendingIce = [], lastOfferSdp = '', statsTimer = null, rxIceCount = 0;
@@ -616,7 +657,18 @@
       meta.textContent = `${mine ? 'You' : from} · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
       div.appendChild(meta);
       if (audioUrl) {
-        const a = document.createElement('audio'); a.controls = true; a.src = audioUrl; a.style.maxWidth = '230px';
+        const a = document.createElement('audio');
+        a.controls = true;
+        a.preload = 'metadata';
+        a.src = audioUrl;
+        a.style.maxWidth = '240px';
+        a.onerror = () => {
+          const errNote = document.createElement('div');
+          errNote.className = 'muted';
+          errNote.style.color = '#f87171';
+          errNote.textContent = '⚠ Could not play voice note in this browser.';
+          div.appendChild(errNote);
+        };
         div.appendChild(a);
       } else {
         const p = document.createElement('div'); p.textContent = text; div.appendChild(p);
@@ -630,8 +682,8 @@
       const t = msg.type;
       if (t === 'chat_history' && Array.isArray(msg.items)) {
         for (const m of msg.items) {
-          if (m.clientId && m.clientId === CLIENT_ID) continue;
-          appendBubble(m.id, m.from || 'Peer', m.text || '', false);
+          const isMine = !!(m.clientId && m.clientId === CLIENT_ID);
+          appendBubble(m.id, m.from || 'Peer', m.text || '', isMine);
         }
       } else if (t === 'chat' && msg.text) {
         if (msg.clientId && msg.clientId === CLIENT_ID) return;
@@ -830,14 +882,18 @@
           }
 
           rxFrameCount++;
-          lastVideoFrameTs = Date.now();
+          const now = Date.now();
+          lastVideoFrameTs = now;
+          rxFrameTimestamps.push(now);
+          while (rxFrameTimestamps.length && now - rxFrameTimestamps[0] > 2000) rxFrameTimestamps.shift();
+          const liveFps = rxFrameTimestamps.length > 1
+            ? ((rxFrameTimestamps.length - 1) * 1000 / Math.max(1, now - rxFrameTimestamps[0])).toFixed(1)
+            : '1.0';
           if (connState !== 'connected') showConnOverlay('connected', '', '', false);
           setBadge(`Connected · ${getCode()}`, 'ok');
-          const now = Date.now();
-          if (now - fpsWindowTs >= 1000) {
-            const fps = (rxFrameCount * 1000 / (now - fpsWindowTs)).toFixed(1);
-            rxFrameCount = 0; fpsWindowTs = now;
-            statsEl.textContent = `Connection: Connected · Mode: Live Relay · ${canvasEl.width}×${canvasEl.height} · ${fps} FPS · Viewers: ${viewerCount}`;
+          if (now - fpsWindowTs >= 700) {
+            fpsWindowTs = now;
+            statsEl.textContent = `Connection: Connected · Mode: Live Relay · ${canvasEl.width}×${canvasEl.height} · ${liveFps} FPS · Viewers: ${viewerCount}`;
           }
           setStatus(`LIVE from room ${getCode()}!`);
           updateAudioBar();
@@ -950,14 +1006,18 @@
         } catch {}
         lastStageMode = 'video';
         videoEl.disableRemotePlayback = true;
+        videoEl.playsInline = true;
+        videoEl.setAttribute('playsinline', '');
+        videoEl.setAttribute('webkit-playsinline', '');
         videoEl.srcObject = stream;
         videoEl.muted = true; // Guarantee instant autoplay on Brave/Chrome/Safari mobile!
-        canvasEl.style.display = 'none';
-        videoEl.style.display = 'block';
-        stageHint.style.display = 'none';
+        if (canvasEl.style.display !== 'block') {
+          canvasEl.style.display = 'none';
+          videoEl.style.display = 'block';
+          stageHint.style.display = 'none';
+        }
         videoEl.play().catch(() => {
-          videoEl.controls = true;
-          setStatus('Tap Play on video to start stream.');
+          setStatus('Tap video or Enable Audio to start stream.');
         });
         statsEl.textContent = `Mode: WebRTC P2P (${pc.connectionState}) · Waiting for first video frame... · Viewers: ${viewerCount}`;
       };
@@ -1061,7 +1121,13 @@
             fsStatsEl.textContent = detail;
           }
         } else if (pc && !webrtcVideoActive && canvasEl.style.display === 'none' && (Date.now() - createdAt) > 5000) {
-          setStatus('Direct P2P still connecting (NAT/Brave) — waiting for live Cloudflare Relay frame...');
+          setBadge(`Waiting · ${getCode()}`, 'warn');
+          setStatus('Waiting for first video frame from sender (trying WebRTC + Cloudflare Relay)...');
+        } else if (!webrtcVideoActive && canvasEl.style.display === 'block' && lastVideoFrameTs > 0 && (Date.now() - lastVideoFrameTs) > 6500) {
+          const stalledSec = Math.round((Date.now() - lastVideoFrameTs) / 1000);
+          setBadge('Stalled', 'warn');
+          setStatus(`Stream paused — no new frame for ${stalledSec}s. Waiting or click Retry.`);
+          btnRetryTop.style.display = 'inline-flex';
         }
         updateAudioBar();
       }, 1500);
@@ -1106,24 +1172,47 @@
       };
       ws.onclose = () => { if (pubWs === ws) pubWs = null; };
 
-      // Offscreen snapshot loop ONLY while WebRTC P2P isn't connected — 0 overhead once P2P connects!
+      // Attach offscreen video to DOM (opacity:0, 2x2px) so Chromium NEVER throttles or leaves videoWidth=0!
       if (!senderSnapVideo) {
         senderSnapVideo = document.createElement('video');
         senderSnapVideo.muted = true;
+        senderSnapVideo.autoplay = true;
         senderSnapVideo.playsInline = true;
+        senderSnapVideo.setAttribute('playsinline', '');
+        senderSnapVideo.style.cssText = 'position:fixed;width:2px;height:2px;opacity:0;pointer-events:none;bottom:0;right:0;z-index:-1;';
+        document.body.appendChild(senderSnapVideo);
       }
       senderSnapVideo.srcObject = localStream;
       senderSnapVideo.play().catch(() => {});
       if (!senderSnapCanvas) senderSnapCanvas = document.createElement('canvas');
-      if (senderRelayTimer) clearInterval(senderRelayTimer);
-      senderRelayTimer = setInterval(() => {
-        if (!localStream || senderRtcConnected || !pubWs || pubWs.readyState !== WebSocket.OPEN) return;
-        if (pubWs.bufferedAmount > 256 * 1024) return;
+      if (senderRelayTimer) clearTimeout(senderRelayTimer);
+      senderSnapBusy = false;
+
+      const scheduleNextSnap = (delayMs = 110) => {
+        if (senderRelayTimer) clearTimeout(senderRelayTimer);
+        if (!localStream || role !== 'sender') return;
+        senderRelayTimer = setTimeout(captureAndSendSnap, delayMs);
+      };
+
+      const captureAndSendSnap = () => {
+        if (!localStream || role !== 'sender') return;
+        if (senderRtcConnected || !pubWs || pubWs.readyState !== WebSocket.OPEN) {
+          scheduleNextSnap(400);
+          return;
+        }
+        if (senderSnapBusy || pubWs.bufferedAmount > 320 * 1024) {
+          scheduleNextSnap(120);
+          return;
+        }
         const vw = senderSnapVideo.videoWidth;
         const vh = senderSnapVideo.videoHeight;
-        if (!vw || !vh) return;
+        if (!vw || !vh) {
+          senderSnapVideo.play().catch(() => {});
+          scheduleNextSnap(120);
+          return;
+        }
         const qMode = document.getElementById('qualitySel').value;
-        const maxDim = qMode === 'ultra' ? 1440 : qMode === 'fast' ? 854 : 1152;
+        const maxDim = qMode === 'ultra' ? 1280 : qMode === 'fast' ? 854 : 1152;
         const scale = Math.min(1, maxDim / Math.max(vw, vh));
         const tw = Math.max(2, Math.round(vw * scale));
         const th = Math.max(2, Math.round(vh * scale));
@@ -1131,16 +1220,27 @@
           senderSnapCanvas.width = tw;
           senderSnapCanvas.height = th;
         }
-        const sctx = senderSnapCanvas.getContext('2d');
+        const sctx = senderSnapCanvas.getContext('2d', { alpha: false }) || senderSnapCanvas.getContext('2d');
         sctx.drawImage(senderSnapVideo, 0, 0, tw, th);
+        senderSnapBusy = true;
         senderSnapCanvas.toBlob(blob => {
-          if (blob && pubWs && pubWs.readyState === WebSocket.OPEN && !senderRtcConnected) {
-            blob.arrayBuffer().then(buf => {
-              if (pubWs && pubWs.readyState === WebSocket.OPEN && !senderRtcConnected) pubWs.send(buf);
-            }).catch(() => {});
+          if (!blob || !pubWs || pubWs.readyState !== WebSocket.OPEN || senderRtcConnected) {
+            senderSnapBusy = false;
+            scheduleNextSnap(150);
+            return;
           }
-        }, 'image/jpeg', qMode === 'ultra' ? 0.78 : qMode === 'fast' ? 0.58 : 0.7);
-      }, 150);
+          blob.arrayBuffer().then(buf => {
+            if (pubWs && pubWs.readyState === WebSocket.OPEN && !senderRtcConnected) {
+              pubWs.send(buf);
+            }
+          }).catch(() => {}).finally(() => {
+            senderSnapBusy = false;
+            scheduleNextSnap(110);
+          });
+        }, 'image/jpeg', qMode === 'ultra' ? 0.78 : qMode === 'fast' ? 0.62 : 0.72);
+      };
+
+      scheduleNextSnap(80);
     }
 
     async function reofferToViewer() {
@@ -1183,6 +1283,15 @@
       } catch (e) { setStatus('Screen share cancelled: ' + e.message); return; }
 
       stopMediaOnly();
+      // Bug 1 fix: Always generate a fresh unique room code for every new browser sharing session!
+      const freshCode = generateRoomCode(8);
+      codeEl.value = freshCode;
+      try {
+        history.replaceState(null, '', `${location.pathname}?room=${encodeURIComponent(freshCode)}`);
+      } catch {}
+      seenMsgIds.clear();
+      chatList.innerHTML = '';
+
       localStream = pickedStream;
       const vt = localStream.getVideoTracks()[0];
       if (vt) vt.onended = () => hangup();
@@ -1193,10 +1302,11 @@
       videoEl.style.display = 'none';
       lastStageMode = 'sender';
       stageHint.style.display = 'block';
-      stageHint.textContent = `📤 Sharing room ${getCode()} — waiting for viewer to click Watch Stream (local preview hidden).`;
+      stageHint.textContent = `📤 Sharing NEW room ${freshCode} — copy share link so viewers can watch (local preview hidden).`;
       const prevBtn = document.getElementById('btnPreview');
       if (prevBtn) { prevBtn.style.display = 'inline-flex'; prevBtn.textContent = '👁 Show Preview'; }
       showConnOverlay('idle', '', '', false);
+      updateRoleButtons();
 
       connectSignalWs();
       connectSenderPublishFallback();
@@ -1217,17 +1327,22 @@
       const sendOffer = () => sendSig({ type: 'offer', data: offer });
       if (sigWs.readyState === WebSocket.OPEN) sendOffer();
       else sigWs.addEventListener('open', sendOffer, { once: true });
-      setBadge(`Sharing · ${getCode()}`, 'ok');
-      setStatus(`📤 Sharing room ${getCode()} — waiting for viewer (copy link for other device)!`);
-      statsEl.textContent = `Role: Sender (WebRTC + Relay ready) · Viewers: ${viewerCount}`;
+      setBadge(`Sharing · ${freshCode}`, 'ok');
+      setStatus(`📤 Sharing NEW room ${freshCode} — tap Copy Share Link and open it on the receiver device!`);
+      statsEl.textContent = `Role: Sender (WebRTC + Relay active) · Room: ${freshCode} · Viewers: ${viewerCount}`;
       updateAudioBar();
     }
 
     function startViewer(isRetry = false) {
+      if (role === 'sender' && localStream && !isRetry) {
+        setStatus('You are currently sharing your screen. Click Stop first (or use Show Preview) to watch another room.');
+        return;
+      }
       if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
       manualStopped = false;
       role = 'viewer';
       webrtcVideoActive = false;
+      rxFrameTimestamps = [];
       if (!isRetry) {
         reconnectAttempt = 0;
         reconnectStartedMs = 0;
@@ -1240,6 +1355,7 @@
       stageHint.style.display = lastVideoFrameTs > 0 && canvasEl.style.display === 'block' ? 'none' : 'block';
       stageHint.textContent = `Connected to room ${getCode()} — waiting for sender...`;
       setStatus(`Connected to room ${getCode()} — waiting for sender...`);
+      updateRoleButtons();
       updateAudioBar();
     }
 
@@ -1258,45 +1374,82 @@
       const id = `${CLIENT_ID.slice(0, 6)}-${Date.now()}`;
       chatInput.value = '';
       appendBubble(id, from, text, true);
-      sendSig({ type: 'chat', id, from, text });
+      const sentWs = sendRoomJson({ type: 'chat', id, clientId: CLIENT_ID, from, text });
+      let sentDc = false;
       if (dc && dc.readyState === 'open') {
-        try { dc.send(JSON.stringify({ type: 'chat', id, from, text })); } catch {}
+        try { dc.send(JSON.stringify({ type: 'chat', id, from, text })); sentDc = true; } catch {}
       }
+      chatStatusEl.textContent = (sentWs || sentDc)
+        ? `Message sent to room ${getCode()} ✓`
+        : '⚠ Offline — reconnecting to room chat...';
+      if (!sentWs) connectSignalWs(true);
     }
 
     async function toggleVoiceNote() {
       const btn = document.getElementById('btnVn');
       if (mediaRec && mediaRec.state === 'recording') {
-        mediaRec.stop(); btn.textContent = '🎙 Record Voice Note'; return;
+        if (vnTimer) { clearInterval(vnTimer); vnTimer = null; }
+        mediaRec.stop();
+        btn.textContent = '🎙 Record Voice Note';
+        return;
       }
       try {
         const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-        vnChunks = []; mediaRec = new MediaRecorder(s);
-        mediaRec.ondataavailable = e => { if (e.data.size > 0) vnChunks.push(e.data); };
+        vnChunks = [];
+        vnStartMs = Date.now();
+        const mimePref = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(m => MediaRecorder.isTypeSupported?.(m));
+        mediaRec = mimePref ? new MediaRecorder(s, { mimeType: mimePref }) : new MediaRecorder(s);
+        mediaRec.ondataavailable = e => { if (e.data && e.data.size > 0) vnChunks.push(e.data); };
         mediaRec.onstop = async () => {
+          if (vnTimer) { clearInterval(vnTimer); vnTimer = null; }
           s.getTracks().forEach(t => t.stop());
           const rawBlob = new Blob(vnChunks, { type: mediaRec.mimeType || 'audio/webm' });
+          if (rawBlob.size < 200) {
+            chatStatusEl.textContent = '⚠ Voice note too short — record at least 1 second.';
+            return;
+          }
           const from = (nameEl.value || 'Web User').trim();
           const id = `${CLIENT_ID.slice(0, 6)}-vn-${Date.now()}`;
+          chatStatusEl.textContent = 'Sending voice note...';
           try {
             const { b64, wavBlob, dur } = await blobToCleanWavBase64(rawBlob, 16000);
             appendBubble(id, from, '', true, URL.createObjectURL(wavBlob));
-            sendSig({ type: 'voice_note', id, from, mime: 'audio/wav', audioBase64: b64, durationSec: dur, sampleRate: 16000 });
+            const sentWs = sendRoomJson({ type: 'voice_note', id, clientId: CLIENT_ID, from, mime: 'audio/wav', audioBase64: b64, durationSec: dur, sampleRate: 16000 });
+            let sentDc = false;
             if (dc && dc.readyState === 'open') {
-              try { dc.send(JSON.stringify({ type: 'voice', id, from, mime: 'audio/wav', data: b64 })); } catch {}
+              try { dc.send(JSON.stringify({ type: 'voice', id, from, mime: 'audio/wav', data: b64 })); sentDc = true; } catch {}
             }
+            chatStatusEl.textContent = (sentWs || sentDc)
+              ? `Voice note sent (${dur}s) ✓`
+              : '⚠ Offline — voice note could not be delivered.';
           } catch {
             const reader = new FileReader();
             reader.onload = () => {
               const b64 = String(reader.result).split(',')[1];
               appendBubble(id, from, '', true, URL.createObjectURL(rawBlob));
-              sendSig({ type: 'voice_note', id, from, mime: rawBlob.type, audioBase64: b64, durationSec: 3 });
+              const sentWs = sendRoomJson({ type: 'voice_note', id, clientId: CLIENT_ID, from, mime: rawBlob.type || 'audio/webm', audioBase64: b64, durationSec: Math.max(1, Math.round((Date.now() - vnStartMs) / 1000)) });
+              chatStatusEl.textContent = sentWs ? 'Voice note sent ✓' : '⚠ Offline — voice note could not be delivered.';
             };
             reader.readAsDataURL(rawBlob);
           }
         };
-        mediaRec.start(); btn.textContent = '⏹ Stop & Send Voice Note';
-      } catch (e) { setStatus('Mic error: ' + e.message); }
+        mediaRec.start(250);
+        btn.textContent = '⏹ Stop & Send (0s)';
+        chatStatusEl.textContent = '🔴 Recording voice note... (max 25s)';
+        if (vnTimer) clearInterval(vnTimer);
+        vnTimer = setInterval(() => {
+          const sec = Math.floor((Date.now() - vnStartMs) / 1000);
+          btn.textContent = `⏹ Stop & Send (${sec}s)`;
+          if (sec >= 25 && mediaRec && mediaRec.state === 'recording') {
+            clearInterval(vnTimer); vnTimer = null;
+            mediaRec.stop();
+            btn.textContent = '🎙 Record Voice Note';
+          }
+        }, 500);
+      } catch (e) {
+        chatStatusEl.textContent = '⚠ Mic blocked: ' + (e.message || 'allow microphone permission.');
+        setStatus('Mic error: ' + e.message);
+      }
     }
 
     async function sendSelectedFiles() {
@@ -1455,7 +1608,8 @@
     }
     function stopMediaOnly() {
       if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
-      if (senderRelayTimer) { clearInterval(senderRelayTimer); senderRelayTimer = null; }
+      if (senderRelayTimer) { clearTimeout(senderRelayTimer); senderRelayTimer = null; }
+      senderSnapBusy = false;
       if (senderSnapVideo) { senderSnapVideo.srcObject = null; }
       senderRtcConnected = false;
       senderHasAnswer = false;
@@ -1488,8 +1642,9 @@
       setBadge('Disconnected', 'err');
       stageHint.style.display = 'block';
       stageHint.textContent = 'Stream stopped.';
-      setStatus('Stopped — click Watch Stream to reconnect.');
+      setStatus('Stopped — click Watch Stream or Share My Screen to start.');
       btnRetryTop.style.display = 'inline-flex';
+      updateRoleButtons();
       updateAudioBar();
     }
 
