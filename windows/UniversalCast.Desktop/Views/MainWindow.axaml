@@ -647,11 +647,12 @@
                    IsVisible="{Binding HasReceivedFrame}"
                    HorizontalAlignment="Center" VerticalAlignment="Center"
                    DoubleTapped="OnVideoDoubleTapped" />
-            <Border Background="#DD0B1120" CornerRadius="14" Padding="12,8" Margin="18"
-                    HorizontalAlignment="Center" VerticalAlignment="Bottom" BorderBrush="#475569" BorderThickness="1">
+            <!-- Semi-transparent Fullscreen Bottom Controls Dock (Hide/Show with button or H key) -->
+            <Border IsVisible="{Binding IsFullScreenControlsVisible}" Background="#660B1120" CornerRadius="16" Padding="12,8" Margin="18"
+                    HorizontalAlignment="Center" VerticalAlignment="Bottom" BorderBrush="#4494A3B8" BorderThickness="1">
                 <StackPanel Spacing="6">
                     <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" MaxWidth="1180">
-                        <TextBlock Text="{Binding ActiveStatsText}" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,10,4" />
+                        <TextBlock Text="{Binding ActiveStatsText}" FontSize="11" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,10,4" />
                         <Button Content="⏮" ToolTip.Tip="Previous track (Shift+← / J)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="8,4" Margin="0,0,5,4" />
                         <Button Content="⏪" ToolTip.Tip="Seek Backward (←)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="seek_back" Padding="8,4" Margin="0,0,5,4" />
                         <Button Content="⏯" ToolTip.Tip="Play / Pause (Space / K)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" Margin="0,0,5,4" />
@@ -666,13 +667,21 @@
                         <Button Content="{Binding ReceiverAudioButtonText}" ToolTip.Tip="Receiver Audio (A)" Command="{Binding ToggleReceiverAudioMuteCommand}" Padding="9,4" Margin="0,0,5,4" />
                         <Button Content="📁 Files" ToolTip.Tip="Browse Sender Files (B)" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="9,4" Margin="0,0,5,4" />
                         <Button Content="Fit / Fill" ToolTip.Tip="Toggle Fit / Fill (F)" Command="{Binding ToggleVideoFitCommand}" Padding="10,4" Margin="0,0,5,4" />
-                        <Button Classes="primary" Content="Exit Full Screen (Esc)" Command="{Binding ExitReceiverFullScreenCommand}" Padding="10,4" Margin="0,0,5,4" />
+                        <Button Content="▼ Hide" ToolTip.Tip="Hide Controls (H)" Command="{Binding ToggleFullScreenControlsCommand}" Padding="10,4" Margin="0,0,5,4" />
+                        <Button Classes="primary" Content="Exit (Esc)" Command="{Binding ExitReceiverFullScreenCommand}" Padding="10,4" Margin="0,0,5,4" />
                         <Button Classes="danger" Content="Stop" ToolTip.Tip="Stop (Ctrl+Shift+S)" Command="{Binding StopReceiveModeCommand}" Padding="10,4" Margin="0,0,5,4" />
                     </WrapPanel>
-                    <TextBlock Text="Shortcuts: Space/K Play-Pause · ←/→ Rewind/Forward · Shift+←/→ Prev/Next · ↑/↓ Vol · M Mute · A Audio · T Talk · C Chat · F Fit/Fill · B Files · Esc Exit"
-                               FontSize="10.5" Foreground="#94A3B8" HorizontalAlignment="Center" />
+                    <TextBlock Text="Shortcuts: Space Play-Pause · ←/→ Rewind/Forward · Shift+←/→ Prev/Next · ↑/↓ Vol · M Mute · A Audio · T Talk · C Chat · F Fit · B Files · H Hide/Show · Esc Exit"
+                               FontSize="10.5" Foreground="#CBD5E1" HorizontalAlignment="Center" />
                 </StackPanel>
             </Border>
+            <Button IsVisible="{Binding !IsFullScreenControlsVisible}"
+                    Content="▲ Controls (H)"
+                    ToolTip.Tip="Show Fullscreen Controls (H)"
+                    Command="{Binding ToggleFullScreenControlsCommand}"
+                    HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                    Margin="0,0,0,14" Padding="14,6"
+                    Background="#550B1120" Foreground="#F8FAFC" BorderBrush="#4494A3B8" BorderThickness="1" CornerRadius="16" />
         </Grid>
 
         <!-- Remote Sender Files Browser Modal Overlay -->

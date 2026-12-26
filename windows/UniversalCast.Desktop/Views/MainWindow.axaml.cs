@@ -138,6 +138,10 @@ public partial class MainWindow : Window
                 vm.OpenRemoteFilesBrowserCommand.Execute(null);
                 e.Handled = true;
                 break;
+            case Key.H:
+                vm.ToggleFullScreenControlsCommand.Execute(null);
+                e.Handled = true;
+                break;
         }
     }
 

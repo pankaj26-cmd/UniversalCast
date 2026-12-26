@@ -110,6 +110,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private Avalonia.Media.Stretch _videoStretchMode = Avalonia.Media.Stretch.Uniform;
     [ObservableProperty] private bool _isVideoFullscreenFit = true;
     [ObservableProperty] private bool _isReceiverFullScreen;
+    [ObservableProperty] private bool _isFullScreenControlsVisible = true;
     [ObservableProperty] private bool _isSplashVisible = true;
     [ObservableProperty] private double _splashOpacity = 1.0;
 
@@ -1595,9 +1596,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     }
 
     [RelayCommand]
+    private void ToggleFullScreenControls() => IsFullScreenControlsVisible = !IsFullScreenControlsVisible;
+
+    [RelayCommand]
     private void ToggleReceiverFullScreen()
     {
         IsReceiverFullScreen = !IsReceiverFullScreen;
+        if (IsReceiverFullScreen) IsFullScreenControlsVisible = true;
         FullScreenRequested?.Invoke(IsReceiverFullScreen);
     }
 
