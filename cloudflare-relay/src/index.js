@@ -277,6 +277,16 @@ export class RoomHub {
       return;
     }
 
+    if (type === 'request_offer' && (role === 'watch' || role === 'sig_viewer')) {
+      this.broadcastToRoles(['sig_sender', 'publish'], JSON.stringify({ type: 'request_offer', clientId: meta.clientId }));
+      return;
+    }
+
+    if (type === 'p2p_video_playing' && (role === 'watch' || role === 'sig_viewer')) {
+      this.broadcastToRoles(['sig_sender', 'publish'], JSON.stringify({ type: 'p2p_video_playing', active: Boolean(json.active), clientId: meta.clientId }));
+      return;
+    }
+
     // WebRTC SDP / ICE signaling (Browser <-> Browser & Android -> Browser)
     if (type === 'offer') {
       this.lastOffer = json.data || null;

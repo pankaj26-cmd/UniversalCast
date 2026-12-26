@@ -330,7 +330,7 @@
     let sigWs = null, watchWs = null, pubWs = null, pc = null, dc = null;
     let localStream = null, micStream = null, micAudioCtx = null, micProc = null, audioCtx = null, nextAudioTime = 0;
     let role = 'viewer', micOn = false, speakerMuted = false, webrtcVideoActive = false;
-    let localPreviewEnabled = false, senderRtcConnected = false, senderRelayTimer = null, senderSnapVideo = null, senderSnapCanvas = null, senderSnapBusy = false, senderOfferTs = 0, senderHasAnswer = false;
+    let localPreviewEnabled = false, senderRtcConnected = false, senderViewerP2pActive = false, activeViewerClientId = '', senderRelayTimer = null, senderSnapVideo = null, senderSnapCanvas = null, senderSnapBusy = false, senderOfferTs = 0, senderHasAnswer = false;
     let vnTimer = null, vnStartMs = 0, rxFrameTimestamps = [];
 
     function generateRoomCode(len = 8) {
@@ -711,10 +711,25 @@
           statsEl.textContent = statsEl.textContent.replace(/Viewers: \d+/, `Viewers: ${viewerCount}`);
         }
       } else if (t === 'viewer_joined' && role === 'sender' && localStream) {
+        const incomingId = String(msg.clientId || '');
+        const isNewViewer = incomingId && incomingId !== activeViewerClientId;
         const st = pc?.connectionState;
-        const recentOffer = (Date.now() - senderOfferTs) < 4000;
-        if (st !== 'connected' && st !== 'connecting' && (!recentOffer || !senderHasAnswer)) {
+        const recentOffer = (Date.now() - senderOfferTs) < 2500;
+        if (isNewViewer || (st !== 'connected' && (!recentOffer || !senderHasAnswer))) {
+          activeViewerClientId = incomingId || activeViewerClientId;
+          senderViewerP2pActive = false;
           reofferToViewer();
+        }
+      } else if (t === 'request_offer' && role === 'sender' && localStream) {
+        activeViewerClientId = String(msg.clientId || activeViewerClientId);
+        senderViewerP2pActive = false;
+        reofferToViewer();
+      } else if (t === 'p2p_video_playing' && role === 'sender') {
+        senderViewerP2pActive = Boolean(msg.active);
+        if (senderViewerP2pActive) {
+          setBadge(`Sharing · ${getCode()}`, 'ok');
+          setStatus(`📤 Viewer watching live via Direct WebRTC P2P HD! (${viewerCount || 1} viewer)`);
+          statsEl.textContent = `Role: Sender (Direct WebRTC P2P HD) · Viewers: ${Math.max(1, viewerCount)}`;
         }
       } else if (t === 'audio_state') {
         senderAudioState = String(msg.state || 'unknown');
@@ -833,7 +848,12 @@
         sigReconnectAttempt = 0;
         setBadge(`Connected · ${code}`, 'ok');
         chatStatusEl.textContent = `Connected to Cloudflare DO room ${code} (instant WebSocket)`;
-        if (role === 'viewer') sendQuality();
+        if (role === 'viewer') {
+          sendQuality();
+          if (isRetry || !webrtcVideoActive) {
+            ws.send(JSON.stringify({ type: 'request_offer', clientId: CLIENT_ID }));
+          }
+        }
         if (isRetry && !webrtcVideoActive && (Date.now() - lastVideoFrameTs) > 3000) {
           setStatus(`Connected to room ${code} — waiting for sender stream...`);
         }
@@ -956,7 +976,13 @@
     function setupDc(channel) {
       dc = channel;
       dc.binaryType = 'arraybuffer';
-      dc.onopen = () => setStatus('LIVE — Direct WebRTC P2P encrypted (DTLS-SRTP)!');
+      dc.onopen = () => {
+        if (role === 'sender') {
+          setStatus(`Viewer connected — streaming video (${senderViewerP2pActive ? 'Direct P2P HD' : 'Relay + upgrading to P2P'})...`);
+        } else {
+          setStatus('DataChannel connected — loading live video...');
+        }
+      };
       dc.onmessage = async (ev) => {
         if (typeof ev.data === 'string') {
           const msg = JSON.parse(ev.data);
@@ -1024,10 +1050,15 @@
       videoEl.onplaying = () => {
         webrtcVideoActive = true;
         lastVideoFrameTs = Date.now();
+        canvasEl.style.display = 'none';
+        videoEl.style.display = 'block';
         stageHint.style.display = 'none';
         showConnOverlay('connected', '', '', false);
         setBadge(`Connected · ${getCode()}`, 'ok');
         setStatus('LIVE — Direct WebRTC P2P encrypted (30 FPS HD)!');
+        if (role === 'viewer') {
+          sendRoomJson({ type: 'p2p_video_playing', active: true, clientId: CLIENT_ID });
+        }
         updateAudioBar();
       };
       pc.ondatachannel = e => setupDc(e.channel);
@@ -1046,16 +1077,19 @@
           if (st === 'connected') {
             senderRtcConnected = true;
             setBadge(`Sharing · ${getCode()}`, 'ok');
-            setStatus(`📤 Sharing live via Direct WebRTC P2P HD · Viewers: ${viewerCount}`);
+            setStatus(senderViewerP2pActive
+              ? `📤 Viewer watching live via Direct WebRTC P2P HD · Viewers: ${Math.max(1, viewerCount)}`
+              : `📤 Connected — confirming viewer video (Relay active as safety net)...`);
             if (!localPreviewEnabled) {
               stageHint.style.display = 'block';
-              stageHint.textContent = `📤 Sharing live to room ${getCode()} (Direct WebRTC P2P HD) — local preview hidden.`;
+              stageHint.textContent = `📤 Sharing live to room ${getCode()} — local preview hidden.`;
             }
           } else if (st === 'failed' || st === 'disconnected' || st === 'closed') {
             senderRtcConnected = false;
+            senderViewerP2pActive = false;
             setStatus(`Sharing via Cloudflare Live Relay (direct P2P ${st}) · Viewers: ${viewerCount}`);
           }
-          statsEl.textContent = `Role: Sender · WebRTC: ${st} · Viewers: ${viewerCount}`;
+          statsEl.textContent = `Role: Sender · WebRTC: ${st} · P2P-Video: ${senderViewerP2pActive ? 'Confirmed' : 'Relay Backup'} · Viewers: ${viewerCount}`;
           return;
         }
         if (st === 'connected') {
@@ -1196,7 +1230,8 @@
 
       const captureAndSendSnap = () => {
         if (!localStream || role !== 'sender') return;
-        if (senderRtcConnected || !pubWs || pubWs.readyState !== WebSocket.OPEN) {
+        // ONLY stop relay snapshots once the RECEIVER explicitly confirms decoded WebRTC video is playing!
+        if (senderViewerP2pActive || !pubWs || pubWs.readyState !== WebSocket.OPEN) {
           scheduleNextSnap(400);
           return;
         }
@@ -1224,13 +1259,13 @@
         sctx.drawImage(senderSnapVideo, 0, 0, tw, th);
         senderSnapBusy = true;
         senderSnapCanvas.toBlob(blob => {
-          if (!blob || !pubWs || pubWs.readyState !== WebSocket.OPEN || senderRtcConnected) {
+          if (!blob || !pubWs || pubWs.readyState !== WebSocket.OPEN || senderViewerP2pActive) {
             senderSnapBusy = false;
             scheduleNextSnap(150);
             return;
           }
           blob.arrayBuffer().then(buf => {
-            if (pubWs && pubWs.readyState === WebSocket.OPEN && !senderRtcConnected) {
+            if (pubWs && pubWs.readyState === WebSocket.OPEN && !senderViewerP2pActive) {
               pubWs.send(buf);
             }
           }).catch(() => {}).finally(() => {
@@ -1270,6 +1305,8 @@
       role = 'sender';
       webrtcVideoActive = false;
       senderRtcConnected = false;
+      senderViewerP2pActive = false;
+      activeViewerClientId = '';
       senderHasAnswer = false;
       localPreviewEnabled = false;
       if (watchWs) { try { watchWs.close(); } catch {} watchWs = null; }
@@ -1336,6 +1373,11 @@
     function startViewer(isRetry = false) {
       if (role === 'sender' && localStream && !isRetry) {
         setStatus('You are currently sharing your screen. Click Stop first (or use Show Preview) to watch another room.');
+        return;
+      }
+      // If viewer is already actively playing video (e.g. opened ?room= link then tapped Watch Stream), don't kill it!
+      if (!isRetry && role === 'viewer' && (webrtcVideoActive || ((Date.now() - lastVideoFrameTs) < 2500 && canvasEl.style.display === 'block'))) {
+        setStatus(`Already watching live stream in room ${getCode()}!`);
         return;
       }
       if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
@@ -1612,6 +1654,8 @@
       senderSnapBusy = false;
       if (senderSnapVideo) { senderSnapVideo.srcObject = null; }
       senderRtcConnected = false;
+      senderViewerP2pActive = false;
+      activeViewerClientId = '';
       senderHasAnswer = false;
       localPreviewEnabled = false;
       micOn = false;
