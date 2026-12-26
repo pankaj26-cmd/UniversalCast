@@ -29,6 +29,10 @@ class LocalSignalingClient(
     private val onSessionReady: () -> Unit,
     private val onVideoFrameReceived: (EncryptedVideoFrame) -> Unit = {},
     private val onRemoteMediaControl: (String) -> Unit = {},
+    private val onRemoteFileListRequested: (String) -> Unit = {},
+    private val onRemoteFileListReceived: (JSONObject) -> Unit = {},
+    private val onRemoteFileOpenRequested: (String) -> Unit = {},
+    private val onRemoteFileOpenResultReceived: (Boolean, String, String) -> Unit = { _, _, _ -> },
     private val onClosed: (reason: String) -> Unit
 ) {
     private val client = OkHttpClient.Builder()
@@ -143,6 +147,22 @@ class LocalSignalingClient(
                         val action = payload.optString("action")
                         if (action.isNotBlank()) onRemoteMediaControl(action)
                     }
+                    "remote_file_list_request" -> {
+                        onRemoteFileListRequested(payload.optString("path", ""))
+                    }
+                    "remote_file_list_response" -> {
+                        onRemoteFileListReceived(payload)
+                    }
+                    "remote_file_open" -> {
+                        onRemoteFileOpenRequested(payload.optString("path", ""))
+                    }
+                    "remote_file_open_result" -> {
+                        onRemoteFileOpenResultReceived(
+                            payload.optBoolean("ok", false),
+                            payload.optString("path", ""),
+                            payload.optString("message", "")
+                        )
+                    }
                     "error" -> {
                         val msg = payload.optString("message", payload.optString("title", "Signaling error"))
                         onPairRejected(msg)
@@ -203,6 +223,22 @@ class LocalSignalingClient(
 
     fun sendRemoteTap(nx: Double, ny: Double) {
         send("remote_input", JSONObject().put("kind", "tap").put("nx", nx).put("ny", ny))
+    }
+
+    fun requestRemoteFileList(path: String) {
+        send("remote_file_list_request", JSONObject().put("path", path))
+    }
+
+    fun sendRemoteFileListResponse(payload: JSONObject) {
+        send("remote_file_list_response", payload)
+    }
+
+    fun requestRemoteFileOpen(path: String) {
+        send("remote_file_open", JSONObject().put("path", path))
+    }
+
+    fun sendRemoteFileOpenResult(ok: Boolean, path: String, message: String) {
+        send("remote_file_open_result", JSONObject().put("ok", ok).put("path", path).put("message", message))
     }
 
     fun stopSession(reason: String = "Stopped by Android user") {

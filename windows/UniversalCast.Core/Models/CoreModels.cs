@@ -152,6 +152,7 @@ public sealed record AppSettings
     public string RemoteRelayUrl { get; init; } = string.Empty;
     public bool AllowRemoteMediaControl { get; init; } = false;
     public bool AllowRemoteDeviceControl { get; init; } = false;
+    public bool AllowRemoteFileAccess { get; init; } = false;
     public bool PreserveNativeResolution { get; init; } = true;
 
     public static AppSettings CreateSafeDefaults(string? deviceName = null) => new()
@@ -172,6 +173,7 @@ public sealed record AppSettings
         RemoteRelayUrl = string.Empty,
         AllowRemoteMediaControl = false,
         AllowRemoteDeviceControl = false,
+        AllowRemoteFileAccess = false,
         PreserveNativeResolution = true
     };
 }
@@ -243,4 +245,38 @@ public static class SignalingTypes
     public const string HubPeerList = "hub_peer_list";
     public const string RemoteMediaControl = "remote_media_control";
     public const string RemoteInput = "remote_input";
+    public const string RemoteFileListRequest = "remote_file_list_request";
+    public const string RemoteFileListResponse = "remote_file_list_response";
+    public const string RemoteFileOpen = "remote_file_open";
+    public const string RemoteFileOpenResult = "remote_file_open_result";
 }
+
+public sealed record RemoteFileEntry(
+    string Name,
+    string Path,
+    bool IsDirectory,
+    long SizeBytes)
+{
+    public string Icon => IsDirectory ? "📁" : "📄";
+    public string SizeLabel => IsDirectory ? "Folder" : FormatBytes(SizeBytes);
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.0} KB";
+        if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024.0):0.0} MB";
+        return $"{bytes / (1024.0 * 1024.0 * 1024.0):0.00} GB";
+    }
+}
+
+public sealed record RemoteFileListResponse(
+    string Path,
+    string ParentPath,
+    bool Allowed,
+    string Error,
+    IReadOnlyList<RemoteFileEntry> Items);
+
+public sealed record RemoteFileOpenResult(
+    bool Ok,
+    string Path,
+    string Message);

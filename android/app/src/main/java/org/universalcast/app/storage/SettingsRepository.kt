@@ -23,6 +23,7 @@ data class AndroidAppSettings(
     val preserveNativeResolution: Boolean = true,
     val allowRemoteMediaControl: Boolean = false,
     val allowRemoteDeviceControl: Boolean = false,
+    val allowRemoteFileAccess: Boolean = false,
     val hubServerModeEnabled: Boolean = false,
     val remoteRelayUrl: String = ""
 )
@@ -47,6 +48,7 @@ class SettingsRepository(context: Context) {
         preserveNativeResolution = prefs.getBoolean("preserve_native_res", true),
         allowRemoteMediaControl = prefs.getBoolean("allow_media_ctrl", false),
         allowRemoteDeviceControl = prefs.getBoolean("allow_device_ctrl", false),
+        allowRemoteFileAccess = prefs.getBoolean("allow_remote_files", false),
         hubServerModeEnabled = prefs.getBoolean("hub_server_mode", false),
         remoteRelayUrl = prefs.getString("remote_relay_url", "") ?: ""
     )
@@ -72,6 +74,7 @@ class SettingsRepository(context: Context) {
             .putBoolean("preserve_native_res", settings.preserveNativeResolution)
             .putBoolean("allow_media_ctrl", settings.allowRemoteMediaControl)
             .putBoolean("allow_device_ctrl", settings.allowRemoteDeviceControl)
+            .putBoolean("allow_remote_files", settings.allowRemoteFileAccess)
             .putBoolean("hub_server_mode", settings.hubServerModeEnabled)
             .putString("remote_relay_url", settings.remoteRelayUrl.trim())
             .apply()

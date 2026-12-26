@@ -50,6 +50,11 @@ public sealed class LocalSignalingClient : IAsyncDisposable
     public event Action<ErrorInfo>? ErrorReceived;
     public event Action<string, string>? SdpOrIceReceived;
     public event Action<EncryptedVideoFrame>? VideoFrameReceived;
+    public event Action<string>? RemoteMediaControlReceived;
+    public event Action<string>? RemoteFileListRequested;
+    public event Action<RemoteFileListResponse>? RemoteFileListReceived;
+    public event Action<string>? RemoteFileOpenRequested;
+    public event Action<RemoteFileOpenResult>? RemoteFileOpenResultReceived;
 
     public LocalSignalingClient(DeviceIdentity identity, string displayName, SafeLogger logger)
     {
@@ -177,6 +182,18 @@ public sealed class LocalSignalingClient : IAsyncDisposable
 
     public Task JoinHubRoomAsync(string roomId, CancellationToken cancellationToken = default)
         => SendAsync(SignalingTypes.HubJoinRoom, new { roomId }, cancellationToken);
+
+    public Task RequestRemoteFileListAsync(string path, CancellationToken cancellationToken = default)
+        => SendAsync(SignalingTypes.RemoteFileListRequest, new { path }, cancellationToken);
+
+    public Task SendRemoteFileListResponseAsync(RemoteFileListResponse response, CancellationToken cancellationToken = default)
+        => SendAsync(SignalingTypes.RemoteFileListResponse, response, cancellationToken);
+
+    public Task RequestRemoteFileOpenAsync(string path, CancellationToken cancellationToken = default)
+        => SendAsync(SignalingTypes.RemoteFileOpen, new { path }, cancellationToken);
+
+    public Task SendRemoteFileOpenResultAsync(RemoteFileOpenResult result, CancellationToken cancellationToken = default)
+        => SendAsync(SignalingTypes.RemoteFileOpenResult, result, cancellationToken);
 
     public Task SendStatsAsync(SessionStats stats, CancellationToken cancellationToken = default)
         => SendAsync(SignalingTypes.StatsReport, stats, cancellationToken);
@@ -309,6 +326,38 @@ public sealed class LocalSignalingClient : IAsyncDisposable
             case SignalingTypes.SdpAnswer:
             case SignalingTypes.IceCandidate:
                 SdpOrIceReceived?.Invoke(msg.Type, msg.Payload.GetRawText());
+                break;
+
+            case SignalingTypes.RemoteMediaControl:
+                var mediaAction = TryGetString(msg.Payload, "action");
+                if (!string.IsNullOrWhiteSpace(mediaAction))
+                    RemoteMediaControlReceived?.Invoke(mediaAction);
+                break;
+
+            case SignalingTypes.RemoteFileListRequest:
+                RemoteFileListRequested?.Invoke(TryGetString(msg.Payload, "path") ?? "");
+                break;
+
+            case SignalingTypes.RemoteFileListResponse:
+                try
+                {
+                    var resp = JsonSerializer.Deserialize<RemoteFileListResponse>(msg.Payload.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (resp is not null) RemoteFileListReceived?.Invoke(resp);
+                }
+                catch { }
+                break;
+
+            case SignalingTypes.RemoteFileOpen:
+                RemoteFileOpenRequested?.Invoke(TryGetString(msg.Payload, "path") ?? "");
+                break;
+
+            case SignalingTypes.RemoteFileOpenResult:
+                try
+                {
+                    var res = JsonSerializer.Deserialize<RemoteFileOpenResult>(msg.Payload.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (res is not null) RemoteFileOpenResultReceived?.Invoke(res);
+                }
+                catch { }
                 break;
 
             case SignalingTypes.Error:

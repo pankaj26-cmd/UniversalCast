@@ -25,7 +25,7 @@ data class UpdateInfo(
  * Never blocks offline LAN casting.
  */
 object UpdateChecker {
-    const val CURRENT_VERSION = "0.4.0"
+    const val CURRENT_VERSION = "0.5.0"
     const val DEFAULT_FEED_URL = "https://api.github.com/repos/pankaj26-cmd/UniversalCast/releases/latest"
 
     private val client = OkHttpClient.Builder()

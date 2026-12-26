@@ -249,10 +249,11 @@
 
                                     <Border Classes="card">
                                         <StackPanel Spacing="8">
-                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
                                                 <TextBlock Text="Live Receiver Viewport" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
-                                                <Button Grid.Column="1" Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" />
-                                                <Button Grid.Column="2" Classes="primary" Content="Full Screen (F11)" Command="{Binding ToggleReceiverFullScreenCommand}" />
+                                                <Button Grid.Column="1" Content="📁 Sender Files" Command="{Binding OpenRemoteFilesBrowserCommand}" />
+                                                <Button Grid.Column="2" Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" />
+                                                <Button Grid.Column="3" Classes="primary" Content="Full Screen (F11)" Command="{Binding ToggleReceiverFullScreenCommand}" />
                                             </Grid>
                                             <Border Background="#020617" CornerRadius="8" MinHeight="260" BorderBrush="#334155" BorderThickness="1">
                                                 <Grid>
@@ -260,6 +261,15 @@
                                                     <Image Source="{Binding ReceivedFrameBitmap}" RenderOptions.BitmapInterpolationMode="HighQuality" Stretch="{Binding VideoStretchMode}" IsVisible="{Binding HasReceivedFrame}" MaxHeight="420" DoubleTapped="OnVideoDoubleTapped" />
                                                 </Grid>
                                             </Border>
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <Button Content="⏮" ToolTip.Tip="Previous track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="9,4" />
+                                                <Button Content="⏯" ToolTip.Tip="Play / Pause" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" />
+                                                <Button Content="⏭" ToolTip.Tip="Next track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="9,4" />
+                                                <Button Content="🔉 -" ToolTip.Tip="Volume Down" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="9,4" />
+                                                <Button Content="🔊 +" ToolTip.Tip="Volume Up" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="9,4" />
+                                                <Button Content="🔇" ToolTip.Tip="Mute / Unmute" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="9,4" />
+                                                <Button Content="📁 Open File" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="10,4" />
+                                            </StackPanel>
                                             <TextBlock Text="{Binding ActiveSessionLabel}" Foreground="#4ADE80" />
                                             <TextBlock Text="{Binding ActiveStatsText}" FontSize="12" Foreground="#94A3B8" />
                                         </StackPanel>
@@ -322,7 +332,8 @@
                                     <CheckBox Content="Auto-accept previously trusted devices (matching ECDSA fingerprint)" IsChecked="{Binding SettingsAutoAcceptTrusted}" />
                                     <CheckBox Content="Enable Hub Server Mode (anyone connecting can cast &amp; receive via rooms)" IsChecked="{Binding SettingsHubServerMode}" />
                                     <CheckBox Content="Preserve full native sender resolution (zero downscaling)" IsChecked="{Binding SettingsPreserveNativeRes}" />
-                                    <CheckBox Content="Allow receiver to Play/Pause media on this PC" IsChecked="{Binding SettingsAllowMediaControl}" />
+                                    <CheckBox Content="Allow receiver to Play/Pause media &amp; adjust volume on this PC" IsChecked="{Binding SettingsAllowMediaControl}" />
+                                    <CheckBox Content="Allow receiver to browse &amp; open/play any file on this PC (explicit opt-in)" IsChecked="{Binding SettingsAllowRemoteFileAccess}" />
                                     <CheckBox Content="Allow receiver to control mouse/keyboard on this PC (explicit opt-in)" IsChecked="{Binding SettingsAllowRemoteControl}" />
                                     <StackPanel Spacing="6">
                                         <TextBlock Text="Any-Network Relay Server URL (optional ws:// or wss:// for cross-network)" FontSize="12" Foreground="#94A3B8" />
@@ -416,15 +427,54 @@
                     HorizontalAlignment="Right" VerticalAlignment="Top" BorderBrush="#334155" BorderThickness="1">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <TextBlock Text="{Binding ActiveStatsText}" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,6,0" />
-                    <Button Content="⏮" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="8,4" />
-                    <Button Content="⏯" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" />
-                    <Button Content="⏭" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="8,4" />
+                    <Button Content="⏮" ToolTip.Tip="Previous track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="8,4" />
+                    <Button Content="⏯" ToolTip.Tip="Play / Pause" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" />
+                    <Button Content="⏭" ToolTip.Tip="Next track" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="8,4" />
+                    <Button Content="🔉 -" ToolTip.Tip="Volume Down" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="8,4" />
+                    <Button Content="🔊 +" ToolTip.Tip="Volume Up" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="8,4" />
+                    <Button Content="🔇" ToolTip.Tip="Mute / Unmute" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="8,4" />
+                    <Button Content="📁 Files" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="9,4" />
                     <Button Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" Padding="10,4" />
                     <Button Classes="primary" Content="Exit Full Screen (Esc)" Command="{Binding ExitReceiverFullScreenCommand}" Padding="10,4" />
                     <Button Classes="danger" Content="Stop" Command="{Binding StopReceiveModeCommand}" Padding="10,4" />
                 </StackPanel>
             </Border>
         </Grid>
+
+        <!-- Remote Sender Files Browser Modal Overlay -->
+        <Border Grid.RowSpan="3" IsVisible="{Binding IsRemoteFilesOpen}" Background="#CC020617">
+            <Border Classes="card" Width="620" MaxHeight="560" HorizontalAlignment="Center" VerticalAlignment="Center" BorderBrush="#0D9488" BorderThickness="2">
+                <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+                        <TextBlock Text="Sender Device Files" FontSize="19" FontWeight="Bold" Foreground="White" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Content="Home" Command="{Binding BrowseRemoteRootCommand}" Padding="10,4" />
+                        <Button Grid.Column="2" Content="Up" Command="{Binding BrowseRemoteParentCommand}" Padding="10,4" />
+                        <Button Grid.Column="3" Content="Refresh" Command="{Binding RefreshRemoteFilesCommand}" Padding="10,4" />
+                        <Button Grid.Column="4" Classes="danger" Content="Close" Command="{Binding CloseRemoteFilesBrowserCommand}" Padding="10,4" />
+                    </Grid>
+                    <TextBlock Grid.Row="1" Text="{Binding RemoteFilesStatusText}" FontSize="12" Foreground="#5EEAD4" TextWrapping="Wrap" />
+                    <ScrollViewer Grid.Row="2" MaxHeight="360">
+                        <ItemsControl ItemsSource="{Binding RemoteFileItems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="models:RemoteFileEntry">
+                                    <Border Background="#0F172A" CornerRadius="8" Padding="10,7" Margin="0,3">
+                                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                                            <TextBlock Text="{Binding Icon}" FontSize="16" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="2" Text="{Binding SizeLabel}" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" />
+                                            <Button Grid.Column="3" Classes="primary" Content="Open" Padding="10,3"
+                                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenOrBrowseRemoteEntryCommand}"
+                                                    CommandParameter="{Binding}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                    <TextBlock Grid.Row="3" Text="Requires 'Allow receiver to browse &amp; open/play any file' turned ON in sender Settings." FontSize="11" Foreground="#94A3B8" />
+                </Grid>
+            </Border>
+        </Border>
 
         <!-- Explicit Receiver Approval Modal Overlay (US-15) -->
         <Border Grid.RowSpan="3" IsVisible="{Binding IsApprovalDialogOpen}" Background="#CC020617">

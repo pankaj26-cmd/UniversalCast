@@ -1,5 +1,6 @@
 using System.Net;
 using UniversalCast.Core.Diagnostics;
+using UniversalCast.Core.Files;
 using UniversalCast.Core.Models;
 using UniversalCast.Core.Pairing;
 using UniversalCast.Core.Security;
@@ -81,6 +82,94 @@ public class HubAndRemoteControlTests : IDisposable
         await client.JoinHubRoomAsync("team-demo");
         await Task.Delay(100);
         Assert.True(server.IsRunning);
+    }
+
+    [Fact]
+    public void RemoteFileService_ListsFoldersFirst_AndBlocksNullBytes()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"uc-files-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        Directory.CreateDirectory(Path.Combine(dir, "ZFolder"));
+        File.WriteAllText(Path.Combine(dir, "alpha.txt"), "hello");
+        try
+        {
+            var listed = RemoteFileService.ListDirectory(dir);
+            Assert.True(listed.Allowed);
+            Assert.Empty(listed.Error);
+            Assert.Equal(2, listed.Items.Count);
+            Assert.True(listed.Items[0].IsDirectory);
+            Assert.Equal("ZFolder", listed.Items[0].Name);
+            Assert.False(listed.Items[1].IsDirectory);
+            Assert.Equal("alpha.txt", listed.Items[1].Name);
+
+            var bad = RemoteFileService.ListDirectory(dir + "\0evil");
+            Assert.NotEmpty(bad.Error);
+
+            string? launched = null;
+            var opened = RemoteFileService.OpenFileWithDefaultApp(Path.Combine(dir, "alpha.txt"), p => { launched = p; return true; });
+            Assert.True(opened.Ok);
+            Assert.Equal(Path.GetFullPath(Path.Combine(dir, "alpha.txt")), launched);
+
+            var missing = RemoteFileService.OpenFileWithDefaultApp(Path.Combine(dir, "nope.mp4"), _ => true);
+            Assert.False(missing.Ok);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task RemoteVolumeAndFiles_GatedBySettingsOverLoopback()
+    {
+        using var store = new LocalSettingsStore(_tempDbPath);
+        using var rxId = DeviceIdentity.CreateNew("srv-rf");
+        using var txId = DeviceIdentity.CreateNew("cli-rf");
+        using var logger = new SafeLogger(enableFileLogging: false);
+
+        var settings = AppSettings.CreateSafeDefaults("PC") with { AllowRemoteMediaControl = true, AllowRemoteFileAccess = false };
+        var actions = new List<string>();
+        var listReqs = new List<string>();
+        var deniedListTcs = new TaskCompletionSource<RemoteFileListResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deniedOpenTcs = new TaskCompletionSource<RemoteFileOpenResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var server = new LocalSignalingServer(rxId, () => settings, store, new QrPairingService(), new InvitationCodeService(), logger)
+        {
+            ApprovalHandler = _ => Task.FromResult(new PairingDecision(true, false, "OK"))
+        };
+        server.RemoteMediaControlRequested += (_, a) => actions.Add(a);
+        server.RemoteFileListRequested += (_, p) => listReqs.Add(p);
+        server.Start(IPAddress.Loopback, 0);
+
+        await using var client = new LocalSignalingClient(txId, "Phone", logger);
+        client.RemoteFileListReceived += r => deniedListTcs.TrySetResult(r);
+        client.RemoteFileOpenResultReceived += r => deniedOpenTcs.TrySetResult(r);
+        await client.ConnectAsync("127.0.0.1", server.ListeningPort);
+        Assert.True((await client.RequestPairingAsync(PairingMethod.Lan)).Approved);
+
+        // Volume actions pass through when media control is ON
+        await client.SendRemoteMediaControlAsync("vol_up");
+        await client.SendRemoteMediaControlAsync("vol_down");
+        await client.SendRemoteMediaControlAsync("mute");
+        await Task.Delay(120);
+        Assert.Contains("vol_up", actions);
+        Assert.Contains("vol_down", actions);
+        Assert.Contains("mute", actions);
+
+        // File browse & open blocked when AllowRemoteFileAccess is OFF
+        await client.RequestRemoteFileListAsync("");
+        await client.RequestRemoteFileOpenAsync("C:\\test.mp4");
+        var listResp = await deniedListTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var openResp = await deniedOpenTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.False(listResp.Allowed);
+        Assert.False(openResp.Ok);
+        Assert.Empty(listReqs);
+
+        // File browse reaches server once enabled
+        settings = settings with { AllowRemoteFileAccess = true };
+        await client.RequestRemoteFileListAsync("C:\\Temp");
+        await Task.Delay(120);
+        Assert.Contains("C:\\Temp", listReqs);
     }
 
     public void Dispose()

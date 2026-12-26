@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using UniversalCast.Core.Diagnostics;
 using UniversalCast.Core.Discovery;
+using UniversalCast.Core.Files;
 using UniversalCast.Core.Models;
 using UniversalCast.Core.Pairing;
 using UniversalCast.Core.Security;
@@ -129,7 +130,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _settingsRemoteRelayUrl = string.Empty;
     [ObservableProperty] private bool _settingsAllowMediaControl;
     [ObservableProperty] private bool _settingsAllowRemoteControl;
+    [ObservableProperty] private bool _settingsAllowRemoteFileAccess;
     [ObservableProperty] private bool _settingsPreserveNativeRes = true;
+
+    // Remote File Browser (on Receiver)
+    [ObservableProperty] private bool _isRemoteFilesOpen;
+    [ObservableProperty] private string _remoteFilesCurrentPath = string.Empty;
+    [ObservableProperty] private string _remoteFilesParentPath = string.Empty;
+    [ObservableProperty] private string _remoteFilesStatusText = "Click 'Sender Files' while connected to browse.";
+    public ObservableCollection<RemoteFileEntry> RemoteFileItems { get; } = [];
     [ObservableProperty] private string _logFilePathText = string.Empty;
     [ObservableProperty] private AppTheme _settingsSelectedTheme = AppTheme.SpatialGlass;
     [ObservableProperty] private string _settingsFeedback = string.Empty;
@@ -301,6 +310,33 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             WindowsRemoteControl.ExecuteRemoteInput(payload);
         };
 
+        _signalingServer.RemoteFileListRequested += async (peer, path) =>
+        {
+            var resp = RemoteFileService.ListDirectory(path);
+            await _signalingServer.SendAsync(peer, SignalingTypes.RemoteFileListResponse, resp);
+        };
+
+        _signalingServer.RemoteFileOpenRequested += async (peer, path) =>
+        {
+            var res = RemoteFileService.OpenFileWithDefaultApp(path);
+            await _signalingServer.SendAsync(peer, SignalingTypes.RemoteFileOpenResult, res);
+            _logger.Info("RemoteFiles", res.Message);
+        };
+
+        _signalingServer.RemoteFileListReceived += (_, resp) =>
+        {
+            Dispatcher.UIThread.Post(() => ApplyRemoteFileList(resp));
+        };
+
+        _signalingServer.RemoteFileOpenResultReceived += (_, res) =>
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                RemoteFilesStatusText = res.Message;
+                StatusMessage = res.Message;
+            });
+        };
+
         _signalingServer.SecurityAlert += err =>
         {
             Dispatcher.UIThread.Post(() => ShowError(err));
@@ -405,13 +441,99 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         if (_activeRxPeer is not null)
         {
             await _signalingServer.SendAsync(_activeRxPeer, SignalingTypes.RemoteMediaControl, new { action });
-            StatusMessage = $"Sent media control: {action}";
+            StatusMessage = $"Sent media/volume control: {action}";
         }
         else if (_activeClient is not null && _activeClient.IsConnected)
         {
             await _activeClient.SendRemoteMediaControlAsync(action);
-            StatusMessage = $"Sent media control: {action}";
+            StatusMessage = $"Sent media/volume control: {action}";
         }
+    }
+
+    [RelayCommand]
+    private async Task OpenRemoteFilesBrowserAsync()
+    {
+        IsRemoteFilesOpen = true;
+        await RequestRemoteFilesAsync(RemoteFilesCurrentPath);
+    }
+
+    [RelayCommand]
+    private void CloseRemoteFilesBrowser() => IsRemoteFilesOpen = false;
+
+    [RelayCommand]
+    private async Task BrowseRemoteRootAsync() => await RequestRemoteFilesAsync("");
+
+    [RelayCommand]
+    private async Task BrowseRemoteParentAsync() => await RequestRemoteFilesAsync(RemoteFilesParentPath);
+
+    [RelayCommand]
+    private async Task RefreshRemoteFilesAsync() => await RequestRemoteFilesAsync(RemoteFilesCurrentPath);
+
+    [RelayCommand]
+    private async Task OpenOrBrowseRemoteEntryAsync(RemoteFileEntry entry)
+    {
+        if (entry.IsDirectory)
+        {
+            await RequestRemoteFilesAsync(entry.Path);
+            return;
+        }
+
+        RemoteFilesStatusText = $"Opening {entry.Name} on sender...";
+        try
+        {
+            if (_activeRxPeer is not null)
+                await _signalingServer.SendAsync(_activeRxPeer, SignalingTypes.RemoteFileOpen, new { path = entry.Path });
+            else if (_activeClient is not null && _activeClient.IsConnected)
+                await _activeClient.RequestRemoteFileOpenAsync(entry.Path);
+            else
+                RemoteFilesStatusText = "Not connected to a sender device.";
+        }
+        catch (Exception ex)
+        {
+            RemoteFilesStatusText = $"Could not send open request: {ex.Message}";
+        }
+    }
+
+    private async Task RequestRemoteFilesAsync(string path)
+    {
+        RemoteFilesStatusText = "Loading sender files...";
+        try
+        {
+            if (_activeRxPeer is not null)
+                await _signalingServer.SendAsync(_activeRxPeer, SignalingTypes.RemoteFileListRequest, new { path });
+            else if (_activeClient is not null && _activeClient.IsConnected)
+                await _activeClient.RequestRemoteFileListAsync(path);
+            else
+                RemoteFilesStatusText = "Connect a sender device first to browse its files.";
+        }
+        catch (Exception ex)
+        {
+            RemoteFilesStatusText = $"Failed to list files: {ex.Message}";
+        }
+    }
+
+    private void ApplyRemoteFileList(RemoteFileListResponse resp)
+    {
+        RemoteFileItems.Clear();
+        RemoteFilesCurrentPath = resp.Path;
+        RemoteFilesParentPath = resp.ParentPath;
+        if (!resp.Allowed)
+        {
+            RemoteFilesStatusText = string.IsNullOrWhiteSpace(resp.Error)
+                ? "Remote file access is disabled on the sender device."
+                : resp.Error;
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(resp.Error))
+        {
+            RemoteFilesStatusText = resp.Error;
+            return;
+        }
+        foreach (var item in resp.Items)
+            RemoteFileItems.Add(item);
+        RemoteFilesStatusText = string.IsNullOrWhiteSpace(resp.Path)
+            ? $"Sender Folders ({resp.Items.Count})"
+            : $"{resp.Path} ({resp.Items.Count} item(s))";
     }
 
     [RelayCommand]
@@ -821,6 +943,44 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             {
                 if (!suppressFailureBanner) ShowError(err);
             });
+            _activeClient.RemoteMediaControlReceived += action =>
+            {
+                if (_store.LoadSettings().AllowRemoteMediaControl && WindowsRemoteControl.ExecuteMediaAction(action))
+                    _logger.Info("RemoteControl", $"Executed media/volume action from receiver: {action}");
+            };
+            _activeClient.RemoteFileListRequested += async path =>
+            {
+                if (!_store.LoadSettings().AllowRemoteFileAccess)
+                {
+                    var denied = new RemoteFileListResponse(path, "", false, "Remote file access is disabled in Settings & Trust on this PC.", []);
+                    if (_activeClient is not null && _activeClient.IsConnected)
+                        await _activeClient.SendRemoteFileListResponseAsync(denied);
+                    return;
+                }
+                var resp = RemoteFileService.ListDirectory(path);
+                if (_activeClient is not null && _activeClient.IsConnected)
+                    await _activeClient.SendRemoteFileListResponseAsync(resp);
+            };
+            _activeClient.RemoteFileOpenRequested += async path =>
+            {
+                if (!_store.LoadSettings().AllowRemoteFileAccess)
+                {
+                    var denied = new RemoteFileOpenResult(false, path, "Remote file access is disabled in Settings & Trust on this PC.");
+                    if (_activeClient is not null && _activeClient.IsConnected)
+                        await _activeClient.SendRemoteFileOpenResultAsync(denied);
+                    return;
+                }
+                var res = RemoteFileService.OpenFileWithDefaultApp(path);
+                if (_activeClient is not null && _activeClient.IsConnected)
+                    await _activeClient.SendRemoteFileOpenResultAsync(res);
+                _logger.Info("RemoteFiles", res.Message);
+            };
+            _activeClient.RemoteFileListReceived += resp => Dispatcher.UIThread.Post(() => ApplyRemoteFileList(resp));
+            _activeClient.RemoteFileOpenResultReceived += res => Dispatcher.UIThread.Post(() =>
+            {
+                RemoteFilesStatusText = res.Message;
+                StatusMessage = res.Message;
+            });
             _activeClient.SessionStopped += reason => Dispatcher.UIThread.Post(() =>
             {
                 IsCasting = false;
@@ -1108,6 +1268,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             RemoteRelayUrl = SettingsRemoteRelayUrl,
             AllowRemoteMediaControl = SettingsAllowMediaControl,
             AllowRemoteDeviceControl = SettingsAllowRemoteControl,
+            AllowRemoteFileAccess = SettingsAllowRemoteFileAccess,
             PreserveNativeResolution = SettingsPreserveNativeRes
         };
 
@@ -1163,6 +1324,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         SettingsRemoteRelayUrl = s.RemoteRelayUrl;
         SettingsAllowMediaControl = s.AllowRemoteMediaControl;
         SettingsAllowRemoteControl = s.AllowRemoteDeviceControl;
+        SettingsAllowRemoteFileAccess = s.AllowRemoteFileAccess;
         SettingsPreserveNativeRes = s.PreserveNativeResolution;
         SettingsSelectedTheme = s.SelectedTheme;
         ApplyThemePalette(s.SelectedTheme);

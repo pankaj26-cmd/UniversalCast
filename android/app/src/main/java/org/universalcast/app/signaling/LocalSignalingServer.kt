@@ -51,13 +51,26 @@ class LocalSignalingServer(
     private val onVideoFrameReceived: (EncryptedVideoFrame) -> Unit,
     private val onSessionStopped: (reason: String) -> Unit,
     private val onDiagnostic: (String) -> Unit = {},
-    private val onRemoteMediaControl: (String) -> Unit = {}
+    private val onRemoteMediaControl: (String) -> Unit = {},
+    private val onRemoteFileListRequested: (String, (JSONObject) -> Unit) -> Unit = { _, _ -> },
+    private val onRemoteFileListReceived: (JSONObject) -> Unit = {},
+    private val onRemoteFileOpenRequested: (String, (Boolean, String, String) -> Unit) -> Unit = { _, _ -> },
+    private val onRemoteFileOpenResultReceived: (Boolean, String, String) -> Unit = { _, _, _ -> }
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
     private val activeSockets = CopyOnWriteArrayList<Socket>()
+    @Volatile private var activeSender: ((String, JSONObject) -> Unit)? = null
     var listeningPort: Int = 48210
         private set
+
+    fun sendToActivePeer(type: String, payload: JSONObject): Boolean {
+        val sender = activeSender ?: return false
+        Thread({
+            try { sender(type, payload) } catch (_: Exception) {}
+        }, "uc-ws-send").apply { isDaemon = true; start() }
+        return true
+    }
 
     fun start(preferredPort: Int = 48210): Int {
         if (running.getAndSet(true)) return listeningPort
@@ -162,6 +175,7 @@ class LocalSignalingServer(
             }
 
             // Send initial server hello
+            activeSender = { t, p -> sendJson(t, p) }
             sendJson(
                 "hello",
                 JSONObject()
@@ -352,6 +366,38 @@ class LocalSignalingServer(
                                     if (action.isNotBlank()) onRemoteMediaControl(action)
                                 }
                             }
+
+                            "remote_file_list_request" -> {
+                                if (authenticated && approved) {
+                                    onRemoteFileListRequested(payload.optString("path", "")) { resp ->
+                                        sendJson("remote_file_list_response", resp)
+                                    }
+                                }
+                            }
+
+                            "remote_file_list_response" -> {
+                                if (authenticated && approved) {
+                                    onRemoteFileListReceived(payload)
+                                }
+                            }
+
+                            "remote_file_open" -> {
+                                if (authenticated && approved) {
+                                    onRemoteFileOpenRequested(payload.optString("path", "")) { ok, p, m ->
+                                        sendJson("remote_file_open_result", JSONObject().put("ok", ok).put("path", p).put("message", m))
+                                    }
+                                }
+                            }
+
+                            "remote_file_open_result" -> {
+                                if (authenticated && approved) {
+                                    onRemoteFileOpenResultReceived(
+                                        payload.optBoolean("ok", false),
+                                        payload.optString("path", ""),
+                                        payload.optString("message", "")
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -360,6 +406,7 @@ class LocalSignalingServer(
             onDiagnostic("Connection error: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
             activeSockets.remove(socket)
+            if (activeSockets.isEmpty()) activeSender = null
             try { socket.close() } catch (_: Exception) {}
             if (approved) onSessionStopped("Peer disconnected")
         }

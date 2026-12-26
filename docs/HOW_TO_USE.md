@@ -8,8 +8,8 @@
 ## 1. Before You Start (Only 2 Things!)
 
 1. **Install the app** on both devices:
-   - **Windows PC / Laptop:** Open `UniversalCast-v0.4.0-win-x64.exe`
-   - **Android Phone:** Install `UniversalCast-v0.4.0-android-release.apk`
+   - **Windows PC / Laptop:** Open `UniversalCast-v0.5.0-win-x64.exe`
+   - **Android Phone:** Install `UniversalCast-v0.5.0-android-release.apk`
    *(If Windows asks "Allow UniversalCast on your network?", click **Allow**! That's like opening the front door so your phone can say hello.)*
 2. **Connect both to the same Wi-Fi** (like your home Wi-Fi or a phone hotspot).
    - *(Want to connect from a **different** Wi-Fi or far away? Jump to Section 7!)*
@@ -95,7 +95,8 @@ Go to **Settings & Trust** to turn these ON or OFF anytime:
 | Setting | What it does in simple words |
 |---|---|
 | **Preserve full native sender resolution** | Keeps your phone picture **super sharp** on a big monitor instead of blurry! (Leave this **ON**.) |
-| **Allow receiver to Play/Pause media on this PC** | Lets the viewer press **⏮ Back / ⏯ Play-Pause / ⏭ Next** buttons to control songs or videos on the sender! |
+| **Allow receiver to Play/Pause media & adjust volume** | Lets the viewer press **⏮ Back / ⏯ Play-Pause / ⏭ Next / 🔉- / 🔊+ / 🔇 Mute** to control songs, videos, and sound volume on the sender! |
+| **Allow receiver to browse & open/play any file** | Lets the viewer click **📁 Sender Files** to look through folders on the sender device and **open or play** any video, song, photo, or document right on the sender! *(Keep **OFF** unless you trust the viewer!)* |
 | **Allow receiver to control mouse/keyboard** | Lets the viewer tap or click to control the sender's device. *(Keep **OFF** unless you really want someone controlling your PC!)* |
 | **Trusted Devices → Revoke** | Forgot or lent a device? Click **Revoke** so it must ask permission again next time. |
 

@@ -11,6 +11,11 @@ import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.view.KeyEvent
 import org.universalcast.app.diagnostics.SafeFileLogger
+import org.universalcast.app.files.RemoteFileHelper
+import org.universalcast.app.files.RemoteFileItem
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import org.json.JSONObject
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -90,16 +95,26 @@ class MainActivity : ComponentActivity() {
         fileLogger.info("App", "UniversalCast v${UpdateChecker.CURRENT_VERSION} started (log: ${fileLogger.currentLogPath})")
 
         fun dispatchAndroidMediaKey(action: String) {
-            val code = when (action.lowercase()) {
-                "play_pause", "play", "pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
-                "prev", "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            when (action.lowercase()) {
+                "play_pause", "play", "pause" -> {
+                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+                }
+                "next" -> {
+                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT))
+                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_NEXT))
+                }
+                "prev", "previous" -> {
+                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+                }
+                "vol_up" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                "vol_down" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                "mute" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
                 else -> return
             }
-            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
-            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
-            fileLogger.info("Media", "Dispatched media key: $action")
+            fileLogger.info("Media", "Dispatched media/volume action: $action")
         }
 
         // Single-use QR token & invitation code state on receiver side
@@ -128,6 +143,42 @@ class MainActivity : ComponentActivity() {
             var serverPort by remember { mutableIntStateOf(settings.signalingPort) }
             var isCasting by remember { mutableStateOf(false) }
             var isConnecting by remember { mutableStateOf(false) }
+            var showRemoteFiles by remember { mutableStateOf(false) }
+            var remoteFilesPath by remember { mutableStateOf("") }
+            var remoteFilesParent by remember { mutableStateOf("") }
+            var remoteFilesStatus by remember { mutableStateOf("Tap 'Files' while connected to browse sender files.") }
+            var remoteFileItems by remember { mutableStateOf<List<RemoteFileItem>>(emptyList()) }
+
+            fun applyRemoteFiles(obj: JSONObject) {
+                val res = RemoteFileHelper.fromJson(obj)
+                remoteFilesPath = res.path
+                remoteFilesParent = res.parentPath
+                remoteFileItems = res.items
+                remoteFilesStatus = when {
+                    !res.allowed -> res.error.ifBlank { "Remote file access is disabled on sender." }
+                    res.error.isNotBlank() -> res.error
+                    res.path.isBlank() -> "Sender Folders (${res.items.size})"
+                    else -> "${res.path} (${res.items.size} item(s))"
+                }
+            }
+
+            fun sendMediaOrVolume(action: String) {
+                val sent = signalingServer?.sendToActivePeer("remote_media_control", JSONObject().put("action", action)) == true
+                if (!sent) signalingClient?.sendRemoteMediaControl(action)
+                statusMessage = "Sent control: $action"
+            }
+
+            fun requestSenderFiles(path: String) {
+                remoteFilesStatus = "Loading sender files..."
+                val sent = signalingServer?.sendToActivePeer("remote_file_list_request", JSONObject().put("path", path)) == true
+                if (!sent) signalingClient?.requestRemoteFileList(path)
+            }
+
+            fun requestOpenSenderFile(path: String) {
+                remoteFilesStatus = "Opening on sender..."
+                val sent = signalingServer?.sendToActivePeer("remote_file_open", JSONObject().put("path", path)) == true
+                if (!sent) signalingClient?.requestRemoteFileOpen(path)
+            }
             var lastEndpoint by remember { mutableStateOf<Triple<String, Int, String>?>(null) }
             var canReconnect by remember { mutableStateOf(false) }
             var showQrScanner by remember { mutableStateOf(false) }
@@ -293,6 +344,38 @@ class MainActivity : ComponentActivity() {
                             runOnUiThread { dispatchAndroidMediaKey(action) }
                         } else {
                             fileLogger.warn("Security", "Blocked remote media control (disabled in Settings)")
+                        }
+                    },
+                    onRemoteFileListRequested = { path ->
+                        if (!settings.allowRemoteFileAccess) {
+                            val denied = JSONObject()
+                                .put("path", path)
+                                .put("parentPath", "")
+                                .put("allowed", false)
+                                .put("error", "Remote file access is disabled on this phone. Enable it in Settings.")
+                                .put("items", org.json.JSONArray())
+                            signalingClient?.sendRemoteFileListResponse(denied)
+                        } else {
+                            val res = RemoteFileHelper.listDirectory(path)
+                            signalingClient?.sendRemoteFileListResponse(RemoteFileHelper.toJson(res))
+                        }
+                    },
+                    onRemoteFileListReceived = { obj ->
+                        runOnUiThread { applyRemoteFiles(obj) }
+                    },
+                    onRemoteFileOpenRequested = { path ->
+                        if (!settings.allowRemoteFileAccess) {
+                            signalingClient?.sendRemoteFileOpenResult(false, path, "Remote file access is disabled on this phone.")
+                        } else {
+                            val (ok, msg) = RemoteFileHelper.openFile(this@MainActivity, path)
+                            fileLogger.info("RemoteFiles", msg)
+                            signalingClient?.sendRemoteFileOpenResult(ok, path, msg)
+                        }
+                    },
+                    onRemoteFileOpenResultReceived = { _, _, msg ->
+                        runOnUiThread {
+                            remoteFilesStatus = msg
+                            statusMessage = msg
                         }
                     },
                     onClosed = { reason ->
@@ -496,6 +579,39 @@ class MainActivity : ComponentActivity() {
                             runOnUiThread { dispatchAndroidMediaKey(action) }
                         } else {
                             fileLogger.warn("Security", "Blocked remote media control (disabled in Settings)")
+                        }
+                    },
+                    onRemoteFileListRequested = { path, reply ->
+                        if (!settings.allowRemoteFileAccess) {
+                            reply(
+                                JSONObject()
+                                    .put("path", path)
+                                    .put("parentPath", "")
+                                    .put("allowed", false)
+                                    .put("error", "Remote file access is disabled on this phone. Enable it in Settings.")
+                                    .put("items", org.json.JSONArray())
+                            )
+                        } else {
+                            val res = RemoteFileHelper.listDirectory(path)
+                            reply(RemoteFileHelper.toJson(res))
+                        }
+                    },
+                    onRemoteFileListReceived = { obj ->
+                        runOnUiThread { applyRemoteFiles(obj) }
+                    },
+                    onRemoteFileOpenRequested = { path, reply ->
+                        if (!settings.allowRemoteFileAccess) {
+                            reply(false, path, "Remote file access is disabled on this phone.")
+                        } else {
+                            val (ok, msg) = RemoteFileHelper.openFile(this@MainActivity, path)
+                            fileLogger.info("RemoteFiles", msg)
+                            reply(ok, path, msg)
+                        }
+                    },
+                    onRemoteFileOpenResultReceived = { _, _, msg ->
+                        runOnUiThread {
+                            remoteFilesStatus = msg
+                            statusMessage = msg
                         }
                     }
                 )
@@ -754,6 +870,21 @@ class MainActivity : ComponentActivity() {
                                                         Text(rxSessionText, color = Color(0xFF94A3B8), fontSize = 12.sp)
                                                     }
                                                 }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    OutlinedButton(onClick = { sendMediaOrVolume("prev") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("⏮") }
+                                                    OutlinedButton(onClick = { sendMediaOrVolume("play_pause") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("⏯") }
+                                                    OutlinedButton(onClick = { sendMediaOrVolume("next") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("⏭") }
+                                                    OutlinedButton(onClick = { sendMediaOrVolume("vol_down") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🔉-") }
+                                                    OutlinedButton(onClick = { sendMediaOrVolume("vol_up") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🔊+") }
+                                                    OutlinedButton(onClick = { sendMediaOrVolume("mute") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🔇") }
+                                                    Button(onClick = {
+                                                        showRemoteFiles = true
+                                                        requestSenderFiles(remoteFilesPath)
+                                                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("📁 Files") }
+                                                }
                                                 HorizontalDivider()
                                                 Text("QR Code · ${localIps.firstOrNull() ?: "No IP"}:$serverPort", fontWeight = FontWeight.SemiBold, color = Color.White)
                                                 qrBitmap?.let { bmp ->
@@ -785,9 +916,15 @@ class MainActivity : ComponentActivity() {
                                                     })
                                                 }
                                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                                    Text("Allow Receiver Media Play/Pause", fontSize = 12.sp, color = primaryTextColor)
+                                                    Text("Allow Media Play/Pause & Volume", fontSize = 12.sp, color = primaryTextColor)
                                                     Switch(checked = settings.allowRemoteMediaControl, onCheckedChange = {
                                                         val next = settings.copy(allowRemoteMediaControl = it); settingsRepo.save(next); settings = next
+                                                    })
+                                                }
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("Allow Browse & Open/Play Files (opt-in)", fontSize = 12.sp, color = primaryTextColor)
+                                                    Switch(checked = settings.allowRemoteFileAccess, onCheckedChange = {
+                                                        val next = settings.copy(allowRemoteFileAccess = it); settingsRepo.save(next); settings = next
                                                     })
                                                 }
                                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -946,17 +1083,67 @@ class MainActivity : ComponentActivity() {
                                 Text(rxSessionText, color = Color(0xFF94A3B8), modifier = Modifier.align(Alignment.Center))
                             }
                             Row(
-                                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (rxFrameCount > 0) {
                                     Text("#$rxFrameCount", color = Color(0xFF4ADE80), fontSize = 11.sp)
                                 }
-                                OutlinedButton(onClick = { fitMode = !fitMode }) { Text(if (fitMode) "Fit" else "Fill", color = Color.White) }
-                                Button(onClick = { isRxFullScreen = false }) { Text("Exit") }
+                                OutlinedButton(onClick = { sendMediaOrVolume("play_pause") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("⏯", color = Color.White) }
+                                OutlinedButton(onClick = { sendMediaOrVolume("vol_down") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🔉-", color = Color.White) }
+                                OutlinedButton(onClick = { sendMediaOrVolume("vol_up") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🔊+", color = Color.White) }
+                                OutlinedButton(onClick = { sendMediaOrVolume("mute") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🔇", color = Color.White) }
+                                OutlinedButton(onClick = {
+                                    showRemoteFiles = true
+                                    requestSenderFiles(remoteFilesPath)
+                                }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("📁", color = Color.White) }
+                                OutlinedButton(onClick = { fitMode = !fitMode }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(if (fitMode) "Fit" else "Fill", color = Color.White) }
+                                Button(onClick = { isRxFullScreen = false }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) { Text("Exit") }
                             }
                         }
+                    }
+
+                    // Remote Sender Files Browser Dialog
+                    if (showRemoteFiles) {
+                        AlertDialog(
+                            onDismissRequest = { showRemoteFiles = false },
+                            title = { Text("Sender Device Files") },
+                            text = {
+                                Column(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedButton(onClick = { requestSenderFiles("") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("Home") }
+                                        OutlinedButton(onClick = { requestSenderFiles(remoteFilesParent) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("Up") }
+                                        OutlinedButton(onClick = { requestSenderFiles(remoteFilesPath) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("Refresh") }
+                                    }
+                                    Text(remoteFilesStatus, fontSize = 11.sp, color = Color(0xFF0D9488))
+                                    LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        items(remoteFileItems) { entry ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().background(Color(0x18FFFFFF), RoundedCornerShape(8.dp)).padding(8.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                                    Text("${if (entry.isDirectory) "📁" else "📄"} ${entry.name}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                                    Text(entry.sizeLabel, fontSize = 10.sp, color = Color(0xFF94A3B8))
+                                                }
+                                                Button(
+                                                    onClick = {
+                                                        if (entry.isDirectory) requestSenderFiles(entry.path)
+                                                        else requestOpenSenderFile(entry.path)
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                                ) { Text(if (entry.isDirectory) "Open" else "Play", fontSize = 11.sp) }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { showRemoteFiles = false }) { Text("Close") }
+                            }
+                        )
                     }
 
                     // Full-screen CameraX QR Scanner Overlay

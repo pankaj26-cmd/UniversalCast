@@ -148,6 +148,7 @@ public sealed class LocalSettingsStore : IDisposable
             RemoteRelayUrl = map.TryGetValue("RemoteRelayUrl", out var relay) ? relay : string.Empty,
             AllowRemoteMediaControl = map.TryGetValue("AllowRemoteMediaControl", out var med) && bool.TryParse(med, out var medVal) && medVal,
             AllowRemoteDeviceControl = map.TryGetValue("AllowRemoteDeviceControl", out var ctrl) && bool.TryParse(ctrl, out var ctrlVal) && ctrlVal,
+            AllowRemoteFileAccess = map.TryGetValue("AllowRemoteFileAccess", out var rf) && bool.TryParse(rf, out var rfVal) && rfVal,
             PreserveNativeResolution = !map.TryGetValue("PreserveNativeResolution", out var nat) || !bool.TryParse(nat, out var natVal) || natVal
         };
     }
@@ -199,6 +200,7 @@ public sealed class LocalSettingsStore : IDisposable
             ["RemoteRelayUrl"] = settings.RemoteRelayUrl.Trim(),
             ["AllowRemoteMediaControl"] = settings.AllowRemoteMediaControl.ToString(),
             ["AllowRemoteDeviceControl"] = settings.AllowRemoteDeviceControl.ToString(),
+            ["AllowRemoteFileAccess"] = settings.AllowRemoteFileAccess.ToString(),
             ["PreserveNativeResolution"] = settings.PreserveNativeResolution.ToString()
         };
 

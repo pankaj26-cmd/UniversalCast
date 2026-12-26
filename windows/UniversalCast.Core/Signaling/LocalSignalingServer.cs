@@ -68,6 +68,10 @@ public sealed class LocalSignalingServer : IAsyncDisposable
     public event Action<SignalingPeerContext, EncryptedVideoFrame>? VideoFrameReceived;
     public event Action<SignalingPeerContext, string>? RemoteMediaControlRequested;
     public event Action<SignalingPeerContext, JsonElement>? RemoteInputRequested;
+    public event Action<SignalingPeerContext, string>? RemoteFileListRequested;
+    public event Action<SignalingPeerContext, RemoteFileListResponse>? RemoteFileListReceived;
+    public event Action<SignalingPeerContext, string>? RemoteFileOpenRequested;
+    public event Action<SignalingPeerContext, RemoteFileOpenResult>? RemoteFileOpenResultReceived;
     public event Action<ErrorInfo>? SecurityAlert;
 
     public LocalSignalingServer(
@@ -436,6 +440,60 @@ public sealed class LocalSignalingServer : IAsyncDisposable
                     break;
                 }
                 RemoteInputRequested?.Invoke(peer, msg.Payload.Clone());
+                break;
+
+            case SignalingTypes.RemoteFileListRequest:
+                if (!peer.IsAuthenticated || !peer.IsApprovedForSession)
+                {
+                    await SendErrorAsync(peer, ErrorCatalog.UnauthenticatedSession(), token).ConfigureAwait(false);
+                    break;
+                }
+                var reqPath = TryGetString(msg.Payload, "path") ?? "";
+                if (!_settingsProvider().AllowRemoteFileAccess)
+                {
+                    var denied = new RemoteFileListResponse(reqPath, "", false, "Remote file access is disabled in Settings & Trust.", []);
+                    await SendAsync(peer, SignalingTypes.RemoteFileListResponse, denied, token).ConfigureAwait(false);
+                    break;
+                }
+                RemoteFileListRequested?.Invoke(peer, reqPath);
+                break;
+
+            case SignalingTypes.RemoteFileListResponse:
+                if (!peer.IsAuthenticated || !peer.IsApprovedForSession)
+                    break;
+                try
+                {
+                    var resp = JsonSerializer.Deserialize<RemoteFileListResponse>(msg.Payload.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (resp is not null) RemoteFileListReceived?.Invoke(peer, resp);
+                }
+                catch { }
+                break;
+
+            case SignalingTypes.RemoteFileOpen:
+                if (!peer.IsAuthenticated || !peer.IsApprovedForSession)
+                {
+                    await SendErrorAsync(peer, ErrorCatalog.UnauthenticatedSession(), token).ConfigureAwait(false);
+                    break;
+                }
+                var openPath = TryGetString(msg.Payload, "path") ?? "";
+                if (!_settingsProvider().AllowRemoteFileAccess)
+                {
+                    var denied = new RemoteFileOpenResult(false, openPath, "Remote file access is disabled in Settings & Trust.");
+                    await SendAsync(peer, SignalingTypes.RemoteFileOpenResult, denied, token).ConfigureAwait(false);
+                    break;
+                }
+                RemoteFileOpenRequested?.Invoke(peer, openPath);
+                break;
+
+            case SignalingTypes.RemoteFileOpenResult:
+                if (!peer.IsAuthenticated || !peer.IsApprovedForSession)
+                    break;
+                try
+                {
+                    var res = JsonSerializer.Deserialize<RemoteFileOpenResult>(msg.Payload.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (res is not null) RemoteFileOpenResultReceived?.Invoke(peer, res);
+                }
+                catch { }
                 break;
 
             default:
