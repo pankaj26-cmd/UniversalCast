@@ -1,0 +1,14 @@
+{
+  "name": "universalcast-relay",
+  "version": "1.0.0",
+  "description": "Free zero-dependency any-network browser relay for UniversalCast (© 2026 Pankaj / pankaj26-cmd)",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}

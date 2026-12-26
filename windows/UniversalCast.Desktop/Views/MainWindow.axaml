@@ -388,6 +388,7 @@
                                     <TextBlock Text="About UniversalCast" FontSize="16" FontWeight="SemiBold" Foreground="{Binding ThemeText}" />
                                     <TextBlock Text="{Binding InstalledVersionText, StringFormat='Version {0} · MIT License · Free &amp; Open Source'}" Foreground="{Binding ThemeHighlight}" FontSize="13" />
                                     <TextBlock Text="Offline-first screen mirroring for Windows and Android. No accounts, no cloud relays, no ads, no watermarks. Media streams are encrypted locally with ECDH P-256 + AES-256-GCM." TextWrapping="Wrap" Foreground="{Binding ThemeMuted}" FontSize="12" />
+                                    <TextBlock Text="© 2026 Pankaj (pankaj26-cmd) · MIT License · Free &amp; Open Source" Foreground="{Binding ThemeHighlight}" FontSize="12" />
                                     <TextBlock Text="GitHub: https://github.com/pankaj26-cmd/UniversalCast" FontFamily="Consolas" FontSize="12" Foreground="{Binding ThemeText}" />
                                     <StackPanel Orientation="Horizontal" Spacing="10">
                                         <Button Classes="primary" Content="Open GitHub Repository" Command="{Binding OpenGitHubRepoCommand}" />
@@ -423,7 +424,7 @@
         <Border Grid.Row="2" Background="{Binding ThemeChrome}" BorderBrush="{Binding ThemeBorder}" BorderThickness="0,1,0,0" Padding="16,8">
             <Grid ColumnDefinitions="*,Auto">
                 <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="{Binding ThemeMuted}" />
-                <TextBlock Grid.Column="1" Text="Protocol v1 · MIT License · ₹0 Cloud" FontSize="11" Foreground="{Binding ThemeMuted}" />
+                <TextBlock Grid.Column="1" Text="© 2026 Pankaj (pankaj26-cmd) · MIT · ₹0 Cloud" FontSize="11" Foreground="{Binding ThemeMuted}" />
             </Grid>
         </Border>
 

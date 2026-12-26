@@ -60,6 +60,7 @@ import org.universalcast.app.signaling.IncomingPairingRequest
 import org.universalcast.app.signaling.LocalSignalingClient
 import org.universalcast.app.signaling.LocalSignalingServer
 import org.universalcast.app.signaling.PairingDecision
+import org.universalcast.app.signaling.RelayPublisher
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -97,6 +98,9 @@ class MainActivity : ComponentActivity() {
         val btManager = BluetoothDiscoveryManager(this)
         val fileLogger = SafeFileLogger(this)
         val audioPlayer = AndroidAudioPlayer()
+        val relayPublisher = RelayPublisher { msg ->
+            fileLogger.info("Relay", msg)
+        }
         fileLogger.info("App", "UniversalCast v${UpdateChecker.CURRENT_VERSION} started (log: ${fileLogger.currentLogPath})")
 
         fun dispatchAndroidMediaKey(action: String) {
@@ -341,10 +345,12 @@ class MainActivity : ComponentActivity() {
             var isBrowserCasting by remember { mutableStateOf(false) }
 
             fun buildWatchUrl(): String {
-                val base = settingsPublicUrl.trim().trimEnd('/').ifBlank {
-                    "http://${localIps.firstOrNull() ?: "127.0.0.1"}:$serverPort"
+                val pub = settingsPublicUrl.trim().trimEnd('/')
+                return if (pub.isNotBlank()) {
+                    "$pub/watch?room=$watchToken"
+                } else {
+                    "http://${localIps.firstOrNull() ?: "127.0.0.1"}:$serverPort/watch?t=$watchToken"
                 }
-                return "$base/watch?t=$watchToken"
             }
 
             fun copyToClipboard(label: String, text: String) {
@@ -414,6 +420,7 @@ class MainActivity : ComponentActivity() {
                 try { signalingClient?.stopSession() } catch (_: Exception) {}
                 signalingClient?.disconnect()
                 signalingClient = null
+                relayPublisher.disconnect()
                 ScreenCaptureService.frameListener = null
                 ScreenCaptureService.audioListener = null
                 startService(Intent(this@MainActivity, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
@@ -431,7 +438,10 @@ class MainActivity : ComponentActivity() {
                 if (result.resultCode == Activity.RESULT_OK && result.data != null) {
                     ScreenCaptureService.frameListener = { jpeg, w, h ->
                         signalingClient?.sendEncryptedVideoFrame(jpeg, w, h)
-                        if (isBrowserCasting) signalingServer?.broadcastMjpegFrame(jpeg)
+                        if (isBrowserCasting) {
+                            signalingServer?.broadcastMjpegFrame(jpeg)
+                            relayPublisher.sendJpegFrame(jpeg)
+                        }
                     }
                     ScreenCaptureService.audioListener = { pcm, sr, ch ->
                         signalingClient?.sendEncryptedAudioFrame(pcm, sr, ch)
@@ -1012,7 +1022,14 @@ class MainActivity : ComponentActivity() {
                                         Card(modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Text("Cast to Any Display Browser (No App Needed)", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
-                                                Text("Type or share this link on any TV, laptop, Mac, or iPad browser on the same Wi-Fi:", fontSize = 11.sp, color = mutedTextColor)
+                                                Text(
+                                                    if (settingsPublicUrl.isNotBlank())
+                                                        "Relay Mode active — works on ANY network (4G/5G/Wi-Fi). Includes EXE/APK download links."
+                                                    else
+                                                        "Same Wi-Fi ready now. To work on ANY network (4G/5G/different Wi-Fi), set your free Relay URL in Settings (see relay/README.md).",
+                                                    fontSize = 11.sp,
+                                                    color = mutedTextColor
+                                                )
                                                 val watchUrl = buildWatchUrl()
                                                 Text(watchUrl, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = accentColor)
                                                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1022,6 +1039,9 @@ class MainActivity : ComponentActivity() {
                                                                 stopCasting()
                                                             } else {
                                                                 isBrowserCasting = true
+                                                                if (settingsPublicUrl.isNotBlank()) {
+                                                                    relayPublisher.connect(settingsPublicUrl, watchToken)
+                                                                }
                                                                 val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                                                                 mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
                                                             }
@@ -1336,7 +1356,8 @@ class MainActivity : ComponentActivity() {
                                         Card(modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Text("About UniversalCast", fontWeight = FontWeight.Bold, color = primaryTextColor, fontSize = 16.sp)
-                                                Text("Version v${UpdateChecker.CURRENT_VERSION} · MIT License · Free & Open Source", color = accentColor, fontSize = 12.sp)
+                                                Text("© 2026 Pankaj (pankaj26-cmd) · MIT License", color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                Text("Version v${UpdateChecker.CURRENT_VERSION} · Free & Open Source", color = accentColor, fontSize = 12.sp)
                                                 Text("Offline-first screen mirroring for Windows and Android. No accounts, no cloud relays, no ads, no watermarks. Encrypted locally with ECDH P-256 + AES-256-GCM.", color = mutedTextColor, fontSize = 12.sp)
                                                 Text("github.com/pankaj26-cmd/UniversalCast", fontFamily = FontFamily.Monospace, color = primaryTextColor, fontSize = 12.sp)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -134,7 +134,11 @@ public static class BrowserCastPage
 
     <video id="preview" autoplay muted playsinline></video>
     <div id="status" class="status">Ready. Click <strong>Share My Screen</strong> to connect to the receiver.</div>
-    <div class="foot">Powered by UniversalCast · MIT Open Source · Zero Cloud</div>
+    <div class="row" style="margin-top:12px;">
+      <a href="https://github.com/pankaj26-cmd/UniversalCast/releases/download/v0.9.0/UniversalCast-v0.9.0-win-x64.exe" target="_blank" rel="noopener noreferrer" style="flex:1;min-width:130px;padding:9px 12px;border-radius:10px;background:rgba(79,70,229,0.28);border:1px solid #6366f1;color:#e0e7ff;font-size:12px;font-weight:700;text-align:center;text-decoration:none;">Download PC (.exe)</a>
+      <a href="https://github.com/pankaj26-cmd/UniversalCast/releases/download/v0.9.0/UniversalCast-v0.9.0-android-release.apk" target="_blank" rel="noopener noreferrer" style="flex:1;min-width:130px;padding:9px 12px;border-radius:10px;background:rgba(13,148,136,0.28);border:1px solid #2dd4bf;color:#ccfbf1;font-size:12px;font-weight:700;text-align:center;text-decoration:none;">Download Android (.apk)</a>
+    </div>
+    <div class="foot">© 2026 <strong>Pankaj (pankaj26-cmd)</strong> · UniversalCast · MIT Open Source · Zero Cloud</div>
   </div>
 
   <script>
