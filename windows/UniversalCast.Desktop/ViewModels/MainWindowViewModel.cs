@@ -144,6 +144,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private bool _isSenderMicMuted;
     [ObservableProperty] private string _senderMicButtonText = "🎤 Mic ON";
     [ObservableProperty] private bool _settingsAllowMediaControl;
+    [ObservableProperty] private int _settingsSeekIntervalSeconds = 10;
+    [ObservableProperty] private int _selectedSeekIntervalSeconds = 10;
+    [ObservableProperty] private string _seekBackButtonText = "⏪ 10s";
+    [ObservableProperty] private string _seekForwardButtonText = "10s ⏩";
+    public IReadOnlyList<int> SeekIntervalOptions { get; } = AppSettings.AllowedSeekIntervals;
     [ObservableProperty] private bool _settingsAllowRemoteControl;
     [ObservableProperty] private bool _settingsAllowRemoteFileAccess;
     [ObservableProperty] private bool _settingsAllowMutualComm;
@@ -1147,23 +1152,65 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     private bool IsActiveRxPeerOpen => _activeRxPeer is not null && _activeRxPeer.Socket.State == System.Net.WebSockets.WebSocketState.Open;
 
+    private bool _syncingSeekInterval;
+
+    partial void OnSelectedSeekIntervalSecondsChanged(int value)
+    {
+        var norm = AppSettings.NormalizeSeekInterval(value);
+        SeekBackButtonText = $"⏪ {norm}s";
+        SeekForwardButtonText = $"{norm}s ⏩";
+        if (_syncingSeekInterval) return;
+        _syncingSeekInterval = true;
+        try
+        {
+            SettingsSeekIntervalSeconds = norm;
+            var cur = _store.LoadSettings();
+            if (cur.SeekIntervalSeconds != norm)
+            {
+                _store.SaveSettings(cur with { SeekIntervalSeconds = norm });
+                StatusMessage = $"Seek interval set to ±{norm}s";
+            }
+        }
+        finally { _syncingSeekInterval = false; }
+    }
+
+    partial void OnSettingsSeekIntervalSecondsChanged(int value)
+    {
+        if (_syncingSeekInterval) return;
+        _syncingSeekInterval = true;
+        try
+        {
+            var norm = AppSettings.NormalizeSeekInterval(value);
+            SelectedSeekIntervalSeconds = norm;
+            SeekBackButtonText = $"⏪ {norm}s";
+            SeekForwardButtonText = $"{norm}s ⏩";
+        }
+        finally { _syncingSeekInterval = false; }
+    }
+
     [RelayCommand]
     private async Task SendReceiverMediaActionAsync(string action)
     {
+        var effectiveAction = action switch
+        {
+            "seek_back" => $"seek_back:{AppSettings.NormalizeSeekInterval(SelectedSeekIntervalSeconds)}",
+            "seek_forward" => $"seek_forward:{AppSettings.NormalizeSeekInterval(SelectedSeekIntervalSeconds)}",
+            _ => action
+        };
         if (IsActiveRxPeerOpen)
         {
-            await _signalingServer.SendAsync(_activeRxPeer!, SignalingTypes.RemoteMediaControl, new { action });
-            StatusMessage = $"Sent control (LAN): {action}";
+            await _signalingServer.SendAsync(_activeRxPeer!, SignalingTypes.RemoteMediaControl, new { action = effectiveAction });
+            StatusMessage = $"Sent control (LAN): {effectiveAction}";
         }
         else if (_bridgeReceiver.HasActiveSession)
         {
-            await _bridgeReceiver.SendAsync(SignalingTypes.RemoteMediaControl, new { action });
-            StatusMessage = $"Sent control (Relay): {action}";
+            await _bridgeReceiver.SendAsync(SignalingTypes.RemoteMediaControl, new { action = effectiveAction });
+            StatusMessage = $"Sent control (Relay): {effectiveAction}";
         }
         else if (_activeClient is not null && _activeClient.IsConnected)
         {
-            await _activeClient.SendRemoteMediaControlAsync(action);
-            StatusMessage = $"Sent control (Cast): {action}";
+            await _activeClient.SendRemoteMediaControlAsync(effectiveAction);
+            StatusMessage = $"Sent control (Cast): {effectiveAction}";
         }
         else
         {
@@ -2289,6 +2336,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             RemoteRelayUrl = SettingsRemoteRelayUrl,
             PublicShareBaseUrl = SettingsPublicShareUrl,
             AllowRemoteMediaControl = SettingsAllowMediaControl,
+            SeekIntervalSeconds = AppSettings.NormalizeSeekInterval(SettingsSeekIntervalSeconds),
             AllowRemoteDeviceControl = SettingsAllowRemoteControl,
             AllowRemoteFileAccess = SettingsAllowRemoteFileAccess,
             AllowMutualComm = SettingsAllowMutualComm,
@@ -2350,6 +2398,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         SettingsRemoteRelayUrl = s.RemoteRelayUrl;
         SettingsPublicShareUrl = s.PublicShareBaseUrl;
         SettingsAllowMediaControl = s.AllowRemoteMediaControl;
+        _syncingSeekInterval = true;
+        try
+        {
+            var normSeek = AppSettings.NormalizeSeekInterval(s.SeekIntervalSeconds);
+            SettingsSeekIntervalSeconds = normSeek;
+            SelectedSeekIntervalSeconds = normSeek;
+            SeekBackButtonText = $"⏪ {normSeek}s";
+            SeekForwardButtonText = $"{normSeek}s ⏩";
+        }
+        finally { _syncingSeekInterval = false; }
         SettingsAllowRemoteControl = s.AllowRemoteDeviceControl;
         SettingsAllowRemoteFileAccess = s.AllowRemoteFileAccess;
         SettingsAllowMutualComm = s.AllowMutualComm;

@@ -128,10 +128,15 @@ class MainActivity : ComponentActivity() {
 
         fun dispatchAndroidMediaKey(action: String) {
             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            val act = action.lowercase()
+            val parts = action.lowercase().split(":", limit = 2)
+            val act = parts[0]
+            val seekSec = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in listOf(3, 5, 10, 15) }
+                ?: settingsRepo.load().seekIntervalSeconds.takeIf { it in listOf(3, 5, 10, 15) }
+                ?: 10
+            val seekMs = seekSec * 1000L
             when (act) {
                 "play_pause", "play", "pause" -> {
-                    if (!org.universalcast.app.media.MediaSeekService.controlMedia(this@MainActivity, act)) {
+                    if (!org.universalcast.app.media.MediaSeekService.controlMedia(this@MainActivity, act, seekSec)) {
                         val key = when (act) {
                             "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
                             "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
@@ -142,12 +147,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 "seek_back", "rewind" -> {
-                    val didSeek = org.universalcast.app.media.MediaSeekService.seekBy(this@MainActivity, -10_000L)
+                    val didSeek = org.universalcast.app.media.MediaSeekService.seekBy(this@MainActivity, -seekMs)
                     if (!didSeek) {
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND))
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_REWIND))
                         if (!org.universalcast.app.media.MediaSeekService.isEnabled(this@MainActivity)) {
-                            val hint = "For ±10s seek in YouTube/VLC/Gallery, tap 'Enable Media Seek' in Settings."
+                            val hint = "For ±${seekSec}s seek in YouTube/VLC/Gallery, tap 'Enable Media Seek' in Settings."
                             runOnUiThread {
                                 onRelayStatus?.invoke(hint)
                                 android.widget.Toast.makeText(this@MainActivity, hint, android.widget.Toast.LENGTH_SHORT).show()
@@ -156,12 +161,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 "seek_forward", "fast_forward" -> {
-                    val didSeek = org.universalcast.app.media.MediaSeekService.seekBy(this@MainActivity, 10_000L)
+                    val didSeek = org.universalcast.app.media.MediaSeekService.seekBy(this@MainActivity, seekMs)
                     if (!didSeek) {
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD))
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD))
                         if (!org.universalcast.app.media.MediaSeekService.isEnabled(this@MainActivity)) {
-                            val hint = "For ±10s seek in YouTube/VLC/Gallery, tap 'Enable Media Seek' in Settings."
+                            val hint = "For ±${seekSec}s seek in YouTube/VLC/Gallery, tap 'Enable Media Seek' in Settings."
                             runOnUiThread {
                                 onRelayStatus?.invoke(hint)
                                 android.widget.Toast.makeText(this@MainActivity, hint, android.widget.Toast.LENGTH_SHORT).show()
@@ -170,13 +175,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 "next" -> {
-                    if (!org.universalcast.app.media.MediaSeekService.controlMedia(this@MainActivity, act)) {
+                    if (!org.universalcast.app.media.MediaSeekService.controlMedia(this@MainActivity, act, seekSec)) {
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT))
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_NEXT))
                     }
                 }
                 "prev", "previous" -> {
-                    if (!org.universalcast.app.media.MediaSeekService.controlMedia(this@MainActivity, act)) {
+                    if (!org.universalcast.app.media.MediaSeekService.controlMedia(this@MainActivity, act, seekSec)) {
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
                         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
                     }
@@ -186,7 +191,7 @@ class MainActivity : ComponentActivity() {
                 "mute" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
                 else -> return
             }
-            fileLogger.info("Media", "Dispatched media/volume action: $act")
+            fileLogger.info("Media", "Dispatched media/volume action: $action (seek=${seekSec}s)")
         }
 
         // Single-use QR token & invitation code state on receiver side
@@ -2274,7 +2279,32 @@ class MainActivity : ComponentActivity() {
                                                         } catch (_: Exception) {}
                                                     }
                                                 ) {
-                                                    Text(if (seekGranted) "✓ Media Seek (±10s) Active" else "Enable Media Seek (±10s for YouTube/VLC)")
+                                                    Text(if (seekGranted) "✓ Media Seek (±${settings.seekIntervalSeconds}s) Active" else "Enable Media Seek (±${settings.seekIntervalSeconds}s for YouTube/VLC)")
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text("Seek Step:", fontSize = 11.sp, color = mutedTextColor)
+                                                    listOf(3, 5, 10, 15).forEach { sec ->
+                                                        val active = settings.seekIntervalSeconds == sec
+                                                        if (active) {
+                                                            Button(
+                                                                onClick = {},
+                                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                                            ) { Text("${sec}s", fontSize = 11.sp) }
+                                                        } else {
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    val next = settings.copy(seekIntervalSeconds = sec)
+                                                                    settingsRepo.save(next); settings = next
+                                                                    statusMessage = "Seek interval set to ±${sec}s"
+                                                                },
+                                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                                            ) { Text("${sec}s", fontSize = 11.sp) }
+                                                        }
+                                                    }
                                                 }
                                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                                     Text("Allow Browse, Play & Transfer Files", fontSize = 12.sp, color = primaryTextColor)

@@ -32,7 +32,8 @@ public static class WindowsRemoteControl
         if (!OperatingSystem.IsWindows())
             return false;
 
-        byte vk = action.Trim().ToLowerInvariant() switch
+        var baseAction = action.Trim().ToLowerInvariant().Split(':', 2)[0];
+        byte vk = baseAction switch
         {
             "play_pause" or "play" or "pause" => VK_MEDIA_PLAY_PAUSE,
             "seek_back" or "rewind" => VK_LEFT,

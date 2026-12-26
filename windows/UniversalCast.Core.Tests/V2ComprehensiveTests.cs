@@ -143,8 +143,19 @@ public sealed class V2ComprehensiveTests : IDisposable
     [Fact]
     public void ReleaseVersion_IsV210()
     {
-        Assert.Equal("2.3.6", UpdateChecker.CurrentAppVersion);
+        Assert.Equal("2.3.7", UpdateChecker.CurrentAppVersion);
         Assert.Equal("https://universalcast-relay.universalcast-relay.workers.dev", AppSettings.DefaultPublicRelayUrl);
         Assert.Equal("https://universalcast-p2p.vercel.app", AppSettings.DefaultWebAppUrl);
+    }
+
+    [Fact]
+    public void SeekInterval_SupportsOnly3_5_10_15_AndDefaultsTo10()
+    {
+        Assert.Equal(new[] { 3, 5, 10, 15 }, AppSettings.AllowedSeekIntervals);
+        Assert.Equal(10, AppSettings.CreateSafeDefaults().SeekIntervalSeconds);
+        foreach (var sec in new[] { 3, 5, 10, 15 })
+            Assert.Equal(sec, AppSettings.NormalizeSeekInterval(sec));
+        Assert.Equal(10, AppSettings.NormalizeSeekInterval(0));
+        Assert.Equal(10, AppSettings.NormalizeSeekInterval(42));
     }
 }

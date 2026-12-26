@@ -4,7 +4,7 @@
         xmlns:models="using:UniversalCast.Core.Models"
         x:Class="UniversalCast.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Title="UniversalCast v2.3.6 — Free P2P Screen Mirroring, Chat &amp; Files"
+        Title="UniversalCast v2.3.7 — Free P2P Screen Mirroring, Chat &amp; Files"
         Icon="/Assets/universalcast.ico"
         Width="1160" Height="760"
         MinWidth="820" MinHeight="560"
@@ -310,9 +310,10 @@
                                             </Border>
                                             <WrapPanel Orientation="Horizontal">
                                                 <Button Content="⏮" ToolTip.Tip="Previous track (Shift+← / J)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="9,4" Margin="0,0,5,5" />
-                                                <Button Content="⏪" ToolTip.Tip="Seek Backward 10s (←)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="seek_back" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="{Binding SeekBackButtonText}" ToolTip.Tip="Seek Backward (←)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="seek_back" Padding="9,4" Margin="0,0,5,5" />
                                                 <Button Content="⏯" ToolTip.Tip="Play / Pause (Space / K)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" Margin="0,0,5,5" />
-                                                <Button Content="⏩" ToolTip.Tip="Seek Forward 10s (→)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="seek_forward" Padding="9,4" Margin="0,0,5,5" />
+                                                <Button Content="{Binding SeekForwardButtonText}" ToolTip.Tip="Seek Forward (→)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="seek_forward" Padding="9,4" Margin="0,0,5,5" />
+                                                <ComboBox ItemsSource="{Binding SeekIntervalOptions}" SelectedItem="{Binding SelectedSeekIntervalSeconds}" ToolTip.Tip="Seek interval (seconds)" MinWidth="66" Margin="0,0,5,5" VerticalAlignment="Center" />
                                                 <Button Content="⏭" ToolTip.Tip="Next track (Shift+→ / L)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="9,4" Margin="0,0,5,5" />
                                                 <Button Content="🔉 -" ToolTip.Tip="Sender Volume Down (↓)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="9,4" Margin="0,0,5,5" />
                                                 <Button Content="🔊 +" ToolTip.Tip="Sender Volume Up (↑)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="9,4" Margin="0,0,5,5" />
@@ -536,6 +537,10 @@
                                     <CheckBox Content="Enable Hub Server Mode (anyone connecting can cast &amp; receive via rooms)" IsChecked="{Binding SettingsHubServerMode}" />
                                     <CheckBox Content="Preserve full native sender resolution (zero downscaling)" IsChecked="{Binding SettingsPreserveNativeRes}" />
                                     <CheckBox Content="Allow receiver to Play/Pause media &amp; adjust volume on this PC" IsChecked="{Binding SettingsAllowMediaControl}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <TextBlock Text="Media seek step (seconds):" VerticalAlignment="Center" Foreground="{Binding ThemeMuted}" FontSize="12" />
+                                        <ComboBox ItemsSource="{Binding SeekIntervalOptions}" SelectedItem="{Binding SettingsSeekIntervalSeconds}" MinWidth="84" />
+                                    </StackPanel>
                                     <CheckBox Content="Allow receiver to browse &amp; open/play any file on this PC (explicit opt-in)" IsChecked="{Binding SettingsAllowRemoteFileAccess}" />
                                     <CheckBox Content="Allow Two-Way Voice Mic &amp; Live Chat (Mutual Communication across Cast, Receive &amp; Fullscreen)" IsChecked="{Binding SettingsAllowMutualComm}" />
                                     <CheckBox Content="Allow receiver to control mouse/keyboard on this PC (explicit opt-in)" IsChecked="{Binding SettingsAllowRemoteControl}" />
@@ -656,9 +661,10 @@
                     <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" MaxWidth="1180">
                         <TextBlock Text="{Binding ActiveStatsText}" FontSize="11" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="0,0,10,4" />
                         <Button Content="⏮" ToolTip.Tip="Previous track (Shift+← / J)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="prev" Padding="8,4" Margin="0,0,5,4" />
-                        <Button Content="⏪" ToolTip.Tip="Seek Backward (←)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="seek_back" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="{Binding SeekBackButtonText}" ToolTip.Tip="Seek Backward (←)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="seek_back" Padding="8,4" Margin="0,0,5,4" />
                         <Button Content="⏯" ToolTip.Tip="Play / Pause (Space / K)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="play_pause" Padding="10,4" Margin="0,0,5,4" />
-                        <Button Content="⏩" ToolTip.Tip="Seek Forward (→)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="seek_forward" Padding="8,4" Margin="0,0,5,4" />
+                        <Button Content="{Binding SeekForwardButtonText}" ToolTip.Tip="Seek Forward (→)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="seek_forward" Padding="8,4" Margin="0,0,5,4" />
+                        <ComboBox ItemsSource="{Binding SeekIntervalOptions}" SelectedItem="{Binding SelectedSeekIntervalSeconds}" ToolTip.Tip="Seek step (seconds)" MinWidth="62" Margin="0,0,5,4" VerticalAlignment="Center" />
                         <Button Content="⏭" ToolTip.Tip="Next track (Shift+→ / L)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="next" Padding="8,4" Margin="0,0,5,4" />
                         <Button Content="🔉 -" ToolTip.Tip="Volume Down (↓)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_down" Padding="8,4" Margin="0,0,5,4" />
                         <Button Content="🔊 +" ToolTip.Tip="Volume Up (↑)" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="8,4" Margin="0,0,5,4" />

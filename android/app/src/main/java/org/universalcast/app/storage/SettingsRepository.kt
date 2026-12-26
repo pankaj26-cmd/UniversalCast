@@ -22,6 +22,7 @@ data class AndroidAppSettings(
     val uiTheme: AppUiTheme = AppUiTheme.SPATIAL_GLASS,
     val preserveNativeResolution: Boolean = true,
     val allowRemoteMediaControl: Boolean = false,
+    val seekIntervalSeconds: Int = 10, // Supported: 3, 5, 10, 15
     val allowRemoteDeviceControl: Boolean = false,
     val allowRemoteFileAccess: Boolean = false,
     val allowMutualComm: Boolean = true,
@@ -34,6 +35,12 @@ data class AndroidAppSettings(
         const val DEFAULT_PUBLIC_RELAY_URL = "https://universalcast-relay.universalcast-relay.workers.dev"
         const val DEFAULT_WEB_APP_URL = "https://universalcast-p2p.vercel.app"
         const val LEGACY_RAILWAY_URL = "https://relay-production-3e213119.up.railway.app"
+        val ALLOWED_SEEK_INTERVALS = listOf(3, 5, 10, 15)
+
+        fun normalizeSeekInterval(seconds: Int): Int = when (seconds) {
+            3, 5, 10, 15 -> seconds
+            else -> 10
+        }
     }
 }
 
@@ -67,6 +74,7 @@ class SettingsRepository(context: Context) {
         uiTheme = runCatching { AppUiTheme.valueOf(prefs.getString("ui_theme", AppUiTheme.SPATIAL_GLASS.name)!!) }.getOrDefault(AppUiTheme.SPATIAL_GLASS),
         preserveNativeResolution = prefs.getBoolean("preserve_native_res", true),
         allowRemoteMediaControl = prefs.getBoolean("allow_media_ctrl", false),
+        seekIntervalSeconds = AndroidAppSettings.normalizeSeekInterval(prefs.getInt("seek_interval_sec", 10)),
         allowRemoteDeviceControl = prefs.getBoolean("allow_device_ctrl", false),
         allowRemoteFileAccess = prefs.getBoolean("allow_remote_files", false),
         allowMutualComm = prefs.getBoolean("allow_mutual_comm_v2", true),
@@ -97,6 +105,7 @@ class SettingsRepository(context: Context) {
             .putString("ui_theme", settings.uiTheme.name)
             .putBoolean("preserve_native_res", settings.preserveNativeResolution)
             .putBoolean("allow_media_ctrl", settings.allowRemoteMediaControl)
+            .putInt("seek_interval_sec", AndroidAppSettings.normalizeSeekInterval(settings.seekIntervalSeconds))
             .putBoolean("allow_device_ctrl", settings.allowRemoteDeviceControl)
             .putBoolean("allow_remote_files", settings.allowRemoteFileAccess)
             .putBoolean("allow_mutual_comm_v2", settings.allowMutualComm)

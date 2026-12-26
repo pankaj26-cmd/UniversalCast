@@ -49,10 +49,15 @@ class MediaSeekService : NotificationListenerService() {
          * Controls the active MediaSession directly (works in YouTube, VLC, MX Player, Gallery/Photos, Spotify, Chrome).
          * Returns true if a live session handled the action.
          */
-        fun controlMedia(context: Context, action: String): Boolean {
-            return when (action.lowercase()) {
-                "seek_back", "rewind" -> seekBy(context, -10_000L)
-                "seek_forward", "fast_forward" -> seekBy(context, 10_000L)
+        fun controlMedia(context: Context, action: String, defaultSeekSeconds: Int = 10): Boolean {
+            val parts = action.lowercase().split(":", limit = 2)
+            val base = parts[0]
+            val sec = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in listOf(3, 5, 10, 15) }
+                ?: defaultSeekSeconds.takeIf { it in listOf(3, 5, 10, 15) }
+                ?: 10
+            return when (base) {
+                "seek_back", "rewind" -> seekBy(context, -sec * 1000L)
+                "seek_forward", "fast_forward" -> seekBy(context, sec * 1000L)
                 "play_pause" -> {
                     val controller = getActiveController(context) ?: return false
                     try {

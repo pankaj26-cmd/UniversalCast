@@ -151,6 +151,7 @@ public sealed record AppSettings
     public bool HubServerModeEnabled { get; init; } = false;
     public string RemoteRelayUrl { get; init; } = string.Empty;
     public bool AllowRemoteMediaControl { get; init; } = false;
+    public int SeekIntervalSeconds { get; init; } = 10; // Supported: 3, 5, 10, 15
     public bool AllowRemoteDeviceControl { get; init; } = false;
     public bool AllowRemoteFileAccess { get; init; } = false;
     public bool AllowMutualComm { get; init; } = true;
@@ -162,6 +163,14 @@ public sealed record AppSettings
     public const string LegacyRailwayRelayUrl = "https://relay-production-3e213119.up.railway.app";
     public bool UsePublicStunForWebRtc { get; init; } = true;
     public string AdaptiveStreamingMode { get; init; } = "Quality"; // Quality or Performance
+
+    public static readonly int[] AllowedSeekIntervals = [3, 5, 10, 15];
+
+    public static int NormalizeSeekInterval(int seconds) => seconds switch
+    {
+        3 or 5 or 10 or 15 => seconds,
+        _ => 10
+    };
 
     public static AppSettings CreateSafeDefaults(string? deviceName = null) => new()
     {
@@ -180,6 +189,7 @@ public sealed record AppSettings
         HubServerModeEnabled = false,
         RemoteRelayUrl = string.Empty,
         AllowRemoteMediaControl = false,
+        SeekIntervalSeconds = 10,
         AllowRemoteDeviceControl = false,
         AllowRemoteFileAccess = false,
         AllowMutualComm = true,
