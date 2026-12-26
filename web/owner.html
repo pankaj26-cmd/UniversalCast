@@ -40,7 +40,7 @@
       const list = document.getElementById('list');
       list.innerHTML = '<div class="empty">Loading...</div>';
       try {
-        const res = await fetch('/api/report', { cache: 'no-store' });
+        const res = await fetch('https://universalcast-relay.universalcast-relay.workers.dev/api/report', { cache: 'no-store' });
         const data = await res.json();
         const items = Array.isArray(data.items) ? data.items : [];
         if (!items.length) {

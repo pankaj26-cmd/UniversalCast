@@ -756,11 +756,7 @@ class MainActivity : ComponentActivity() {
             }
 
             fun buildWatchUrl(): String {
-                val rawPub = settings.publicShareBaseUrl.trim().trimEnd('/')
-                val pub = if (rawPub.isBlank() || rawPub.contains("relay-production-3e213119.up.railway.app", ignoreCase = true)) {
-                    org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
-                } else rawPub
-                return "$pub/?room=$watchToken"
+                return "${org.universalcast.app.storage.AndroidAppSettings.DEFAULT_WEB_APP_URL}/?room=$watchToken"
             }
 
             fun copyToClipboard(label: String, text: String) {

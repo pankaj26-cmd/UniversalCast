@@ -3,374 +3,287 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>UniversalCast v1.6.0 — Dual Sender &amp; Receiver Simulator</title>
+  <title>UniversalCast v2.1.0 — Live Interactive Dual Simulator</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
-  <style>
-    .theme-spatial { --uc-bg:#12102C; --uc-chrome:#191540; --uc-card:#231D57; --uc-panel:#161238; --uc-border:#4338CA; --uc-text:#F8FAFC; --uc-muted:#C4B5FD; --uc-accent:#6366F1; --uc-hi:#2DD4BF; }
-    .theme-daylight { --uc-bg:#EFF4F9; --uc-chrome:#FFFFFF; --uc-card:#FFFFFF; --uc-panel:#E2E8F0; --uc-border:#CBD5E1; --uc-text:#0F172A; --uc-muted:#475569; --uc-accent:#2563EB; --uc-hi:#0D9488; }
-    .theme-stage { --uc-bg:#050507; --uc-chrome:#0D0F10; --uc-card:#151819; --uc-panel:#0C0E0F; --uc-border:#3F3F46; --uc-text:#FAFAFA; --uc-muted:#A1A1AA; --uc-accent:#10B981; --uc-hi:#34D399; }
-    .uc-surface { background: var(--uc-bg); color: var(--uc-text); border: 1px solid var(--uc-border); }
-    .uc-chrome { background: var(--uc-chrome); border-color: var(--uc-border); }
-    .uc-card { background: var(--uc-card); border: 1px solid var(--uc-border); }
-    .uc-panel { background: var(--uc-panel); border: 1px solid var(--uc-border); }
-    .uc-muted { color: var(--uc-muted); }
-    .uc-hi { color: var(--uc-hi); }
-    .uc-btn { background: var(--uc-accent); color: #fff; }
-  </style>
 </head>
-<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-3 sm:p-5">
-  <div id="app" class="theme-spatial max-w-7xl mx-auto space-y-4">
-    <!-- Global Toolbar -->
-    <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
-      <div class="flex items-center gap-3">
-        <svg width="42" height="42" viewBox="0 0 100 100" class="rounded-xl shrink-0">
-          <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#312e81"/><stop offset="100%" stop-color="#0d9488"/></linearGradient></defs>
-          <rect width="100" height="100" rx="18" fill="url(#g)"/>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-4 md:p-6">
+  <div class="max-w-6xl mx-auto space-y-4">
+    <!-- Top Header -->
+    <div class="flex flex-wrap items-center justify-between gap-3 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <svg width="36" height="36" viewBox="0 0 100 100" class="shrink-0 rounded-xl">
+          <defs><linearGradient id="cp" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#312e81"/><stop offset="100%" stop-color="#0d9488"/></linearGradient></defs>
+          <rect width="100" height="100" rx="20" fill="url(#cp)"/>
           <circle cx="28" cy="72" r="9" fill="#f8fafc"/>
           <path d="M28 50 A22 22 0 0 1 50 72" fill="none" stroke="#f8fafc" stroke-width="7" stroke-linecap="round"/>
           <path d="M28 30 A42 42 0 0 1 70 72" fill="none" stroke="#a5f3fc" stroke-width="7" stroke-linecap="round"/>
           <circle cx="72" cy="28" r="7" fill="#5eead4"/>
         </svg>
-        <div>
-          <h1 class="text-lg font-bold leading-tight">UniversalCast v1.6.0 — Live Sender &amp; Receiver Simulator</h1>
-          <p class="text-xs text-[var(--muted-foreground)]">Any-Network E2EE Relay Bridge · Chat, Voice Notes &amp; Live Mic on BOTH sides · © 2026 Pankaj (pankaj26-cmd)</p>
+        <div class="min-w-0">
+          <div class="font-bold text-base truncate">UniversalCast v2.1.0 — Interactive Dual Preview</div>
+          <div class="text-xs text-[var(--muted-foreground)] truncate">Cloudflare Workers + Durable Objects (₹0) · WebRTC P2P · SQLite Chat · SHA-256 Files</div>
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-2 text-xs">
-        <select id="netMode" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">
-          <option value="4g-5g">Network: 4G ↔ 5G (Different Networks)</option>
-          <option value="ap-iso">Network: Wi-Fi with AP Isolation</option>
-          <option value="lan">Network: Same Wi-Fi / Hotspot (Direct LAN)</option>
-        </select>
-        <button onclick="setTheme('theme-spatial')" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">Spatial</button>
-        <button onclick="setTheme('theme-daylight')" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">Daylight</button>
-        <button onclick="setTheme('theme-stage')" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">Stage</button>
-        <button onclick="openTour()" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold">Guided Tour</button>
+        <span id="connPill" class="px-3 py-1 rounded-full bg-[var(--content)] border border-[var(--border)] text-[var(--success)] font-semibold">● Room K7M4P9Q2 · 100% Synced</span>
+        <button onclick="setSimTheme('Spatial')" class="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] hover:opacity-90 font-medium">Spatial</button>
+        <button onclick="setSimTheme('Daylight')" class="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] hover:opacity-90 font-medium">Daylight</button>
+        <button onclick="setSimTheme('Stage')" class="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] hover:opacity-90 font-medium">Stage</button>
       </div>
     </div>
 
-    <!-- Status Banner -->
-    <div id="globalBanner" class="rounded-xl border border-[var(--border)] bg-[var(--card)] px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
-      <span id="connLog" class="font-semibold text-emerald-400">● Ready — Both devices online on E2EE Relay Bridge (Code: K7M4-P9Q2). Try connecting via Invite Code, QR, or IP!</span>
-      <span class="text-[var(--muted-foreground)]">MIT License · ₹0 Cloud Fee · Direct App-to-App Primary</span>
+    <!-- Architecture KPI Strip -->
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3">
+        <div class="text-[var(--muted-foreground)]">Backend Cost</div>
+        <div class="text-lg font-bold text-[var(--success)]">₹0 / mo</div>
+        <div class="text-[var(--muted-foreground)]">No credit card · Hard cap</div>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3">
+        <div class="text-[var(--muted-foreground)]">Room Consistency</div>
+        <div class="text-lg font-bold text-[var(--primary)]">100% (1 DO)</div>
+        <div class="text-[var(--muted-foreground)]">Replaces Vercel 7/15 split</div>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3">
+        <div class="text-[var(--muted-foreground)]">Free WS Quota</div>
+        <div class="text-lg font-bold">2M msgs/day</div>
+        <div class="text-[var(--muted-foreground)]">20:1 ratio · Outgoing free</div>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3">
+        <div class="text-[var(--muted-foreground)]">Security</div>
+        <div class="text-lg font-bold text-[var(--accent)]">DTLS / GCM</div>
+        <div class="text-[var(--muted-foreground)]">SHA-256 lossless files</div>
+      </div>
     </div>
 
-    <!-- Dual Side-by-Side Views: SENDER (Left) & RECEIVER (Right) -->
-    <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-
-      <!-- ============ SENDER APP VIEW ============ -->
-      <section class="uc-surface rounded-2xl overflow-hidden shadow-xl">
-        <div class="uc-chrome px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <span class="w-2.5 h-2.5 rounded-full bg-indigo-400"></span>
-            <h2 class="font-bold text-sm">📤 SENDER — Phone A (Share My Screen)</h2>
+    <!-- Dual Side-by-Side Sender + Receiver -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <!-- SENDER (Android / PC) -->
+      <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+          <div>
+            <div class="font-bold text-sm">📱 Sender View (Android / Windows)</div>
+            <div class="text-xs text-[var(--muted-foreground)]">Nothing A069 · Room K7M4P9Q2 · QR &amp; Code Synced (112s)</div>
           </div>
-          <span id="senderState" class="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-semibold">Idle</span>
+          <button id="castBtn" onclick="toggleCast()" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Start Live Cast</button>
         </div>
 
-        <div class="p-4 space-y-3 text-xs">
-          <!-- Step 1: Connect -->
-          <div class="uc-card rounded-xl p-3 space-y-2.5">
-            <div class="flex items-center justify-between">
-              <span class="font-bold text-sm">1. Connect to Receiver (Any Network)</span>
-              <span class="uc-hi font-mono">E2EE AES-256-GCM</span>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <label class="space-y-1">
-                <span class="uc-muted">Invitation Code (No IP needed)</span>
-                <input id="senderCodeInput" value="K7M4-P9Q2" class="w-full px-2.5 py-2 rounded-lg uc-panel font-mono tracking-widest uppercase" />
-              </label>
-              <label class="space-y-1">
-                <span class="uc-muted">Direct Wi-Fi IP:Port (Optional)</span>
-                <input id="senderIpInput" value="192.168.1.42:48210" class="w-full px-2.5 py-2 rounded-lg uc-panel font-mono" />
-              </label>
-            </div>
-            <div class="flex flex-wrap gap-2">
-              <button onclick="pair('code')" class="px-3 py-1.5 rounded-lg uc-btn font-semibold">Connect by Invite Code</button>
-              <button onclick="pair('qr')" class="px-3 py-1.5 rounded-lg uc-panel font-semibold">Scan QR Code</button>
-              <button onclick="pair('ip')" class="px-3 py-1.5 rounded-lg uc-panel font-semibold">Connect IP:Port</button>
-              <button onclick="stopSession()" class="px-3 py-1.5 rounded-lg bg-red-600 text-white font-semibold">Stop</button>
-            </div>
-          </div>
+        <div class="flex flex-wrap gap-2 text-xs">
+          <select id="modeSel" onchange="updateMode()" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)]">
+            <option value="HD 1280p · 15 FPS">Balanced HD (1280p)</option>
+            <option value="Ultra 1600p · Crisp Text">Ultra HD (1600p)</option>
+            <option value="Fast 854p · Low BW">Fast Mode (854p)</option>
+          </select>
+          <button id="txMicBtn" onclick="toggleTxMic()" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)]">🔇 Mic Off</button>
+          <button onclick="sendFile()" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)]">📁 Send File (SHA-256)</button>
+          <button onclick="copyLink()" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)]">📋 Copy Web Link</button>
+        </div>
 
-          <!-- Sender Live Preview & Guest Link -->
-          <div class="uc-card rounded-xl p-3 space-y-2">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="font-semibold">2. Screen Output (Native 1:1 / Adaptive HD)</span>
-              <span id="mediaState" class="uc-hi font-semibold">Media: Playing · Vol 70%</span>
-            </div>
-            <canvas id="senderCanvas" width="560" height="170" class="w-full rounded-lg bg-black border border-black/40"></canvas>
-            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <span class="uc-muted">Guest without app? Share browser link:</span>
-              <button onclick="copyGuestLink()" class="px-2.5 py-1 rounded-lg uc-panel font-semibold">📋 Copy Guest Link</button>
-            </div>
+        <div class="rounded-xl border border-[var(--border)] bg-[var(--content)] p-3 text-xs space-y-2">
+          <div class="flex justify-between items-center">
+            <span class="font-semibold">Live Screen Preview</span>
+            <span id="txStats" class="font-mono text-[var(--muted-foreground)]">Idle</span>
           </div>
+          <canvas id="txCanvas" width="480" height="220" class="w-full rounded-lg border border-[var(--card-border)]"></canvas>
+        </div>
 
-          <!-- Sender Always-Visible Chat, Voice Notes & Live Mic -->
-          <div class="uc-card rounded-xl p-3 space-y-2">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="font-bold">3. 💬 Chat, Voice Notes &amp; Live Mic (Sender)</span>
-              <div class="flex gap-1.5">
-                <button onclick="toggleMic('sender')" id="senderMicBtn" class="px-2.5 py-1 rounded-lg uc-panel font-semibold">🔇 Live Mic Off</button>
-                <button onclick="toggleVoiceNote('sender')" id="senderVnBtn" class="px-2.5 py-1 rounded-lg uc-btn font-semibold">🎙 Voice Note</button>
-              </div>
-            </div>
-            <div id="senderChatFeed" class="space-y-1.5 max-h-36 overflow-y-auto pr-1"></div>
-            <form onsubmit="sendText(event, 'sender')" class="flex gap-2">
-              <input id="senderChatInput" placeholder="Message receiver..." class="flex-1 px-2.5 py-1.5 rounded-lg uc-panel" />
-              <button type="submit" class="px-3 py-1.5 rounded-lg uc-btn font-semibold">Send</button>
-            </form>
+        <!-- Sender Always-Visible Chat (Input above list — never clipped!) -->
+        <div class="rounded-xl border border-[var(--border)] bg-[var(--content)] p-3 space-y-2">
+          <div class="flex items-center justify-between text-xs font-semibold">
+            <span>💬 Chat, Emojis &amp; Voice Notes (SQLite Saved)</span>
+            <button onclick="sendVoiceNote('Sender')" class="px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-xs">🎙 Voice Note</button>
           </div>
+          <form onsubmit="sendChat(event, 'Sender')" class="flex gap-2">
+            <input id="txChatIn" placeholder="Type message to receiver..." class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs" />
+            <button type="submit" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Send</button>
+          </form>
+          <div class="flex flex-wrap gap-1 text-xs">
+            <button type="button" onclick="addEmoji('txChatIn','👍')" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]">👍</button>
+            <button type="button" onclick="addEmoji('txChatIn','🔥')" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]">🔥</button>
+            <button type="button" onclick="addEmoji('txChatIn','❤️')" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]">❤️</button>
+            <button type="button" onclick="addEmoji('txChatIn','🎉')" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]">🎉</button>
+          </div>
+          <div id="txChatList" class="space-y-1.5 max-h-36 overflow-y-auto text-xs"></div>
         </div>
       </section>
 
-      <!-- ============ RECEIVER APP VIEW ============ -->
-      <section class="uc-surface rounded-2xl overflow-hidden shadow-xl">
-        <div class="uc-chrome px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <span class="w-2.5 h-2.5 rounded-full bg-teal-400"></span>
-            <h2 class="font-bold text-sm">📥 RECEIVER — Phone B / PC (View Screen)</h2>
+      <!-- RECEIVER (Web Browser / PC / Android) -->
+      <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+          <div>
+            <div class="font-bold text-sm">🌐 Receiver View (Web Browser / PC)</div>
+            <div class="text-xs text-[var(--muted-foreground)]">universalcast-p2p.vercel.app/?room=K7M4P9Q2 · WSS Cloudflare DO</div>
           </div>
-          <span id="rxState" class="text-xs px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold">Listening + Relay Ready</span>
+          <span id="rxBadge" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--border)] text-xs font-semibold text-[var(--warning)]">Waiting for sender</span>
         </div>
 
-        <div class="p-4 space-y-3 text-xs">
-          <!-- Receiver Live Viewport + Controls -->
-          <div class="uc-card rounded-xl p-3 space-y-2">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <span id="rxStats" class="font-bold text-sm uc-hi">1. Live Viewport · Waiting for stream</span>
-              <div class="flex gap-1.5">
-                <button onclick="setQuality('fast')" class="px-2 py-1 rounded uc-panel">Fast 854p</button>
-                <button onclick="setQuality('hd')" class="px-2 py-1 rounded uc-btn">HD 1280p</button>
-                <button onclick="setQuality('ultra')" class="px-2 py-1 rounded uc-panel">Ultra 1600p</button>
-              </div>
-            </div>
-            <canvas id="rxCanvas" width="560" height="170" class="w-full rounded-lg bg-black border border-black/40"></canvas>
-            <div class="flex flex-wrap gap-1.5 pt-1">
-              <button onclick="mediaAction('prev')" class="px-2 py-1 rounded uc-panel">⏮</button>
-              <button onclick="mediaAction('play_pause')" class="px-2 py-1 rounded uc-panel">⏯ Play/Pause</button>
-              <button onclick="mediaAction('next')" class="px-2 py-1 rounded uc-panel">⏭</button>
-              <button onclick="mediaAction('vol_down')" class="px-2 py-1 rounded uc-panel">🔉 Vol-</button>
-              <button onclick="mediaAction('vol_up')" class="px-2 py-1 rounded uc-panel">🔊 Vol+</button>
-              <button onclick="toggleFiles()" class="px-2.5 py-1 rounded uc-btn font-semibold">📁 Sender Files (Play / Save)</button>
-            </div>
-          </div>
+        <div class="flex flex-wrap gap-2 text-xs">
+          <button id="rxSpkBtn" onclick="toggleRxSpk()" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)]">🔊 Speaker ON</button>
+          <button onclick="openOwnerHint()" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)]">🐛 Owner Inbox</button>
+          <span id="fileBadge" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">Files: 0 transferred</span>
+        </div>
 
-          <!-- Receiver QR + Invite Code + Files -->
-          <div id="rxPairingCard" class="uc-card rounded-xl p-3 flex flex-wrap items-center gap-3">
-            <div class="w-20 h-20 bg-white rounded-lg p-1.5 grid grid-cols-5 gap-0.5 shrink-0">
-              <div class="bg-slate-900 col-span-2 row-span-2"></div><div class="bg-slate-200"></div><div class="bg-slate-900 col-span-2 row-span-2"></div>
-              <div class="bg-slate-900"></div><div class="bg-slate-200"></div><div class="bg-slate-900"></div><div class="bg-slate-200"></div><div class="bg-slate-900"></div>
-              <div class="bg-slate-900 col-span-2 row-span-2"></div><div class="bg-slate-900"></div><div class="bg-slate-200"></div><div class="bg-slate-900"></div>
-              <div class="bg-slate-200"></div><div class="bg-slate-900"></div><div class="bg-slate-900"></div>
-            </div>
-            <div class="flex-1 min-w-[180px] space-y-1">
-              <div class="font-bold">2. QR &amp; Invite Code (Works on ANY Network)</div>
-              <div class="text-xl font-mono font-bold tracking-widest uc-hi" id="rxCodeLabel">K7M4-P9Q2</div>
-              <div class="text-emerald-400">● Global Relay Bridge active · QR includes LAN IP + Relay Code</div>
-            </div>
+        <div class="rounded-xl border border-[var(--border)] bg-[var(--content)] p-3 text-xs space-y-2">
+          <div class="flex justify-between items-center">
+            <span class="font-semibold">Live Mirrored Viewport</span>
+            <span id="rxStats" class="font-mono text-[var(--muted-foreground)]">No frames yet</span>
           </div>
+          <canvas id="rxCanvas" width="480" height="220" class="w-full rounded-lg border border-[var(--card-border)]"></canvas>
+          <div class="w-full h-2 rounded-full bg-[var(--card)] overflow-hidden">
+            <div id="fileProg" class="h-full bg-[var(--success)] transition-all duration-200" style="width:0%"></div>
+          </div>
+        </div>
 
-          <div id="filesCard" class="hidden uc-card rounded-xl p-3 space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="font-bold">📁 Sender Device Files (Downloads / Movies)</span>
-              <button onclick="toggleFiles()" class="px-2 py-0.5 rounded uc-panel">Close</button>
-            </div>
-            <div class="space-y-1">
-              <div class="uc-panel rounded-lg px-2.5 py-1.5 flex items-center justify-between">
-                <span>🎬 demo_clip.mp4 (24.5 MB)</span>
-                <div class="flex gap-1"><button onclick="fileAct('Save demo_clip.mp4')" class="px-2 py-0.5 rounded uc-panel">Save</button><button onclick="fileAct('Play demo_clip.mp4 on sender')" class="px-2 py-0.5 rounded uc-btn">Play</button></div>
-              </div>
-              <div class="uc-panel rounded-lg px-2.5 py-1.5 flex items-center justify-between">
-                <span>📄 notes.pdf (1.2 MB)</span>
-                <div class="flex gap-1"><button onclick="fileAct('Save notes.pdf')" class="px-2 py-0.5 rounded uc-panel">Save</button><button onclick="fileAct('Open notes.pdf on sender')" class="px-2 py-0.5 rounded uc-btn">Play</button></div>
-              </div>
-            </div>
+        <!-- Receiver Always-Visible Chat (Input above list — never clipped!) -->
+        <div class="rounded-xl border border-[var(--border)] bg-[var(--content)] p-3 space-y-2">
+          <div class="flex items-center justify-between text-xs font-semibold">
+            <span>💬 Live Receiver Chat (Both "Web User" Supported!)</span>
+            <button onclick="sendVoiceNote('Receiver')" class="px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-xs">🎙 Voice Note</button>
           </div>
-
-          <!-- Receiver Always-Visible Chat, Voice Notes & Live Mic -->
-          <div class="uc-card rounded-xl p-3 space-y-2">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="font-bold">3. 💬 Chat, Voice Notes &amp; Live Mic (Receiver)</span>
-              <div class="flex gap-1.5">
-                <button onclick="toggleMic('receiver')" id="rxMicBtn" class="px-2.5 py-1 rounded-lg uc-panel font-semibold">🔇 Live Mic Off</button>
-                <button onclick="toggleVoiceNote('receiver')" id="rxVnBtn" class="px-2.5 py-1 rounded-lg uc-btn font-semibold">🎙 Voice Note</button>
-              </div>
-            </div>
-            <div id="rxChatFeed" class="space-y-1.5 max-h-36 overflow-y-auto pr-1"></div>
-            <form onsubmit="sendText(event, 'receiver')" class="flex gap-2">
-              <input id="rxChatInput" placeholder="Message sender..." class="flex-1 px-2.5 py-1.5 rounded-lg uc-panel" />
-              <button type="submit" class="px-3 py-1.5 rounded-lg uc-btn font-semibold">Send</button>
-            </form>
+          <form onsubmit="sendChat(event, 'Receiver')" class="flex gap-2">
+            <input id="rxChatIn" placeholder="Reply to sender..." class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs" />
+            <button type="submit" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Send</button>
+          </form>
+          <div class="flex flex-wrap gap-1 text-xs">
+            <button type="button" onclick="addEmoji('rxChatIn','👍')" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]">👍</button>
+            <button type="button" onclick="addEmoji('rxChatIn','😂')" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]">😂</button>
+            <button type="button" onclick="addEmoji('rxChatIn','👏')" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]">👏</button>
+            <button type="button" onclick="addEmoji('rxChatIn','✨')" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]">✨</button>
           </div>
+          <div id="rxChatList" class="space-y-1.5 max-h-36 overflow-y-auto text-xs"></div>
         </div>
       </section>
     </div>
 
-    <!-- Guided Tour Modal -->
-    <div id="tourModal" class="hidden fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-50">
-      <div class="uc-card rounded-2xl max-w-md w-full p-5 space-y-3 shadow-2xl">
-        <div id="tourProg" class="text-xs font-semibold uc-hi">Step 1 of 6</div>
-        <h3 id="tourTitle" class="text-lg font-bold">Welcome to UniversalCast v1.6.0!</h3>
-        <p id="tourBody" class="text-sm uc-muted leading-relaxed"></p>
-        <div class="flex items-center justify-between pt-2">
-          <button onclick="closeTour()" class="px-3 py-1.5 rounded-lg uc-panel text-xs">Skip</button>
-          <div class="flex gap-2">
-            <button onclick="stepTour(-1)" id="tourBack" class="px-3 py-1.5 rounded-lg uc-panel text-xs">Back</button>
-            <button onclick="stepTour(1)" id="tourNext" class="px-4 py-1.5 rounded-lg uc-btn text-xs font-semibold">Next</button>
-          </div>
-        </div>
-      </div>
+    <!-- Activity Log -->
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-3 text-xs">
+      <div class="font-semibold mb-1.5">Live Event Log (Cloudflare Durable Objects RoomHub Simulation)</div>
+      <div id="logBox" class="font-mono text-[var(--muted-foreground)] space-y-0.5 max-h-24 overflow-y-auto"></div>
     </div>
+    <div class="text-center text-xs text-[var(--muted-foreground)]">© 2026 Pankaj (pankaj26-cmd) · MIT License · UniversalCast v2.1.0 · ₹0 Forever</div>
   </div>
 
   <script>
-    let connected = false, qMode = 'hd', vol = 70, playing = true, tick = 0;
-    let senderMic = false, rxMic = false, senderRec = false, rxRec = false;
+    const txC = document.getElementById('txCanvas'), txCtx = txC.getContext('2d');
+    const rxC = document.getElementById('rxCanvas'), rxCtx = rxC.getContext('2d');
+    const logBox = document.getElementById('logBox');
+    let casting = false, frameN = 0, txMic = false, rxSpk = true, fileCount = 0, themeMode = 'Spatial';
     const messages = [
-      { who: 'sender', text: 'Hi! Connecting with your invite code now.', time: '14:07' },
-      { who: 'receiver', text: 'Got it! Send a voice note or turn on Live Mic anytime.', time: '14:07', voiceDur: 3 }
+      { id: 1, from: 'Sender', text: 'Cloudflare DO room K7M4P9Q2 connected (100% consistent) 👋', time: '18:10' },
+      { id: 2, from: 'Receiver', text: 'Got it! Instant WebSocket works with zero lag 🔥', time: '18:10' }
     ];
-    const tourSteps = [
-      ["Welcome to UniversalCast v1.6.0!", "Both Sender and Receiver now have always-visible Live Chat, playable Voice Notes, and two-way Live Mic — plus QR, Invite Code, and Manual IP work across ANY network!"],
-      ["Step 1 — Any-Network Pairing", "Type the 8-char Invite Code (no IP needed!) or scan the QR. UniversalCast tries fast LAN first, then automatically switches to the encrypted E2EE Relay Bridge if networks differ."],
-      ["Step 2 — Chat, Voice Notes & Live Mic", "Use the inline Chat card on BOTH Sender & Receiver screens to type messages, record/play Voice Notes, or toggle Live Mic talkback."],
-      ["Step 3 — Remote Media & Files", "Receiver can Play/Pause, adjust Volume, and Browse/Play/Save sender files (with All Files Access on Android)."],
-      ["Step 4 — Guest Browser Cast", "Only needed when the guest doesn't have the app installed — zero-flicker canvas + voice + chat + downloads."],
-      ["You're All Set!", "Replay anytime from Settings → Start Guided Tour. © 2026 Pankaj (pankaj26-cmd)."]
-    ];
-    let tourIdx = 0;
 
-    function setTheme(c) {
-      const el = document.getElementById('app');
-      el.classList.remove('theme-spatial', 'theme-daylight', 'theme-stage');
-      el.classList.add(c);
+    function log(msg) {
+      const d = document.createElement('div');
+      d.textContent = `[${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}] ${msg}`;
+      logBox.prepend(d);
     }
-    function log(msg) { document.getElementById('connLog').textContent = msg; }
-    function pair(method) {
-      const net = document.getElementById('netMode').value;
-      const code = (document.getElementById('senderCodeInput').value || 'K7M4-P9Q2').toUpperCase();
-      connected = true;
-      document.getElementById('senderState').textContent = 'LIVE Casting';
-      document.getElementById('rxState').textContent = 'LIVE Receiving';
-      if (net === 'lan') log(`✅ Connected via Direct LAN (${method.toUpperCase()}) in 160 ms · AES-256-GCM active!`);
-      else log(`✅ LAN blocked (${net}) → Auto-routed through Global E2EE Relay Bridge (code=${code.replace('-','')}) · LIVE!`);
-      setQuality(qMode);
+
+    function themePalette() {
+      if (themeMode === 'Daylight') return { bg: '#f1f5f9', card: '#ffffff', ink: '#0f172a', hi: '#0d9488' };
+      if (themeMode === 'Stage') return { bg: '#050808', card: '#0d1413', ink: '#ecfeff', hi: '#2dd4bf' };
+      return { bg: '#12102c', card: '#231d57', ink: '#f8fafc', hi: '#38bdf8' };
     }
-    function stopSession() {
-      connected = false;
-      document.getElementById('senderState').textContent = 'Idle';
-      document.getElementById('rxState').textContent = 'Listening + Relay Ready';
-      document.getElementById('rxStats').textContent = '1. Live Viewport · Waiting for stream';
-      log('Session stopped. Both devices remain ready for the next connection.');
-    }
-    function setQuality(m) {
-      qMode = m;
-      const map = { fast: 'Fast 854p · 20 FPS · 28 KB', hd: 'HD 1280p · 18 FPS · 58 KB', ultra: 'Ultra 1600p · 14 FPS · 108 KB' };
-      document.getElementById('rxStats').textContent = connected ? `1. LIVE · ${map[m]}` : '1. Live Viewport · Waiting for stream';
-    }
-    function mediaAction(a) {
-      if (a === 'play_pause') playing = !playing;
-      if (a === 'vol_up') vol = Math.min(100, vol + 10);
-      if (a === 'vol_down') vol = Math.max(0, vol - 10);
-      document.getElementById('mediaState').textContent = `Media: ${playing ? 'Playing' : 'Paused'} · Vol ${vol}%`;
-      log(`Receiver sent remote control: ${a}`);
-    }
-    function toggleFiles() { document.getElementById('filesCard').classList.toggle('hidden'); }
-    function fileAct(msg) { log('📁 ' + msg); }
-    function copyGuestLink() { log('📋 Copied guest browser link: https://universalcast-p2p.vercel.app/watch?room=K7M4P9Q2'); }
-    function toggleMic(side) {
-      if (side === 'sender') { senderMic = !senderMic; document.getElementById('senderMicBtn').textContent = senderMic ? '🎤 Live Mic ON' : '🔇 Live Mic Off'; }
-      else { rxMic = !rxMic; document.getElementById('rxMicBtn').textContent = rxMic ? '🎤 Live Mic ON' : '🔇 Live Mic Off'; }
-      log(`${side === 'sender' ? 'Sender' : 'Receiver'} live mic ${(side === 'sender' ? senderMic : rxMic) ? 'UNMUTED' : 'muted'}.`);
-    }
-    function toggleVoiceNote(side) {
-      const btn = document.getElementById(side === 'sender' ? 'senderVnBtn' : 'rxVnBtn');
-      const rec = side === 'sender' ? (senderRec = !senderRec) : (rxRec = !rxRec);
-      if (rec) { btn.textContent = '⏹ Stop & Send'; log(`Recording voice note on ${side}...`); }
-      else {
-        btn.textContent = '🎙 Voice Note';
-        const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        messages.push({ who: side, text: '', time: now, voiceDur: 2 });
-        renderChats();
-        log(`🎙 Sent 2s voice note from ${side} to both devices!`);
+
+    function drawFrames() {
+      const p = themePalette();
+      txCtx.fillStyle = p.bg; txCtx.fillRect(0, 0, txC.width, txC.height);
+      rxCtx.fillStyle = '#090b16'; rxCtx.fillRect(0, 0, rxC.width, rxC.height);
+
+      if (!casting) {
+        txCtx.fillStyle = p.ink; txCtx.font = 'bold 16px sans-serif';
+        txCtx.fillText('Sender Ready — Press "Start Live Cast"', 95, 112);
+        rxCtx.fillStyle = '#94a3b8'; rxCtx.font = '14px sans-serif';
+        rxCtx.fillText('Waiting for live binary WS frames on /ws/watch...', 80, 112);
+        return;
       }
+
+      frameN++;
+      // Draw crisp animated mobile/PC screen on Sender canvas
+      txCtx.fillStyle = p.card; txCtx.fillRect(20, 18, 440, 184);
+      txCtx.fillStyle = p.hi; txCtx.font = 'bold 18px sans-serif';
+      txCtx.fillText(`LIVE STREAM · ${document.getElementById('modeSel').value}`, 38, 52);
+      txCtx.fillStyle = p.ink; txCtx.font = '13px monospace';
+      txCtx.fillText(`Cloudflare DO binary WS frame #${frameN}`, 38, 82);
+      txCtx.fillText(`Latency: ~48ms · Split-brain: 0% (15/15)`, 38, 104);
+      txCtx.fillText(`Audio: ${txMic ? 'Live Mic ON' : 'Muted'} | Speaker: ${rxSpk ? 'ON' : 'Muted'}`, 38, 126);
+      const bx = 38 + ((frameN * 9) % 340);
+      txCtx.fillStyle = p.hi; txCtx.fillRect(bx, 150, 72, 22);
+      txCtx.fillStyle = p.bg; txCtx.font = 'bold 11px sans-serif'; txCtx.fillText('60 FPS OK', bx + 8, 165);
+
+      // Mirror frame onto Receiver canvas instantaneously
+      rxCtx.drawImage(txC, 0, 0);
+      document.getElementById('txStats').textContent = `Sending · #${frameN} · 54 KB`;
+      document.getElementById('rxStats').textContent = `LIVE · 1280×720 · 15.0 FPS · 48ms`;
     }
-    function sendText(e, side) {
-      e.preventDefault();
-      const inp = document.getElementById(side === 'sender' ? 'senderChatInput' : 'rxChatInput');
-      const txt = inp.value.trim();
-      if (!txt) return;
-      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      messages.push({ who: side, text: txt, time: now });
-      inp.value = '';
-      renderChats();
-    }
+
     function renderChats() {
-      ['sender', 'receiver'].forEach(viewer => {
-        const el = document.getElementById(viewer === 'sender' ? 'senderChatFeed' : 'rxChatFeed');
-        el.innerHTML = '';
-        messages.slice(-8).forEach(m => {
-          const mine = m.who === viewer;
-          const div = document.createElement('div');
-          div.className = 'rounded-lg px-2.5 py-1.5 ' + (mine ? 'bg-indigo-500/30 border border-indigo-400/40 ml-6' : 'uc-panel mr-6');
-          const hdr = document.createElement('div');
-          hdr.className = 'text-[11px] uc-muted font-semibold';
-          hdr.textContent = `${mine ? 'You' : (m.who === 'sender' ? 'Phone A' : 'Phone B / PC')} · ${m.time}`;
-          div.appendChild(hdr);
-          if (m.voiceDur) {
-            const b = document.createElement('button');
-            b.className = 'mt-0.5 px-2 py-0.5 rounded bg-teal-500/30 border border-teal-400/50 text-teal-200 font-semibold';
-            b.textContent = `▶ Play Voice Note (${m.voiceDur}s)`;
-            b.onclick = () => log(`🔊 Playing ${m.voiceDur}s voice note from ${m.who}...`);
-            div.appendChild(b);
-          } else {
-            const p = document.createElement('div');
-            p.textContent = m.text;
-            div.appendChild(p);
-          }
-          el.appendChild(div);
-        });
-        el.scrollTop = el.scrollHeight;
+      ['tx', 'rx'].forEach(side => {
+        const list = document.getElementById(side + 'ChatList');
+        list.innerHTML = '';
+        for (const m of messages) {
+          const mine = (side === 'tx' && m.from === 'Sender') || (side === 'rx' && m.from === 'Receiver');
+          const el = document.createElement('div');
+          el.className = `p-2 rounded-lg border border-[var(--border)] ${mine ? 'bg-[var(--card)] ml-6' : 'bg-[var(--background)] mr-6'}`;
+          el.innerHTML = `<div class="text-[var(--muted-foreground)] font-semibold">${mine ? 'You' : m.from} · ${m.time}</div><div>${m.text}</div>`;
+          list.appendChild(el);
+        }
+        list.scrollTop = list.scrollHeight;
       });
     }
-    function openTour() { tourIdx = 0; renderTour(); document.getElementById('tourModal').classList.remove('hidden'); }
-    function closeTour() { document.getElementById('tourModal').classList.add('hidden'); }
-    function stepTour(d) { if (tourIdx + d >= tourSteps.length) { closeTour(); return; } tourIdx = Math.max(0, tourIdx + d); renderTour(); }
-    function renderTour() {
-      document.getElementById('tourProg').textContent = `Step ${tourIdx + 1} of ${tourSteps.length}`;
-      document.getElementById('tourTitle').textContent = tourSteps[tourIdx][0];
-      document.getElementById('tourBody').textContent = tourSteps[tourIdx][1];
-      document.getElementById('tourBack').style.visibility = tourIdx === 0 ? 'hidden' : 'visible';
-      document.getElementById('tourNext').textContent = tourIdx === tourSteps.length - 1 ? 'Done' : 'Next';
+
+    function toggleCast() {
+      casting = !casting;
+      document.getElementById('castBtn').textContent = casting ? 'Stop Live Cast' : 'Start Live Cast';
+      const rb = document.getElementById('rxBadge');
+      rb.textContent = casting ? '● LIVE (Cloudflare DO)' : 'Waiting for sender';
+      rb.className = `px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--border)] text-xs font-semibold ${casting ? 'text-[var(--success)]' : 'text-[var(--warning)]'}`;
+      log(casting ? 'Publisher opened /ws/publish?room=K7M4P9Q2 -> live binary frames broadcasting!' : 'Publisher stopped casting.');
+      drawFrames();
     }
 
-    const sCtx = document.getElementById('senderCanvas').getContext('2d');
-    const rCtx = document.getElementById('rxCanvas').getContext('2d');
-    function draw(ctx, label, active, mic) {
-      const g = ctx.createLinearGradient(0, 0, 560, 170);
-      g.addColorStop(0, '#0f172a'); g.addColorStop(1, active ? '#0f766e' : '#1e1b4b');
-      ctx.fillStyle = g; ctx.fillRect(0, 0, 560, 170);
-      ctx.strokeStyle = active ? 'rgba(94,234,212,0.75)' : 'rgba(148,163,184,0.3)';
-      ctx.lineWidth = 2; ctx.beginPath();
-      for (let x = 0; x <= 560; x += 8) {
-        const amp = mic ? 32 : (active ? 14 : 4);
-        const y = 105 + Math.sin(x * 0.02 + tick * (playing ? 2.5 : 0)) * amp;
-        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-      ctx.fillStyle = '#f8fafc'; ctx.font = 'bold 16px system-ui'; ctx.fillText(label, 20, 38);
-      ctx.fillStyle = '#5eead4'; ctx.font = '12px ui-monospace, monospace';
-      ctx.fillText(active ? `E2EE LIVE (${qMode.toUpperCase()}) · ${mic ? 'MIC STREAMING' : 'MIC READY'}` : 'Waiting — click Connect on Sender', 20, 62);
+    function sendChat(e, from) {
+      e.preventDefault();
+      const input = document.getElementById(from === 'Sender' ? 'txChatIn' : 'rxChatIn');
+      const txt = input.value.trim();
+      if (!txt) return;
+      input.value = '';
+      messages.push({ id: Date.now(), from, text: txt, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+      renderChats();
+      log(`Chat WS [${from}]: "${txt}" delivered instantaneously (clientId deduped).`);
     }
-    function loop() {
-      tick += 0.04;
-      draw(sCtx, 'Phone A Screen (Capture)', true, senderMic || rxMic);
-      draw(rCtx, connected ? 'Mirrored Screen (Zero-Flicker)' : 'Waiting for Sender...', connected, senderMic || rxMic);
-      requestAnimationFrame(loop);
+
+    function sendVoiceNote(from) {
+      messages.push({ id: Date.now(), from, text: '🎙 Voice Note (3s) · ▶ Playable PCM16→WAV', time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+      renderChats();
+      log(`Voice Note WS [${from}] broadcast to room K7M4P9Q2.`);
     }
+
+    function addEmoji(id, e) { const el = document.getElementById(id); el.value += e; el.focus(); }
+    function toggleTxMic() { txMic = !txMic; document.getElementById('txMicBtn').textContent = txMic ? '🎤 Mic ON' : '🔇 Mic Off'; log('Sender mic ' + (txMic ? 'UNMUTED' : 'MUTED')); }
+    function toggleRxSpk() { rxSpk = !rxSpk; document.getElementById('rxSpkBtn').textContent = rxSpk ? '🔊 Speaker ON' : '🔇 Speaker Muted'; log('Receiver speaker ' + (rxSpk ? 'ON' : 'MUTED')); }
+    function updateMode() { log('Quality mode switched to ' + document.getElementById('modeSel').value); }
+    function setSimTheme(t) { themeMode = t; drawFrames(); log('Theme switched to ' + t); }
+    function copyLink() { log('Copied share link: https://universalcast-p2p.vercel.app/?room=K7M4P9Q2'); }
+    function openOwnerHint() { log('Owner Bug Reports Inbox (SQLite DO): https://universalcast-p2p.vercel.app/owner/reports'); }
+
+    function sendFile() {
+      fileCount++;
+      const bar = document.getElementById('fileProg');
+      bar.style.width = '0%';
+      setTimeout(() => bar.style.width = '55%', 120);
+      setTimeout(() => {
+        bar.style.width = '100%';
+        document.getElementById('fileBadge').textContent = `Files: ${fileCount} · SHA-256 ✓`;
+        log(`Transferred lossless file #${fileCount} (SHA-256 verified: 9f3c8a1e…)!`);
+      }, 420);
+    }
+
+    window.addEventListener('themechange', drawFrames);
     renderChats();
-    loop();
+    drawFrames();
+    setInterval(() => { if (casting) drawFrames(); }, 90);
+    log('Simulator ready — click "Start Live Cast", send chats, voice notes, or files!');
   </script>
 </body>
 </html>

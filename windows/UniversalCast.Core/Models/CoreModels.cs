@@ -156,7 +156,8 @@ public sealed record AppSettings
     public bool AllowMutualComm { get; init; } = true;
     public string LastSeenTourVersion { get; init; } = string.Empty;
     public bool PreserveNativeResolution { get; init; } = true;
-    public const string DefaultPublicRelayUrl = "https://universalcast-p2p.vercel.app";
+    public const string DefaultPublicRelayUrl = "https://universalcast-relay.universalcast-relay.workers.dev";
+    public const string DefaultWebAppUrl = "https://universalcast-p2p.vercel.app";
     public string PublicShareBaseUrl { get; init; } = DefaultPublicRelayUrl;
     public const string LegacyRailwayRelayUrl = "https://relay-production-3e213119.up.railway.app";
     public bool UsePublicStunForWebRtc { get; init; } = true;

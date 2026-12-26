@@ -99,7 +99,7 @@ public sealed class V2ComprehensiveTests : IDisposable
         store.SaveSettings(legacy);
 
         var loaded = store.LoadSettings();
-        Assert.Equal("https://universalcast-p2p.vercel.app", loaded.PublicShareBaseUrl);
+        Assert.Equal("https://universalcast-relay.universalcast-relay.workers.dev", loaded.PublicShareBaseUrl);
         Assert.DoesNotContain("railway.app", loaded.PublicShareBaseUrl, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -141,9 +141,10 @@ public sealed class V2ComprehensiveTests : IDisposable
     }
 
     [Fact]
-    public void ReleaseVersion_IsV200()
+    public void ReleaseVersion_IsV210()
     {
-        Assert.Equal("2.0.1", UpdateChecker.CurrentAppVersion);
-        Assert.Equal("https://universalcast-p2p.vercel.app", AppSettings.DefaultPublicRelayUrl);
+        Assert.Equal("2.1.0", UpdateChecker.CurrentAppVersion);
+        Assert.Equal("https://universalcast-relay.universalcast-relay.workers.dev", AppSettings.DefaultPublicRelayUrl);
+        Assert.Equal("https://universalcast-p2p.vercel.app", AppSettings.DefaultWebAppUrl);
     }
 }

@@ -31,7 +31,8 @@ data class AndroidAppSettings(
     val publicShareBaseUrl: String = DEFAULT_PUBLIC_RELAY_URL
 ) {
     companion object {
-        const val DEFAULT_PUBLIC_RELAY_URL = "https://universalcast-p2p.vercel.app"
+        const val DEFAULT_PUBLIC_RELAY_URL = "https://universalcast-relay.universalcast-relay.workers.dev"
+        const val DEFAULT_WEB_APP_URL = "https://universalcast-p2p.vercel.app"
         const val LEGACY_RAILWAY_URL = "https://relay-production-3e213119.up.railway.app"
     }
 }
@@ -44,7 +45,11 @@ class SettingsRepository(context: Context) {
 
     fun load(): AndroidAppSettings {
         val rawPubUrl = prefs.getString("public_share_url", null)?.trim().orEmpty()
-        val migratedPubUrl = if (rawPubUrl.isBlank() || rawPubUrl.contains("relay-production-3e213119.up.railway.app", ignoreCase = true)) {
+        val migratedPubUrl = if (
+            rawPubUrl.isBlank() ||
+            rawPubUrl.contains("relay-production-3e213119.up.railway.app", ignoreCase = true) ||
+            rawPubUrl.contains("universalcast-p2p.vercel.app", ignoreCase = true)
+        ) {
             AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
         } else {
             rawPubUrl

@@ -1072,12 +1072,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     private void UpdateShareBrowserLink()
     {
-        var pub = SettingsPublicShareUrl.Trim().TrimEnd('/');
-        if (string.IsNullOrWhiteSpace(pub) || pub.Contains("relay-production-3e213119.up.railway.app", StringComparison.OrdinalIgnoreCase))
-            pub = AppSettings.DefaultPublicRelayUrl;
         var code = InvitationCodeService.NormalizeCode(ActiveInviteCode);
         var hasCode = !string.IsNullOrWhiteSpace(code) && ActiveInviteCode != "---- ----";
-        ShareBrowserLink = hasCode ? $"{pub}/?room={code}" : pub;
+        ShareBrowserLink = hasCode ? $"{AppSettings.DefaultWebAppUrl}/?room={code}" : AppSettings.DefaultWebAppUrl;
     }
 
     [RelayCommand]

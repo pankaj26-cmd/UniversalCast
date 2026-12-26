@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>UniversalCast — Free WebRTC &amp; Live Browser Cast, Chat &amp; Files</title>
+  <title>UniversalCast — Free WebRTC &amp; Cloudflare Durable Objects Cast</title>
   <style>
     :root {
       --bg: #0f1024; --card: #1a1b3a; --panel: #12132e; --border: #3730a3;
-      --text: #f8fafc; --muted: #cbd5e1; --accent: #6366f1; --hi: #2dd4bf;
+      --text: #f8fafc; --muted: #cbd5e1; --accent: #6366f1; --hi: #2dd4bf; --ok: #4ade80; --warn: #fbbf24;
     }
     body.light {
       --bg: #eef2f7; --card: #ffffff; --panel: #f1f5f9; --border: #cbd5e1;
-      --text: #0f172a; --muted: #475569; --accent: #2563eb; --hi: #0d9488;
+      --text: #0f172a; --muted: #475569; --accent: #2563eb; --hi: #0d9488; --ok: #16a34a; --warn: #d97706;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -24,8 +24,9 @@
       gap: 10px; padding: 12px 18px; background: var(--card); border-bottom: 1px solid var(--border);
     }
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--hi); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); }
     .wrap { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .pill { font-size: 11.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); color: var(--hi); }
     main {
       flex: 1; max-width: 1180px; width: 100%; margin: 0 auto; padding: 16px;
       display: grid; grid-template-columns: 1fr; gap: 16px;
@@ -56,7 +57,7 @@
     #liveCanvas { display: none; }
     .stage-hint { position: absolute; color: #94a3b8; font-size: 13px; text-align: center; padding: 16px; pointer-events: none; }
     .chat-list {
-      max-height: 260px; min-height: 130px; overflow-y: auto;
+      max-height: 270px; min-height: 140px; overflow-y: auto;
       display: flex; flex-direction: column; gap: 7px; padding: 4px 0;
     }
     .bubble {
@@ -88,8 +89,9 @@
         <path d="M28 30 A42 42 0 0 1 70 72" fill="none" stroke="#a5f3fc" stroke-width="7" stroke-linecap="round"/>
         <circle cx="72" cy="28" r="7" fill="#5eead4"/>
       </svg>
-      <span>UniversalCast Web · ₹0 Free P2P</span>
-      <span class="dot"></span>
+      <span>UniversalCast Web · ₹0</span>
+      <span class="dot" id="relayDot"></span>
+      <span class="pill" id="relayBadge">Connecting...</span>
     </div>
     <div class="wrap">
       <a class="btn primary" href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" rel="noopener">Download PC (.exe)</a>
@@ -101,16 +103,18 @@
   <main>
     <div style="display:flex;flex-direction:column;gap:16px;">
       <section class="card">
-        <h2>1. Connect &amp; Stream (WebRTC P2P + Android/PC Live Relay)</h2>
-        <p class="muted">Works seamlessly for <strong>Browser ↔ Browser</strong> (direct encrypted WebRTC DTLS-SRTP), <strong>Android → Browser</strong>, and <strong>PC → Browser</strong> on any network at ₹0 forever.</p>
+        <h2>1. Live Screen Casting (Cloudflare Durable Objects + WebRTC P2P)</h2>
+        <p class="muted">Zero split-brain, zero Railway, ₹0 forever. Every room connects to a single strongly consistent Cloudflare Durable Object WebSocket — instant <strong>Android/PC → Browser</strong> HD video + live voice mic + instant chat, AND direct encrypted <strong>Browser ↔ Browser</strong> WebRTC P2P (DTLS-SRTP).</p>
         <div class="wrap">
-          <input id="roomCode" style="flex:1;min-width:160px;font-family:monospace;text-transform:uppercase;letter-spacing:2px;" placeholder="Room code (e.g. 482910)" />
-          <input id="displayName" style="flex:1;min-width:140px;" value="Web User" placeholder="Your name" />
+          <input id="roomCode" style="flex:1;min-width:150px;font-family:monospace;text-transform:uppercase;letter-spacing:2px;" placeholder="Room code" />
+          <input id="displayName" style="flex:1;min-width:130px;" value="Web User" placeholder="Your name" />
+          <button onclick="reconnectRoom()">Switch Room</button>
         </div>
         <div class="wrap">
-          <select id="qualitySel" style="flex:1;min-width:150px;">
-            <option value="perf">Performance Mode (720p–1080p Low Latency)</option>
-            <option value="quality" selected>Quality Mode (1080p–4K Crisp Text)</option>
+          <select id="qualitySel" onchange="sendQuality()" style="flex:1;min-width:150px;">
+            <option value="ultra">Ultra HD (1600p Crisp Text)</option>
+            <option value="hd" selected>Balanced HD (1280p Instant)</option>
+            <option value="fast">Fast Mode (854p Low Bandwidth)</option>
           </select>
           <select id="audioSel" style="flex:1;min-width:150px;">
             <option value="both" selected>Audio: System + Mic</option>
@@ -128,18 +132,18 @@
           <button onclick="toggleFull()">⛶ Fullscreen</button>
           <button class="danger" onclick="hangup()">Stop</button>
         </div>
-        <div id="status" class="muted" style="color:var(--hi);font-weight:600;">Ready. Enter a room code or open a shared link.</div>
+        <div id="status" class="muted" style="color:var(--hi);font-weight:600;">Connecting to Cloudflare Durable Object room...</div>
         <div class="stage" id="stage">
-          <div class="stage-hint" id="stageHint">Waiting for live screen stream...</div>
+          <div class="stage-hint" id="stageHint">Waiting for sender to start streaming...</div>
           <video id="video" autoplay playsinline></video>
           <canvas id="liveCanvas"></canvas>
         </div>
-        <div id="statsLine" class="muted" style="font-size:11.5px;">Mode: Idle</div>
+        <div id="statsLine" class="muted" style="font-size:11.5px;">Mode: Idle · Viewers: 0</div>
       </section>
 
       <section class="card">
         <h2>2. Smart Wireless File Transfer (Lossless · SHA-256 Verified)</h2>
-        <p class="muted">For Browser ↔ Browser direct WebRTC DataChannel file transfers with zero compression and SHA-256 verification.</p>
+        <p class="muted">For Browser ↔ Browser direct WebRTC DataChannel file transfers with zero compression and SHA-256 integrity checks.</p>
         <div class="wrap">
           <input id="fileInput" type="file" multiple style="flex:1;" />
           <button class="primary" onclick="sendSelectedFiles()">Send Files</button>
@@ -152,7 +156,7 @@
     <div style="display:flex;flex-direction:column;gap:16px;">
       <section class="card">
         <h2>💬 Live Chat, Emojis &amp; Voice Notes</h2>
-        <div id="chatStatus" class="muted" style="font-size:11.5px;">Connected to room chat automatically.</div>
+        <div id="chatStatus" class="muted" style="font-size:11.5px;">Real-time WebSocket chat active.</div>
         <div id="chatList" class="chat-list"></div>
         <div class="emojis">
           <button type="button" onclick="addEmoji('👍')">👍</button>
@@ -175,26 +179,29 @@
         <h2>Owner &amp; Open Source</h2>
         <p class="muted">
           <strong>Owner:</strong> Pankaj (@pankaj26-cmd)<br/>
-          © 2026 Pankaj (pankaj26-cmd) · MIT License · ₹0 Cloud<br/>
+          © 2026 Pankaj (pankaj26-cmd) · MIT License · ₹0 Forever<br/>
           <a href="https://github.com/pankaj26-cmd/UniversalCast" target="_blank" rel="noopener" style="color:var(--hi);">github.com/pankaj26-cmd/UniversalCast</a>
         </p>
-        <p class="muted" style="font-size:11.5px;">Direct WebRTC P2P works across ~85–90% of Wi-Fi &amp; mobile networks. Android/PC live casting uses Vercel's free single-region HTTP frame relay so no paid server is required.</p>
+        <p class="muted" style="font-size:11.5px;">Powered by Cloudflare Workers + SQLite Durable Objects (free tier: 2M incoming WS msgs/day, hard cap, no card) + direct WebRTC P2P (STUN).</p>
       </section>
     </div>
   </main>
 
   <footer>
-    <span>© 2026 Pankaj (pankaj26-cmd) · UniversalCast v2.0.1 · Free &amp; Open Source</span>
+    <span>© 2026 Pankaj (pankaj26-cmd) · UniversalCast v2.1.0 · Cloudflare DO + WebRTC P2P</span>
     <span><a href="https://github.com/pankaj26-cmd/UniversalCast" target="_blank" rel="noopener">GitHub</a> · <a href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" rel="noopener">Downloads</a> · <a href="/owner/reports">Owner Inbox</a></span>
   </footer>
 
   <script>
+    const RELAY_BASE = 'wss://universalcast-relay.universalcast-relay.workers.dev';
     const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
     const params = new URLSearchParams(location.search);
     const codeEl = document.getElementById('roomCode');
     const nameEl = document.getElementById('displayName');
     const statusEl = document.getElementById('status');
     const statsEl = document.getElementById('statsLine');
+    const badgeEl = document.getElementById('relayBadge');
+    const dotEl = document.getElementById('relayDot');
     const stageHint = document.getElementById('stageHint');
     const videoEl = document.getElementById('video');
     const canvasEl = document.getElementById('liveCanvas');
@@ -205,52 +212,26 @@
     const fileStatus = document.getElementById('fileStatus');
     const fileProg = document.getElementById('fileProg');
 
-    // Unique per-tab clientId so two users both named "Web User" STILL see each other's messages!
     const CLIENT_ID = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2));
     const seenMsgIds = new Set();
 
     codeEl.value = (params.get('room') || params.get('code') || params.get('t') || String(Math.floor(100000 + Math.random() * 900000))).toUpperCase();
 
-    let pc = null, dc = null, localStream = null, micStream = null;
-    let sigPollIv = null, framePollIv = null, chatPollIv = null;
-    let role = 'viewer', micOn = false, speakerMuted = false;
-    let lastFrameSeq = 0, lastMsgSeq = 0, webrtcVideoActive = false;
-    let rxFrameCount = 0, fpsWindowTs = Date.now(), lastCode = '';
-    let mediaRec = null, vnChunks = [];
-    let rxFileMeta = null, rxFileParts = [], rxBytes = 0;
+    let sigWs = null, watchWs = null, pc = null, dc = null;
+    let localStream = null, micStream = null, audioCtx = null, nextAudioTime = 0;
+    let role = 'viewer', micOn = false, speakerMuted = false, webrtcVideoActive = false;
+    let viewerCount = 0, rxFrameCount = 0, fpsWindowTs = Date.now(), drawBusy = false, pendingBlob = null;
+    let mediaRec = null, vnChunks = [], rxFileMeta = null, rxFileParts = [], rxBytes = 0;
 
     const getCode = () => codeEl.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
-    const setStatus = msg => { statusEl.textContent = msg; };
-
+    const setStatus = m => { statusEl.textContent = m; };
+    const setBadge = (txt, ok) => { badgeEl.textContent = txt; dotEl.style.background = ok ? 'var(--ok)' : 'var(--warn)'; };
     function addEmoji(e) { chatInput.value += e; chatInput.focus(); }
 
     function notify(title, body) {
       if ('Notification' in window && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
         try { new Notification(title, { body }); } catch {}
       }
-    }
-
-    function appendBubble(id, from, text, mine, audioUrl, isPcm) {
-      if (id && seenMsgIds.has(id)) return;
-      if (id) seenMsgIds.add(id);
-      const div = document.createElement('div');
-      div.className = 'bubble' + (mine ? ' mine' : '');
-      const meta = document.createElement('div');
-      meta.className = 'meta';
-      meta.textContent = `${mine ? 'You' : from} · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-      div.appendChild(meta);
-      if (audioUrl) {
-        const a = document.createElement('audio');
-        a.controls = true; a.src = audioUrl; a.style.maxWidth = '230px';
-        div.appendChild(a);
-      } else if (isPcm) {
-        const p = document.createElement('div'); p.textContent = text || '🎙 Voice Note'; div.appendChild(p);
-      } else {
-        const p = document.createElement('div'); p.textContent = text; div.appendChild(p);
-      }
-      chatList.appendChild(div);
-      chatList.scrollTop = chatList.scrollHeight;
-      if (!mine) notify(`UniversalCast · ${from}`, audioUrl ? 'Voice note received' : text);
     }
 
     function pcm16ToWavBlobUrl(b64, sampleRate = 16000) {
@@ -260,59 +241,176 @@
         for (let i = 0; i < bin.length; i++) pcm[i] = bin.charCodeAt(i);
         const wav = new ArrayBuffer(44 + pcm.length);
         const v = new DataView(wav);
-        const writeStr = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-        writeStr(0, 'RIFF'); v.setUint32(4, 36 + pcm.length, true); writeStr(8, 'WAVE');
-        writeStr(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+        const ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+        ws(0, 'RIFF'); v.setUint32(4, 36 + pcm.length, true); ws(8, 'WAVE');
+        ws(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
         v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true);
         v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-        writeStr(36, 'data'); v.setUint32(40, pcm.length, true);
+        ws(36, 'data'); v.setUint32(40, pcm.length, true);
         new Uint8Array(wav, 44).set(pcm);
         return URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
       } catch { return null; }
     }
 
-    function renderIncomingRelayMessages(msgs) {
-      if (!Array.isArray(msgs)) return;
-      for (const m of msgs) {
-        if (m.seq && m.seq > lastMsgSeq) lastMsgSeq = m.seq;
-        const isMine = Boolean(m.clientId && m.clientId === CLIENT_ID);
-        if (isMine) continue;
-        if (m.audioBase64) {
-          const url = m.mime && m.mime.includes('pcm')
-            ? pcm16ToWavBlobUrl(m.audioBase64, m.sampleRate || 16000)
-            : `data:${m.mime || 'audio/webm'};base64,${m.audioBase64}`;
-          appendBubble(m.id, m.from || 'Peer', `🎙 Voice Note (${m.durationSec || 1}s)`, false, url, !url);
-        } else if (m.text) {
-          appendBubble(m.id, m.from || 'Peer', m.text, false);
+    function playLivePcm16(pcmBytes) {
+      if (speakerMuted) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const samples = Math.floor(pcmBytes.byteLength / 2);
+        const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, samples * 2);
+        const f32 = new Float32Array(samples);
+        for (let i = 0; i < samples; i++) f32[i] = view.getInt16(i * 2, true) / 32768;
+        const buf = audioCtx.createBuffer(1, samples, 16000);
+        buf.getChannelData(0).set(f32);
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf; src.connect(audioCtx.destination);
+        const t = Math.max(audioCtx.currentTime, nextAudioTime);
+        src.start(t); nextAudioTime = t + buf.duration;
+      } catch {}
+    }
+
+    function appendBubble(id, from, text, mine, audioUrl) {
+      if (id && seenMsgIds.has(id)) return;
+      if (id) seenMsgIds.add(id);
+      const div = document.createElement('div');
+      div.className = 'bubble' + (mine ? ' mine' : '');
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = `${mine ? 'You' : from} · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      div.appendChild(meta);
+      if (audioUrl) {
+        const a = document.createElement('audio'); a.controls = true; a.src = audioUrl; a.style.maxWidth = '230px';
+        div.appendChild(a);
+      } else {
+        const p = document.createElement('div'); p.textContent = text; div.appendChild(p);
+      }
+      chatList.appendChild(div);
+      chatList.scrollTop = chatList.scrollHeight;
+      if (!mine) notify(`UniversalCast · ${from}`, audioUrl ? 'Voice note received' : text);
+    }
+
+    function handleRelayJson(msg) {
+      const t = msg.type;
+      if (t === 'chat_history' && Array.isArray(msg.items)) {
+        for (const m of msg.items) {
+          if (m.clientId && m.clientId === CLIENT_ID) continue;
+          appendBubble(m.id, m.from || 'Peer', m.text || '', false);
         }
+      } else if (t === 'chat' && msg.text) {
+        if (msg.clientId && msg.clientId === CLIENT_ID) return;
+        appendBubble(msg.id, msg.from || 'Peer', msg.text, false);
+      } else if (t === 'voice_note' && msg.audioBase64) {
+        if (msg.clientId && msg.clientId === CLIENT_ID) return;
+        const url = (msg.mime && msg.mime.includes('pcm'))
+          ? pcm16ToWavBlobUrl(msg.audioBase64, msg.sampleRate || 16000)
+          : `data:${msg.mime || 'audio/webm'};base64,${msg.audioBase64}`;
+        appendBubble(msg.id, msg.from || 'Peer', '', false, url);
+      } else if (t === 'viewer_count') {
+        viewerCount = msg.count || 0;
+        statsEl.textContent = statsEl.textContent.replace(/Viewers: \d+/, `Viewers: ${viewerCount}`);
+      } else if (t === 'system' && msg.text) {
+        if (!webrtcVideoActive) setStatus(msg.text);
+      } else if (t === 'offer' && role === 'viewer' && pc && msg.data && !pc.currentRemoteDescription) {
+        pc.setRemoteDescription(msg.data)
+          .then(() => pc.createAnswer())
+          .then(ans => pc.setLocalDescription(ans).then(() => sendSig({ type: 'answer', data: ans })))
+          .then(() => setStatus('WebRTC answer sent — connecting P2P...'))
+          .catch(() => {});
+      } else if (t === 'answer' && role === 'sender' && pc && msg.data && !pc.currentRemoteDescription) {
+        pc.setRemoteDescription(msg.data).then(() => setStatus('Viewer connected — negotiating P2P...')).catch(() => {});
+      } else if (t === 'ice' && pc && msg.data) {
+        pc.addIceCandidate(msg.data).catch(() => {});
       }
     }
 
-    // ALWAYS poll room messages continuously (works before, during & after casting, for BOTH Sender & Viewer!)
-    function startChatPolling() {
-      if (chatPollIv) clearInterval(chatPollIv);
-      const run = async () => {
-        const code = getCode();
-        if (!code) return;
-        if (code !== lastCode) { lastCode = code; lastMsgSeq = 0; lastFrameSeq = 0; }
-        try {
-          const r = await fetch(`/api/frame?code=${encodeURIComponent(code)}&afterFrame=${lastFrameSeq}&afterMsg=${lastMsgSeq}&chatOnly=1`, { cache: 'no-store' });
-          if (!r.ok) return;
-          const data = await r.json();
-          if (data.msgSeq && data.msgSeq > lastMsgSeq && !Array.isArray(data.messages)) lastMsgSeq = data.msgSeq;
-          renderIncomingRelayMessages(data.messages);
-          chatStatusEl.textContent = `Room ${code} chat active (live sync)`;
-        } catch {}
-      };
-      run();
-      chatPollIv = setInterval(run, 1500);
+    function sendSig(obj) {
+      if (sigWs && sigWs.readyState === WebSocket.OPEN) sigWs.send(JSON.stringify(obj));
     }
 
-    async function postSig(type, data) {
-      await fetch(`/api/signal?code=${encodeURIComponent(getCode())}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: getCode(), role, type, data })
-      }).catch(() => {});
+    function sendQuality() {
+      const m = document.getElementById('qualitySel').value;
+      if (watchWs && watchWs.readyState === WebSocket.OPEN) {
+        watchWs.send(JSON.stringify({ type: 'quality', mode: m }));
+      }
+    }
+
+    // Persistent single-room Cloudflare Durable Object WebSocket for instant chat + WebRTC signaling!
+    function connectSignalWs() {
+      if (sigWs) { try { sigWs.close(); } catch {} sigWs = null; }
+      const code = getCode();
+      if (!code) return;
+      const ws = new WebSocket(`${RELAY_BASE}/ws/signal?room=${encodeURIComponent(code)}&role=${role}&clientId=${encodeURIComponent(CLIENT_ID)}`);
+      sigWs = ws;
+      ws.onopen = () => {
+        setBadge(`Live Room ${code}`, true);
+        chatStatusEl.textContent = `Connected to Cloudflare DO room ${code} (instant WebSocket)`;
+      };
+      ws.onmessage = ev => {
+        if (typeof ev.data === 'string') {
+          try { handleRelayJson(JSON.parse(ev.data)); } catch {}
+        }
+      };
+      ws.onclose = () => {
+        if (sigWs === ws) {
+          setBadge('Reconnecting...', false);
+          setTimeout(() => { if (sigWs === ws) connectSignalWs(); }, 2000);
+        }
+      };
+      ws.onerror = () => setBadge('Relay error', false);
+    }
+
+    async function drawFrameBlob(blob) {
+      if (webrtcVideoActive) return;
+      pendingBlob = blob;
+      if (drawBusy) return;
+      drawBusy = true;
+      try {
+        while (pendingBlob && !webrtcVideoActive) {
+          const b = pendingBlob; pendingBlob = null;
+          const bmp = await createImageBitmap(b);
+          canvasEl.width = bmp.width; canvasEl.height = bmp.height;
+          ctx.drawImage(bmp, 0, 0);
+          bmp.close?.();
+          videoEl.style.display = 'none';
+          canvasEl.style.display = 'block';
+          stageHint.style.display = 'none';
+
+          rxFrameCount++;
+          const now = Date.now();
+          if (now - fpsWindowTs >= 1000) {
+            const fps = (rxFrameCount * 1000 / (now - fpsWindowTs)).toFixed(1);
+            rxFrameCount = 0; fpsWindowTs = now;
+            statsEl.textContent = `Mode: Live Relay · ${canvasEl.width}×${canvasEl.height} · ${fps} FPS · Viewers: ${viewerCount}`;
+          }
+          setStatus(`LIVE from room ${getCode()}!`);
+        }
+      } catch {} finally { drawBusy = false; }
+    }
+
+    function connectWatchWs() {
+      if (watchWs) { try { watchWs.close(); } catch {} watchWs = null; }
+      const code = getCode();
+      const ws = new WebSocket(`${RELAY_BASE}/ws/watch?room=${encodeURIComponent(code)}&clientId=${encodeURIComponent(CLIENT_ID)}`);
+      ws.binaryType = 'arraybuffer';
+      watchWs = ws;
+      ws.onopen = () => sendQuality();
+      ws.onmessage = ev => {
+        if (typeof ev.data === 'string') {
+          try {
+            const msg = JSON.parse(ev.data);
+            // Avoid duplicating chat already received on sigWs (seenMsgIds handles it!)
+            handleRelayJson(msg);
+          } catch {}
+        } else {
+          const bytes = new Uint8Array(ev.data);
+          if (bytes.length >= 5 && bytes[0] === 0x55 && bytes[1] === 0x41) {
+            playLivePcm16(bytes.subarray(3));
+          } else if (bytes.length > 0) {
+            drawFrameBlob(new Blob([bytes], { type: 'image/jpeg' }));
+          }
+        }
+      };
     }
 
     function setupDc(channel) {
@@ -340,8 +438,7 @@
             rxFileMeta = null; rxFileParts = [];
           }
         } else if (rxFileMeta) {
-          rxFileParts.push(ev.data);
-          rxBytes += ev.data.byteLength;
+          rxFileParts.push(ev.data); rxBytes += ev.data.byteLength;
           fileProg.style.width = `${Math.min(100, Math.round(rxBytes * 100 / Math.max(1, rxFileMeta.size)))}%`;
         }
       };
@@ -350,7 +447,7 @@
     function createPeer() {
       stopMediaOnly();
       pc = new RTCPeerConnection({ iceServers: ICE });
-      pc.onicecandidate = e => { if (e.candidate) postSig('ice', e.candidate); };
+      pc.onicecandidate = e => { if (e.candidate) sendSig({ type: 'ice', data: e.candidate }); };
       pc.ontrack = e => {
         if (e.streams[0]) {
           webrtcVideoActive = true;
@@ -360,7 +457,7 @@
           videoEl.srcObject = e.streams[0];
           videoEl.muted = speakerMuted;
           setStatus('LIVE — Direct WebRTC P2P encrypted (DTLS-SRTP)!');
-          statsEl.textContent = 'Mode: WebRTC P2P Direct';
+          statsEl.textContent = `Mode: WebRTC P2P Direct · Viewers: ${viewerCount}`;
         }
       };
       pc.ondatachannel = e => setupDc(e.channel);
@@ -375,6 +472,7 @@
       if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
       role = 'sender';
       webrtcVideoActive = false;
+      connectSignalWs();
       createPeer();
       setupDc(pc.createDataChannel('uc-p2p', { ordered: true }));
       const aMode = document.getElementById('audioSel').value;
@@ -383,9 +481,7 @@
           video: { frameRate: { ideal: 30, max: 60 } },
           audio: aMode === 'both' || aMode === 'system'
         });
-        canvasEl.style.display = 'none';
-        videoEl.style.display = 'block';
-        stageHint.style.display = 'none';
+        canvasEl.style.display = 'none'; videoEl.style.display = 'block'; stageHint.style.display = 'none';
         videoEl.srcObject = localStream; videoEl.muted = true;
         localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
         if (aMode === 'both' || aMode === 'mic') {
@@ -399,114 +495,41 @@
 
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      await postSig('offer', offer);
+      const sendOffer = () => sendSig({ type: 'offer', data: offer });
+      if (sigWs.readyState === WebSocket.OPEN) sendOffer();
+      else sigWs.addEventListener('open', sendOffer, { once: true });
       setStatus(`Sharing room ${getCode()} — waiting for viewer...`);
-      statsEl.textContent = `Mode: WebRTC P2P Sender · Room ${getCode()}`;
-
-      sigPollIv = setInterval(async () => {
-        try {
-          const r = await (await fetch(`/api/signal?code=${encodeURIComponent(getCode())}&role=sender`, { cache: 'no-store' })).json();
-          if (r.answer && pc && !pc.currentRemoteDescription) {
-            await pc.setRemoteDescription(r.answer);
-            setStatus('Viewer connected — negotiating P2P...');
-          }
-          if (Array.isArray(r.ice) && pc) {
-            for (const c of r.ice) { try { await pc.addIceCandidate(c); } catch {} }
-          }
-        } catch {}
-      }, 1400);
+      statsEl.textContent = `Mode: WebRTC P2P Sender · Viewers: ${viewerCount}`;
     }
 
-    async function drawRelayFrame(b64, w, h, senderName) {
-      if (webrtcVideoActive) return;
-      try {
-        const bin = atob(b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const blob = new Blob([bytes], { type: 'image/jpeg' });
-        const bmp = await createImageBitmap(blob);
-        canvasEl.width = bmp.width;
-        canvasEl.height = bmp.height;
-        ctx.drawImage(bmp, 0, 0);
-        bmp.close?.();
-        videoEl.style.display = 'none';
-        canvasEl.style.display = 'block';
-        stageHint.style.display = 'none';
-
-        rxFrameCount++;
-        const now = Date.now();
-        if (now - fpsWindowTs >= 1000) {
-          const fps = (rxFrameCount * 1000 / (now - fpsWindowTs)).toFixed(1);
-          rxFrameCount = 0;
-          fpsWindowTs = now;
-          statsEl.textContent = `Mode: Live Relay (${senderName || 'Device'}) · ${canvasEl.width}×${canvasEl.height} · ${fps} FPS`;
-        }
-        setStatus(`LIVE from ${senderName || 'Android/PC'} (${getCode()})!`);
-      } catch {}
-    }
-
-    async function startViewer() {
+    function startViewer() {
       if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
       role = 'viewer';
       webrtcVideoActive = false;
-      lastFrameSeq = 0;
       createPeer();
+      connectSignalWs();
+      connectWatchWs();
       stageHint.style.display = 'block';
-      stageHint.textContent = `Waiting for sender in room ${getCode()}...`;
-      setStatus(`Looking for sender in room ${getCode()}...`);
-
-      // Channel 1: WebRTC P2P signaling (Browser -> Browser)
-      sigPollIv = setInterval(async () => {
-        if (webrtcVideoActive) return;
-        try {
-          const r = await (await fetch(`/api/signal?code=${encodeURIComponent(getCode())}&role=viewer`, { cache: 'no-store' })).json();
-          if (r.offer && pc && !pc.currentRemoteDescription) {
-            await pc.setRemoteDescription(r.offer);
-            const ans = await pc.createAnswer();
-            await pc.setLocalDescription(ans);
-            await postSig('answer', ans);
-            setStatus('WebRTC answer sent — connecting P2P...');
-          }
-          if (Array.isArray(r.ice) && pc) {
-            for (const c of r.ice) { try { await pc.addIceCandidate(c); } catch {} }
-          }
-        } catch {}
-      }, 1400);
-
-      // Channel 2: Live HTTP frame relay (Android/PC native app -> Browser)
-      let busy = false;
-      framePollIv = setInterval(async () => {
-        if (webrtcVideoActive || busy) return;
-        busy = true;
-        try {
-          const r = await (await fetch(`/api/frame?code=${encodeURIComponent(getCode())}&afterFrame=${lastFrameSeq}&afterMsg=${lastMsgSeq}`, { cache: 'no-store' })).json();
-          if (r.messages) renderIncomingRelayMessages(r.messages);
-          if (r.frame && r.frameSeq > lastFrameSeq) {
-            lastFrameSeq = r.frameSeq;
-            await drawRelayFrame(r.frame, r.w, r.h, r.senderName);
-          } else if (r.senderActive && lastFrameSeq === 0) {
-            setStatus(`${r.senderName || 'Sender'} joined room ${getCode()} — loading first frame...`);
-          }
-        } catch {} finally { busy = false; }
-      }, 280);
+      stageHint.textContent = `Connected to room ${getCode()} — waiting for sender...`;
+      setStatus(`Connected to room ${getCode()} — waiting for sender...`);
     }
 
-    async function sendChat(e) {
+    function reconnectRoom() {
+      seenMsgIds.clear();
+      chatList.innerHTML = '';
+      if (role === 'viewer') startViewer();
+      else connectSignalWs();
+    }
+
+    function sendChat(e) {
       e.preventDefault();
       const text = chatInput.value.trim();
       if (!text) return;
       const from = (nameEl.value || 'Web User').trim();
-      const id = `${CLIENT_ID.slice(0, 6)}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const id = `${CLIENT_ID.slice(0, 6)}-${Date.now()}`;
       chatInput.value = '';
       appendBubble(id, from, text, true);
-
-      // Always send via HTTP relay so Browser<->Browser AND Browser<->Android/PC both work!
-      try {
-        await fetch(`/api/frame?code=${encodeURIComponent(getCode())}`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: getCode(), type: 'chat', id, clientId: CLIENT_ID, role, from, text })
-        });
-      } catch {}
+      sendSig({ type: 'chat', id, from, text });
       if (dc && dc.readyState === 'open') {
         try { dc.send(JSON.stringify({ type: 'chat', id, from, text })); } catch {}
       }
@@ -519,27 +542,21 @@
       }
       try {
         const s = await navigator.mediaDevices.getUserMedia({ audio: true });
-        vnChunks = [];
-        mediaRec = new MediaRecorder(s);
+        vnChunks = []; mediaRec = new MediaRecorder(s);
         mediaRec.ondataavailable = e => { if (e.data.size > 0) vnChunks.push(e.data); };
         mediaRec.onstop = () => {
           s.getTracks().forEach(t => t.stop());
           const blob = new Blob(vnChunks, { type: mediaRec.mimeType || 'audio/webm' });
           const reader = new FileReader();
-          reader.onload = async () => {
+          reader.onload = () => {
             const b64 = String(reader.result).split(',')[1];
             const from = (nameEl.value || 'Web User').trim();
             const id = `${CLIENT_ID.slice(0, 6)}-vn-${Date.now()}`;
             appendBubble(id, from, '', true, URL.createObjectURL(blob));
+            sendSig({ type: 'voice_note', id, from, mime: blob.type, audioBase64: b64, durationSec: 3 });
             if (dc && dc.readyState === 'open') {
               try { dc.send(JSON.stringify({ type: 'voice', id, from, mime: blob.type, data: b64 })); } catch {}
             }
-            try {
-              await fetch(`/api/frame?code=${encodeURIComponent(getCode())}`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ code: getCode(), type: 'chat', id, clientId: CLIENT_ID, role, from, audioBase64: b64, mime: blob.type, durationSec: 3 })
-              });
-            } catch {}
           };
           reader.readAsDataURL(blob);
         };
@@ -572,8 +589,7 @@
       document.getElementById('btnMic').textContent = micOn ? '🎤 Mic ON' : '🔇 Mic Off';
     }
     function toggleSpeaker() {
-      speakerMuted = !speakerMuted;
-      videoEl.muted = speakerMuted;
+      speakerMuted = !speakerMuted; videoEl.muted = speakerMuted;
       document.getElementById('btnMute').textContent = speakerMuted ? '🔇 Speaker Muted' : '🔊 Speaker ON';
     }
     function toggleFull() {
@@ -587,8 +603,7 @@
       setStatus(`Copied link: ${url}`);
     }
     function stopMediaOnly() {
-      if (sigPollIv) { clearInterval(sigPollIv); sigPollIv = null; }
-      if (framePollIv) { clearInterval(framePollIv); framePollIv = null; }
+      try { watchWs?.close(); } catch {} watchWs = null;
       try { dc?.close(); } catch {} dc = null;
       try { pc?.close(); } catch {} pc = null;
       try { localStream?.getTracks().forEach(t => t.stop()); } catch {} localStream = null;
@@ -597,20 +612,14 @@
     }
     function hangup() {
       stopMediaOnly();
-      if (role === 'sender') {
-        fetch(`/api/frame?code=${encodeURIComponent(getCode())}`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: getCode(), type: 'stop' })
-        }).catch(() => {});
-      }
       stageHint.style.display = 'block';
       stageHint.textContent = 'Stream stopped.';
       setStatus('Stopped.');
     }
 
-    // Start live room chat immediately on load!
-    startChatPolling();
-    if (params.get('room') || params.get('code') || params.get('t')) setTimeout(startViewer, 250);
+    // Connect live room WebSocket immediately on load!
+    connectSignalWs();
+    if (params.get('room') || params.get('code') || params.get('t')) setTimeout(startViewer, 200);
   </script>
 </body>
 </html>

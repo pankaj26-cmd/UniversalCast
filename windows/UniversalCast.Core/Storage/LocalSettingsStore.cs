@@ -185,7 +185,8 @@ public sealed class LocalSettingsStore : IDisposable
             PreserveNativeResolution = !map.TryGetValue("PreserveNativeResolution", out var nat) || !bool.TryParse(nat, out var natVal) || natVal,
             PublicShareBaseUrl = map.TryGetValue("PublicShareBaseUrl", out var pubUrl) &&
                 !string.IsNullOrWhiteSpace(pubUrl) &&
-                !pubUrl.Contains("relay-production-3e213119.up.railway.app", StringComparison.OrdinalIgnoreCase)
+                !pubUrl.Contains("relay-production-3e213119.up.railway.app", StringComparison.OrdinalIgnoreCase) &&
+                !pubUrl.Contains("universalcast-p2p.vercel.app", StringComparison.OrdinalIgnoreCase)
                 ? pubUrl : AppSettings.DefaultPublicRelayUrl,
             UsePublicStunForWebRtc = !map.TryGetValue("UsePublicStunForWebRtc", out var st) || !bool.TryParse(st, out var stVal) || stVal,
             AdaptiveStreamingMode = map.TryGetValue("AdaptiveStreamingMode", out var am) && (am == "Performance" || am == "Quality")

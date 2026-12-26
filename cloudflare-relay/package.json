@@ -1,0 +1,13 @@
+{
+  "name": "universalcast-relay",
+  "version": "2.1.0",
+  "private": true,
+  "description": "Free (₹0 forever) Cloudflare Workers + SQLite Durable Objects WebSocket relay for UniversalCast",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
