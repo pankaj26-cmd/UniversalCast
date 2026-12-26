@@ -26,7 +26,9 @@ data class QrPairingPayload(
     val port: Int,
     val token: String,
     val expiresAtEpochSeconds: Long,
-    val fingerprintHex: String
+    val fingerprintHex: String,
+    val relayUrl: String = "",
+    val bridgeCode: String = ""
 )
 
 data class BluetoothStatus(

@@ -68,8 +68,11 @@ object PairingManager {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
+        val relayUrl = params["relay"].orEmpty().trim()
+        val bridgeCode = params["code"].orEmpty().trim()
+
         return ValidationResult.Ok(
-            QrPairingPayload(version, id, name, hosts, port, token, exp, fp.lowercase())
+            QrPairingPayload(version, id, name, hosts, port, token, exp, fp.lowercase(), relayUrl, bridgeCode)
         )
     }
 

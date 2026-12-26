@@ -402,7 +402,28 @@
         const ts = m.ts ? new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
         meta.textContent = `${mine ? 'You' : (m.from || (m.role === 'sender' ? 'Sender' : 'Viewer'))} · ${ts}`;
         const body = document.createElement('div');
-        body.textContent = m.text;
+        if (m.audioBase64) {
+          const btn = document.createElement('button');
+          btn.textContent = `▶ Play Voice Note (${m.durationSec || 1}s)`;
+          btn.className = 'active';
+          btn.onclick = () => {
+            const ac = ensureAudioCtx();
+            if (!ac) return;
+            const bin = atob(m.audioBase64);
+            const pcm = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) pcm[i] = bin.charCodeAt(i);
+            const samples = Math.floor(pcm.length / 2);
+            const ab = ac.createBuffer(1, samples, m.sampleRate || 16000);
+            const ch = ab.getChannelData(0);
+            const dv = new DataView(pcm.buffer);
+            for (let i = 0; i < samples; i++) ch[i] = dv.getInt16(i * 2, true) / 32768.0;
+            const src = ac.createBufferSource();
+            src.buffer = ab; src.connect(ac.destination); src.start();
+          };
+          body.appendChild(btn);
+        } else {
+          body.textContent = m.text;
+        }
         div.appendChild(meta);
         div.appendChild(body);
         if (!chatPanel.classList.contains('open') && !mine) {
@@ -510,7 +531,7 @@
             } else if (msg.type === 'chat_history' && Array.isArray(msg.items)) {
               chatList.innerHTML = '';
               msg.items.forEach(appendBubble);
-            } else if (msg.type === 'chat') {
+            } else if (msg.type === 'chat' || msg.type === 'voice_note') {
               appendBubble(msg);
             } else if (msg.type === 'system') {
               appendBubble({ sys: true, text: msg.text });

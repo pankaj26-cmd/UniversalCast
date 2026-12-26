@@ -20,6 +20,7 @@ class RelayViewerClient(
     private val onVideoFrame: (ByteArray) -> Unit,
     private val onVoiceFrame: (ByteArray) -> Unit = {},
     private val onChatMessage: (from: String, role: String, text: String, ts: Long, self: Boolean) -> Unit = { _, _, _, _, _ -> },
+    private val onVoiceNoteReceived: (from: String, audioB64: String, durationSec: Int, sampleRate: Int, self: Boolean) -> Unit = { _, _, _, _, _ -> },
     private val onCommStateChanged: (Boolean) -> Unit = {},
     private val onViewerCountChanged: (Int) -> Unit = {},
     private val onClosed: (String) -> Unit = {}
@@ -91,6 +92,18 @@ class RelayViewerClient(
                             )
                         }
                     }
+                    "voice_note" -> {
+                        val b64 = json.optString("audioBase64", "")
+                        if (b64.isNotBlank()) {
+                            onVoiceNoteReceived(
+                                json.optString("from", "Sender"),
+                                b64,
+                                json.optInt("durationSec", 1),
+                                json.optInt("sampleRate", 16000),
+                                json.optBoolean("self", false)
+                            )
+                        }
+                    }
                     "system" -> {
                         val txt = json.optString("text", "")
                         if (txt.isNotBlank()) onStatus(txt)
@@ -134,6 +147,20 @@ class RelayViewerClient(
         val sock = ws ?: return false
         if (!connected || text.isBlank()) return false
         return sock.send(JSONObject().put("type", "chat").put("from", from).put("text", text.trim()).toString())
+    }
+
+    fun sendVoiceNote(from: String, audioBase64: String, durationSec: Int, sampleRate: Int = 16000): Boolean {
+        val sock = ws ?: return false
+        if (!connected || audioBase64.isBlank()) return false
+        return sock.send(
+            JSONObject()
+                .put("type", "voice_note")
+                .put("from", from)
+                .put("audioBase64", audioBase64)
+                .put("durationSec", durationSec.coerceIn(1, 30))
+                .put("sampleRate", sampleRate)
+                .toString()
+        )
     }
 
     fun sendVoicePcm16(pcmBytes: ByteArray): Boolean {

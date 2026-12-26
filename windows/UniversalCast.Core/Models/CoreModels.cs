@@ -153,7 +153,7 @@ public sealed record AppSettings
     public bool AllowRemoteMediaControl { get; init; } = false;
     public bool AllowRemoteDeviceControl { get; init; } = false;
     public bool AllowRemoteFileAccess { get; init; } = false;
-    public bool AllowMutualComm { get; init; } = false;
+    public bool AllowMutualComm { get; init; } = true;
     public string LastSeenTourVersion { get; init; } = string.Empty;
     public bool PreserveNativeResolution { get; init; } = true;
     public const string DefaultPublicRelayUrl = "https://relay-production-3e213119.up.railway.app";
@@ -178,7 +178,7 @@ public sealed record AppSettings
         AllowRemoteMediaControl = false,
         AllowRemoteDeviceControl = false,
         AllowRemoteFileAccess = false,
-        AllowMutualComm = false,
+        AllowMutualComm = true,
         LastSeenTourVersion = string.Empty,
         PreserveNativeResolution = true,
         PublicShareBaseUrl = DefaultPublicRelayUrl
@@ -268,10 +268,15 @@ public sealed record ChatEntry(
     string Role,
     string Text,
     long TimestampMs,
-    bool IsMine)
+    bool IsMine,
+    string AudioBase64 = "",
+    int DurationSec = 0,
+    int SampleRate = 16000)
 {
+    public bool IsVoiceNote => !string.IsNullOrEmpty(AudioBase64);
     public string TimeLabel => DateTimeOffset.FromUnixTimeMilliseconds(TimestampMs).ToLocalTime().ToString("HH:mm");
     public string HeaderLabel => $"{(IsMine ? "You" : Sender)} · {TimeLabel}";
+    public string DisplayText => IsVoiceNote ? $"🎙 Voice Note ({DurationSec}s)" : Text;
 }
 
 public sealed record RemoteFileEntry(

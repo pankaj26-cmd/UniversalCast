@@ -26,6 +26,7 @@ class RelayPublisher(
     private val onStatus: (String) -> Unit,
     private val onVoiceFrameReceived: (ByteArray) -> Unit = {},
     private val onChatReceived: (from: String, role: String, text: String, ts: Long, self: Boolean) -> Unit = { _, _, _, _, _ -> },
+    private val onVoiceNoteReceived: (from: String, audioB64: String, durationSec: Int, sampleRate: Int, self: Boolean) -> Unit = { _, _, _, _, _ -> },
     private val onViewerCountChanged: (Int) -> Unit = {}
 ) {
     private val client = OkHttpClient.Builder()
@@ -86,6 +87,18 @@ class RelayPublisher(
                             )
                         }
                     }
+                    "voice_note" -> {
+                        val b64 = json.optString("audioBase64", "")
+                        if (b64.isNotBlank()) {
+                            onVoiceNoteReceived(
+                                json.optString("from", "Viewer"),
+                                b64,
+                                json.optInt("durationSec", 1),
+                                json.optInt("sampleRate", 16000),
+                                json.optBoolean("self", false)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -128,6 +141,18 @@ class RelayPublisher(
             .put("type", "chat")
             .put("from", from)
             .put("text", text.trim())
+        return sock.send(msg.toString())
+    }
+
+    fun sendVoiceNote(from: String, audioBase64: String, durationSec: Int, sampleRate: Int = 16000): Boolean {
+        val sock = ws ?: return false
+        if (!connected || audioBase64.isBlank()) return false
+        val msg = JSONObject()
+            .put("type", "voice_note")
+            .put("from", from)
+            .put("audioBase64", audioBase64)
+            .put("durationSec", durationSec.coerceIn(1, 30))
+            .put("sampleRate", sampleRate)
         return sock.send(msg.toString())
     }
 

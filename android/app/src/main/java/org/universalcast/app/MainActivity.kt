@@ -57,6 +57,7 @@ import org.universalcast.app.pairing.QrBitmapGenerator
 import org.universalcast.app.pairing.ValidationResult
 import org.universalcast.app.security.TrustStore
 import org.universalcast.app.security.TrustedDevice
+import org.universalcast.app.signaling.BridgeReceiverClient
 import org.universalcast.app.signaling.IncomingPairingRequest
 import org.universalcast.app.signaling.LocalSignalingClient
 import org.universalcast.app.signaling.LocalSignalingServer
@@ -103,6 +104,7 @@ class MainActivity : ComponentActivity() {
         var onRelayStatus: ((String) -> Unit)? = null
         var onRelayVoice: ((ByteArray) -> Unit)? = null
         var onRelayChat: ((String, String, String, Long, Boolean) -> Unit)? = null
+        var onRelayVoiceNote: ((String, String, Int, Int, Boolean) -> Unit)? = null
         var onRelayViewers: ((Int) -> Unit)? = null
         val relayPublisher = RelayPublisher(
             onStatus = { msg ->
@@ -112,6 +114,9 @@ class MainActivity : ComponentActivity() {
             onVoiceFrameReceived = { pcm -> onRelayVoice?.invoke(pcm) },
             onChatReceived = { from, role, text, ts, self ->
                 runOnUiThread { onRelayChat?.invoke(from, role, text, ts, self) }
+            },
+            onVoiceNoteReceived = { from, b64, dur, sr, self ->
+                runOnUiThread { onRelayVoiceNote?.invoke(from, b64, dur, sr, self) }
             },
             onViewerCountChanged = { count -> runOnUiThread { onRelayViewers?.invoke(count) } }
         )
@@ -167,7 +172,13 @@ class MainActivity : ComponentActivity() {
             var chatDraft by remember { mutableStateOf("") }
             var unreadChatCount by remember { mutableIntStateOf(0) }
             var chatMessages by remember { mutableStateOf<List<Triple<String, String, Boolean>>>(emptyList()) }
+            val voiceNotePayloads = remember { mutableStateMapOf<Int, Pair<String, Int>>() } // index -> (base64, sampleRate)
+            var isRecordingVoiceNote by remember { mutableStateOf(false) }
+            var voiceNoteStartMs by remember { mutableLongStateOf(0L) }
+            val voiceNoteBuffer = remember { java.io.ByteArrayOutputStream() }
             var isTalkMicOn by remember { mutableStateOf(false) }
+            var isRxAudioMuted by remember { mutableStateOf(false) }
+            val activeBridgeRxRef = remember { java.util.concurrent.atomic.AtomicReference<BridgeReceiverClient?>(null) }
             var relayViewerCount by remember { mutableIntStateOf(0) }
             var relayViewerActive by remember { mutableStateOf(false) }
             var relayViewerQuality by remember { mutableStateOf("hd") }
@@ -175,23 +186,48 @@ class MainActivity : ComponentActivity() {
             var showGuidedTour by remember { mutableStateOf(false) }
             var tourStep by remember { mutableIntStateOf(0) }
 
-            fun pushChat(from: String, text: String, isMine: Boolean) {
+            fun pushChat(from: String, text: String, isMine: Boolean, audioB64: String = "", durationSec: Int = 0, sampleRate: Int = 16000) {
                 val timeStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
                 val header = "${if (isMine) "You" else from} · $timeStr"
-                chatMessages = (chatMessages + Triple(header, text, isMine)).takeLast(100)
+                val label = if (audioB64.isNotBlank()) "🎙 Voice Note (${durationSec}s) — tap ▶ Play" else text
+                val nextList = (chatMessages + Triple(header, label, isMine)).takeLast(100)
+                if (audioB64.isNotBlank()) {
+                    voiceNotePayloads[nextList.lastIndex] = audioB64 to sampleRate
+                }
+                chatMessages = nextList
                 if (!isMine && !showChatDialog) unreadChatCount++
+            }
+
+            fun playVoiceNoteAt(idx: Int) {
+                val pair = voiceNotePayloads[idx] ?: return
+                Thread({
+                    try {
+                        val pcm = Base64.getDecoder().decode(pair.first)
+                        val chunkSize = 3200
+                        var offset = 0
+                        while (offset < pcm.size) {
+                            val end = minOf(offset + chunkSize, pcm.size)
+                            audioPlayer.playPcm16(pcm.copyOfRange(offset, end), pair.second, 1)
+                            offset = end
+                            Thread.sleep(90L)
+                        }
+                    } catch (_: Exception) {}
+                }, "uc-vn-play").apply { isDaemon = true; start() }
             }
 
             var isSenderMicMuted by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) {
                 onRelayStatus = { statusMessage = it }
                 onRelayVoice = { pcm ->
-                    if (settings.allowMutualComm && !isSenderMicMuted) {
+                    if (settings.allowMutualComm && !isRxAudioMuted) {
                         audioPlayer.playPcm16(pcm, VoiceMicHelper.SAMPLE_RATE, VoiceMicHelper.CHANNELS)
                     }
                 }
                 onRelayChat = { from, _, text, _, self ->
                     if (settings.allowMutualComm || self) pushChat(from, text, self)
+                }
+                onRelayVoiceNote = { from, b64, dur, sr, self ->
+                    if (settings.allowMutualComm || self) pushChat(from, "", self, b64, dur, sr)
                 }
                 onRelayViewers = { count -> relayViewerCount = count }
             }
@@ -218,27 +254,31 @@ class MainActivity : ComponentActivity() {
             }
 
             fun sendMediaOrVolume(action: String) {
-                val sent = signalingServer?.sendToActivePeer("remote_media_control", JSONObject().put("action", action)) == true
-                if (!sent) signalingClient?.sendRemoteMediaControl(action)
+                val sentLan = signalingServer?.sendToActivePeer("remote_media_control", JSONObject().put("action", action)) == true
+                val sentBr = activeBridgeRxRef.get()?.sendToActivePeer("remote_media_control", JSONObject().put("action", action)) == true
+                if (!sentLan && !sentBr) signalingClient?.sendRemoteMediaControl(action)
                 statusMessage = "Sent control: $action"
             }
 
             fun requestSenderFiles(path: String) {
                 remoteFilesStatus = "Loading sender files..."
-                val sent = signalingServer?.sendToActivePeer("remote_file_list_request", JSONObject().put("path", path)) == true
-                if (!sent) signalingClient?.requestRemoteFileList(path)
+                val sentLan = signalingServer?.sendToActivePeer("remote_file_list_request", JSONObject().put("path", path)) == true
+                val sentBr = activeBridgeRxRef.get()?.sendToActivePeer("remote_file_list_request", JSONObject().put("path", path)) == true
+                if (!sentLan && !sentBr) signalingClient?.requestRemoteFileList(path)
             }
 
             fun requestOpenSenderFile(path: String) {
                 remoteFilesStatus = "Opening on sender..."
-                val sent = signalingServer?.sendToActivePeer("remote_file_open", JSONObject().put("path", path)) == true
-                if (!sent) signalingClient?.requestRemoteFileOpen(path)
+                val sentLan = signalingServer?.sendToActivePeer("remote_file_open", JSONObject().put("path", path)) == true
+                val sentBr = activeBridgeRxRef.get()?.sendToActivePeer("remote_file_open", JSONObject().put("path", path)) == true
+                if (!sentLan && !sentBr) signalingClient?.requestRemoteFileOpen(path)
             }
 
             fun requestDownloadSenderFile(path: String, fileName: String) {
                 remoteFilesStatus = "Requesting download: $fileName..."
-                val sent = signalingServer?.sendToActivePeer("remote_file_download_request", JSONObject().put("path", path)) == true
-                if (!sent) signalingClient?.requestRemoteFileDownload(path)
+                val sentLan = signalingServer?.sendToActivePeer("remote_file_download_request", JSONObject().put("path", path)) == true
+                val sentBr = activeBridgeRxRef.get()?.sendToActivePeer("remote_file_download_request", JSONObject().put("path", path)) == true
+                if (!sentLan && !sentBr) signalingClient?.requestRemoteFileDownload(path)
             }
 
             val incomingTransfers = remember { mutableMapOf<String, Triple<FileOutputStream, String, Pair<Long, Long>>>() }
@@ -388,7 +428,6 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
-            var isRxAudioMuted by remember { mutableStateOf(false) }
             var settingsPublicUrl by remember { mutableStateOf(settings.publicShareBaseUrl) }
             var settingsName by remember { mutableStateOf(settings.deviceName) }
             var settingsPort by remember { mutableStateOf(settings.signalingPort.toString()) }
@@ -404,18 +443,36 @@ class MainActivity : ComponentActivity() {
             }
             var isBrowserCasting by remember { mutableStateOf(false) }
 
+            val isBrowserCastActiveRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+            val activeRelayViewerRef = remember { java.util.concurrent.atomic.AtomicReference<RelayViewerClient?>(null) }
+            var relayBridgeStatus by remember { mutableStateOf("Connecting any-network relay...") }
+
             var activeRelayViewer by remember { mutableStateOf<RelayViewerClient?>(null) }
+            val isRecordingVnRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+            SideEffect {
+                isBrowserCastActiveRef.set(isBrowserCasting && isCasting)
+                activeRelayViewerRef.set(activeRelayViewer)
+                isRecordingVnRef.set(isRecordingVoiceNote)
+            }
             val voiceMicRouted = remember {
                 VoiceMicHelper(
                     onPcmChunk = { pcm ->
-                        if (isBrowserCasting && isCasting) relayPublisher.sendVoicePcm16(pcm)
-                        activeRelayViewer?.sendVoicePcm16(pcm)
+                        if (isRecordingVnRef.get()) {
+                            synchronized(voiceNoteBuffer) {
+                                if (voiceNoteBuffer.size() < 320_000) voiceNoteBuffer.write(pcm)
+                            }
+                            return@VoiceMicHelper
+                        }
+                        if (isBrowserCastActiveRef.get()) relayPublisher.sendVoicePcm16(pcm)
+                        activeRelayViewerRef.get()?.sendVoicePcm16(pcm)
                         signalingClient?.sendEncryptedVoiceFrame(pcm, VoiceMicHelper.SAMPLE_RATE, VoiceMicHelper.CHANNELS)
                         signalingServer?.sendEncryptedVoiceToPeer(pcm, VoiceMicHelper.SAMPLE_RATE, VoiceMicHelper.CHANNELS)
+                        activeBridgeRxRef.get()?.sendEncryptedVoiceToPeer(pcm, VoiceMicHelper.SAMPLE_RATE, VoiceMicHelper.CHANNELS)
                     },
-                    onError = { err -> runOnUiThread { isTalkMicOn = false; statusMessage = err } }
+                    onError = { err -> runOnUiThread { isTalkMicOn = false; isRecordingVoiceNote = false; statusMessage = err } }
                 )
             }
+
             val micPermissionLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
             ) { granted ->
@@ -429,6 +486,53 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            fun toggleVoiceNoteRecording() {
+                if (isRecordingVoiceNote) {
+                    isRecordingVoiceNote = false
+                    isRecordingVnRef.set(false)
+                    if (!isTalkMicOn) voiceMicRouted.stop()
+                    val pcm = synchronized(voiceNoteBuffer) { voiceNoteBuffer.toByteArray().also { voiceNoteBuffer.reset() } }
+                    if (pcm.size < 3200) {
+                        statusMessage = "Voice note too short — hold/speak at least 1 second."
+                        return
+                    }
+                    val durSec = maxOf(1, ((System.currentTimeMillis() - voiceNoteStartMs) / 1000L).toInt())
+                    val b64 = Base64.getEncoder().encodeToString(pcm)
+                    var sentAny = false
+                    if (isBrowserCasting && isCasting) sentAny = relayPublisher.sendVoiceNote(settings.deviceName, b64, durSec, VoiceMicHelper.SAMPLE_RATE) || sentAny
+                    activeRelayViewer?.let { if (it.isConnected) sentAny = it.sendVoiceNote(settings.deviceName, b64, durSec, VoiceMicHelper.SAMPLE_RATE) || sentAny }
+                    if (signalingClient?.isConnected == true) {
+                        signalingClient?.sendChatMessage(settings.deviceName, "", "sender", b64, durSec, VoiceMicHelper.SAMPLE_RATE)
+                        pushChat(settings.deviceName, "", true, b64, durSec, VoiceMicHelper.SAMPLE_RATE)
+                        sentAny = true
+                    }
+                    if (signalingServer?.sendChatMessage(settings.deviceName, "", "receiver", b64, durSec, VoiceMicHelper.SAMPLE_RATE) == true) {
+                        pushChat(settings.deviceName, "", true, b64, durSec, VoiceMicHelper.SAMPLE_RATE)
+                        sentAny = true
+                    }
+                    if (activeBridgeRxRef.get()?.sendChatMessage(settings.deviceName, "", "receiver", b64, durSec, VoiceMicHelper.SAMPLE_RATE) == true) {
+                        pushChat(settings.deviceName, "", true, b64, durSec, VoiceMicHelper.SAMPLE_RATE)
+                        sentAny = true
+                    }
+                    if (!sentAny) pushChat(settings.deviceName, "", true, b64, durSec, VoiceMicHelper.SAMPLE_RATE)
+                    statusMessage = "Voice note (${durSec}s) sent!"
+                } else {
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        return
+                    }
+                    synchronized(voiceNoteBuffer) { voiceNoteBuffer.reset() }
+                    voiceNoteStartMs = System.currentTimeMillis()
+                    isRecordingVoiceNote = true
+                    isRecordingVnRef.set(true)
+                    if (!voiceMicRouted.start()) {
+                        isRecordingVoiceNote = false
+                        isRecordingVnRef.set(false)
+                    } else {
+                        statusMessage = "Recording voice note... tap Stop & Send when done."
+                    }
+                }
+            }
             fun toggleTalkMic() {
                 if (!settings.allowMutualComm && !relayViewerActive) {
                     statusMessage = "Enable 'Two-Way Voice & Chat' in Settings first."
@@ -472,6 +576,10 @@ class MainActivity : ComponentActivity() {
                     delivered = true
                 }
                 if (signalingServer?.sendChatMessage(settings.deviceName, txt, "receiver") == true) {
+                    pushChat(settings.deviceName, txt, true)
+                    delivered = true
+                }
+                if (activeBridgeRxRef.get()?.sendChatMessage(settings.deviceName, txt, "receiver") == true) {
                     pushChat(settings.deviceName, txt, true)
                     delivered = true
                 }
@@ -525,6 +633,9 @@ class MainActivity : ComponentActivity() {
                     },
                     onChatMessage = { from, _, text, _, self ->
                         runOnUiThread { pushChat(from, text, self) }
+                    },
+                    onVoiceNoteReceived = { from, b64, dur, sr, self ->
+                        runOnUiThread { pushChat(from, "", self, b64, dur, sr) }
                     },
                     onCommStateChanged = { enabled ->
                         runOnUiThread {
@@ -688,13 +799,131 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            fun toWsBase(baseUrl: String): String {
+                val trimmed = baseUrl.trim().trimEnd('/').ifBlank {
+                    org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                }
+                return when {
+                    trimmed.startsWith("https://", ignoreCase = true) -> "wss://" + trimmed.substring(8)
+                    trimmed.startsWith("http://", ignoreCase = true) -> "ws://" + trimmed.substring(7)
+                    trimmed.startsWith("wss://", ignoreCase = true) || trimmed.startsWith("ws://", ignoreCase = true) -> trimmed
+                    else -> "wss://$trimmed"
+                }
+            }
+
+            fun connectViaBridge(
+                relayBaseUrl: String,
+                bridgeCode: String,
+                method: PairingMethod,
+                qrToken: String? = null,
+                inviteCode: String? = null
+            ) {
+                val normCode = PairingManager.normalizeInviteCode(bridgeCode)
+                if (normCode.isBlank()) {
+                    statusMessage = "Missing relay room/invite code."
+                    return
+                }
+                stopCasting()
+                isConnecting = true
+                var selfClient: LocalSignalingClient? = null
+                val wsUrl = "${toWsBase(relayBaseUrl)}/ws/bridge?role=sender&code=$normCode"
+                val client = LocalSignalingClient(
+                    trustStore = trustStore,
+                    displayName = settings.deviceName,
+                    onStatus = { msg -> runOnUiThread { statusMessage = msg } },
+                    onPairApproved = {
+                        runOnUiThread {
+                            signalingClient?.startSession(settings.defaultWidth, settings.defaultHeight, settings.defaultFps)
+                        }
+                    },
+                    onPairRejected = { reason ->
+                        runOnUiThread {
+                            if (signalingClient !== selfClient) return@runOnUiThread
+                            signalingClient = null
+                            isConnecting = false
+                            statusMessage = "Pairing rejected: $reason"
+                        }
+                    },
+                    onSessionReady = {
+                        runOnUiThread {
+                            if (signalingClient !== selfClient) return@runOnUiThread
+                            isConnecting = false
+                            canReconnect = false
+                            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                            mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                        }
+                    },
+                    onRemoteMediaControl = { action ->
+                        if (settings.allowRemoteMediaControl) runOnUiThread { dispatchAndroidMediaKey(action) }
+                    },
+                    onRemoteFileListRequested = { path ->
+                        if (!settings.allowRemoteFileAccess) {
+                            signalingClient?.sendRemoteFileListResponse(
+                                JSONObject().put("path", path).put("parentPath", "").put("allowed", false)
+                                    .put("error", "Remote file access disabled in Settings.").put("items", org.json.JSONArray())
+                            )
+                        } else {
+                            signalingClient?.sendRemoteFileListResponse(RemoteFileHelper.toJson(RemoteFileHelper.listDirectory(path)))
+                        }
+                    },
+                    onRemoteFileListReceived = { obj -> runOnUiThread { applyRemoteFiles(obj) } },
+                    onRemoteFileOpenRequested = { path ->
+                        if (settings.allowRemoteFileAccess) {
+                            val (ok, msg) = RemoteFileHelper.openFile(this@MainActivity, path)
+                            signalingClient?.sendRemoteFileOpenResult(ok, path, msg)
+                        }
+                    },
+                    onRemoteFileOpenResultReceived = { _, _, msg -> runOnUiThread { remoteFilesStatus = msg; statusMessage = msg } },
+                    onRemoteFileDownloadRequested = { path ->
+                        if (settings.allowRemoteFileAccess) {
+                            RemoteFileHelper.sendFileInBackground(
+                                requestedPath = path,
+                                sendStart = { st -> signalingClient?.sendRemoteFileTransferStart(st) },
+                                sendChunk = { ck -> signalingClient?.sendRemoteFileTransferChunk(ck) },
+                                sendError = { er -> signalingClient?.sendRemoteFileTransferError(er) }
+                            )
+                        }
+                    },
+                    onRemoteFileTransferStart = { st -> handleTransferStart(st) },
+                    onRemoteFileTransferChunk = { ck -> handleTransferChunk(ck) },
+                    onRemoteFileTransferError = { er -> handleTransferError(er) },
+                    onVideoFrameReceived = { frame ->
+                        if (frame.flags == SessionFrameCipher.FLAG_PCM_AUDIO || frame.flags == SessionFrameCipher.FLAG_VOICE_AUDIO) {
+                            val allowed = frame.flags != SessionFrameCipher.FLAG_VOICE_AUDIO || settings.allowMutualComm
+                            if (allowed && !isRxAudioMuted) audioPlayer.playPcm16(frame.payload, frame.width, frame.height)
+                        }
+                    },
+                    onChatMessageReceived = { sender, _, text, _ ->
+                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, text, false) }
+                    },
+                    onVoiceNoteReceived = { sender, b64, dur, sr ->
+                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, "", false, b64, dur, sr) }
+                    },
+                    onClosed = { reason ->
+                        runOnUiThread {
+                            if (signalingClient !== selfClient) return@runOnUiThread
+                            signalingClient = null
+                            isConnecting = false
+                            isCasting = false
+                            ScreenCaptureService.frameListener = null
+                            statusMessage = "Relay session ended: $reason"
+                        }
+                    }
+                )
+                selfClient = client
+                signalingClient = client
+                client.connectUrlAndPair(wsUrl, method, qrToken, inviteCode, connectTimeoutSeconds = 10L)
+            }
+
             fun connectToEndpoint(
                 host: String,
                 port: Int,
                 method: PairingMethod,
                 qrToken: String? = null,
                 inviteCode: String? = null,
-                fallbackHosts: List<String> = emptyList()
+                fallbackHosts: List<String> = emptyList(),
+                relayUrlFallback: String = "",
+                bridgeCodeFallback: String = ""
             ) {
                 stopCasting()
                 isConnecting = true
@@ -795,7 +1024,7 @@ class MainActivity : ComponentActivity() {
                     onVideoFrameReceived = { frame ->
                         if (frame.flags == SessionFrameCipher.FLAG_PCM_AUDIO || frame.flags == SessionFrameCipher.FLAG_VOICE_AUDIO) {
                             val allowed = frame.flags != SessionFrameCipher.FLAG_VOICE_AUDIO || settings.allowMutualComm
-                            if (allowed && !isSenderMicMuted) audioPlayer.playPcm16(frame.payload, frame.width, frame.height)
+                            if (allowed && !isRxAudioMuted) audioPlayer.playPcm16(frame.payload, frame.width, frame.height)
                             return@LocalSignalingClient
                         }
                     },
@@ -808,7 +1037,13 @@ class MainActivity : ComponentActivity() {
                             if (!reachedSession && fallbackHosts.isNotEmpty()) {
                                 val nextHost = fallbackHosts.first()
                                 statusMessage = "Retrying receiver at $nextHost:$port..."
-                                connectToEndpoint(nextHost, port, method, qrToken, inviteCode, fallbackHosts.drop(1))
+                                connectToEndpoint(nextHost, port, method, qrToken, inviteCode, fallbackHosts.drop(1), relayUrlFallback, bridgeCodeFallback)
+                                return@runOnUiThread
+                            }
+                            if (!reachedSession && bridgeCodeFallback.isNotBlank()) {
+                                val rUrl = relayUrlFallback.ifBlank { settingsPublicUrl.ifBlank { org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL } }
+                                statusMessage = "LAN blocked — connecting via Encrypted Any-Network Relay..."
+                                connectViaBridge(rUrl, bridgeCodeFallback, method, qrToken, inviteCode)
                                 return@runOnUiThread
                             }
                             signalingClient = null
@@ -822,32 +1057,52 @@ class MainActivity : ComponentActivity() {
                 )
                 selfClient = client
                 signalingClient = client
-                client.connectAndPair(host, port, method, qrToken, inviteCode)
+                client.connectAndPair(
+                    host, port, method, qrToken, inviteCode,
+                    connectTimeoutSeconds = if (bridgeCodeFallback.isNotBlank()) 3L else 8L
+                )
             }
 
             fun initiateCastFromInputs(overrideQr: String? = null) {
                 val qrText = (overrideQr ?: qrInput).trim()
                 val invText = inviteInput.trim()
                 val ipText = manualIp.trim()
+                val defaultRelay = settingsPublicUrl.trim().ifBlank {
+                    org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                }
 
                 if (qrText.isNotBlank()) {
                     when (val res = PairingManager.parseQrUri(qrText)) {
                         is ValidationResult.Ok -> {
                             val host = res.value.hostAddresses.firstOrNull()
+                            val rUrl = res.value.relayUrl.ifBlank { defaultRelay }
+                            val bCode = res.value.bridgeCode
                             if (host.isNullOrBlank()) {
-                                statusMessage = "QR code contains no reachable IP address."
+                                if (bCode.isNotBlank()) {
+                                    connectViaBridge(rUrl, bCode, PairingMethod.QR_CODE, qrToken = res.value.token)
+                                } else {
+                                    statusMessage = "QR code contains no reachable IP address."
+                                }
                             } else {
                                 connectToEndpoint(
                                     host = host,
                                     port = res.value.port,
                                     method = PairingMethod.QR_CODE,
                                     qrToken = res.value.token,
-                                    fallbackHosts = res.value.hostAddresses.drop(1)
+                                    fallbackHosts = res.value.hostAddresses.drop(1),
+                                    relayUrlFallback = rUrl,
+                                    bridgeCodeFallback = bCode
                                 )
                             }
                         }
                         is ValidationResult.Err -> statusMessage = res.message
                     }
+                    return
+                }
+
+                // Helpful UX: if user accidentally typed an 8-char Invite Code into the IP box, use it!
+                if (ipText.isNotBlank() && PairingManager.isValidInviteFormat(ipText) && invText.isBlank()) {
+                    connectViaBridge(defaultRelay, ipText, PairingMethod.INVITATION_CODE, inviteCode = ipText)
                     return
                 }
 
@@ -859,7 +1114,12 @@ class MainActivity : ComponentActivity() {
                                 statusMessage = "Invalid invitation code format (expected XXXX-XXXX)."
                                 return
                             }
-                            connectToEndpoint(res.value.first, res.value.second, method, inviteCode = invText.ifBlank { null })
+                            connectToEndpoint(
+                                res.value.first, res.value.second, method,
+                                inviteCode = invText.ifBlank { null },
+                                relayUrlFallback = if (invText.isNotBlank()) defaultRelay else "",
+                                bridgeCodeFallback = if (invText.isNotBlank()) invText else ""
+                            )
                         }
                         is ValidationResult.Err -> statusMessage = res.message
                     }
@@ -871,16 +1131,23 @@ class MainActivity : ComponentActivity() {
                         statusMessage = "Invalid invitation code format (expected XXXX-XXXX)."
                         return
                     }
+                    // Try local LAN device first (fast), automatically fall back to Global Encrypted Relay Bridge!
                     val target = devices.firstOrNull { it.availability == DeviceAvailability.ONLINE && it.primaryHost.isNotBlank() }
-                    if (target == null) {
-                        statusMessage = "No LAN receiver discovered yet. Enter the receiver's IP:Port along with the code."
-                        return
+                    if (target != null) {
+                        connectToEndpoint(
+                            target.primaryHost, target.signalingPort, PairingMethod.INVITATION_CODE,
+                            inviteCode = invText,
+                            relayUrlFallback = defaultRelay,
+                            bridgeCodeFallback = invText
+                        )
+                    } else {
+                        statusMessage = "Connecting via Global Encrypted Relay with code $invText..."
+                        connectViaBridge(defaultRelay, invText, PairingMethod.INVITATION_CODE, inviteCode = invText)
                     }
-                    connectToEndpoint(target.primaryHost, target.signalingPort, PairingMethod.INVITATION_CODE, inviteCode = invText)
                     return
                 }
 
-                statusMessage = "Select a device, scan a QR code, or enter IP:Port."
+                statusMessage = "Select a device, scan a QR code, enter an Invite Code, or enter IP:Port."
             }
 
             fun regenerateQr() {
@@ -891,12 +1158,18 @@ class MainActivity : ComponentActivity() {
                 activeQrExpSec = exp
                 activeQrConsumed = false
                 val hosts = localIps.take(3).joinToString(",").ifBlank { "127.0.0.1" }
+                val pubRelay = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                    org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                }
+                val codeParam = if (activeInviteNormalized.isNotBlank()) {
+                    "&relay=${URLEncoder.encode(pubRelay, "UTF-8")}&code=$activeInviteNormalized"
+                } else ""
                 val uri = "universalcast://pair?v=1" +
                     "&id=${URLEncoder.encode(trustStore.deviceId, "UTF-8")}" +
                     "&name=${URLEncoder.encode(settings.deviceName, "UTF-8")}" +
                     "&hosts=${URLEncoder.encode(hosts, "UTF-8")}" +
                     "&port=$serverPort" +
-                    "&tok=$token&exp=$exp&fp=${trustStore.fingerprintPreview}"
+                    "&tok=$token&exp=$exp&fp=${trustStore.fingerprintPreview}$codeParam"
                 qrBitmap = QrBitmapGenerator.render(uri, 420)
             }
 
@@ -906,6 +1179,11 @@ class MainActivity : ComponentActivity() {
                 activeInviteNormalized = PairingManager.normalizeInviteCode(code)
                 activeInviteExpSec = (System.currentTimeMillis() / 1000L) + settings.pairingTimeoutSeconds
                 activeInviteConsumed = false
+                val pubRelay = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                    org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                }
+                activeBridgeRxRef.get()?.register(pubRelay, activeInviteNormalized)
+                if (qrBitmap != null) regenerateQr()
             }
 
             // Refresh Wi-Fi/Hotspot IP & regenerate QR automatically when switching tabs
@@ -1102,6 +1380,9 @@ class MainActivity : ComponentActivity() {
                     autoAcceptTrustedProvider = { settings.autoAcceptTrusted },
                     onChatMessageReceived = { sender, _, text, _ ->
                         if (settings.allowMutualComm) runOnUiThread { pushChat(sender, text, false) }
+                    },
+                    onVoiceNoteReceived = { sender, b64, dur, sr ->
+                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, "", false, b64, dur, sr) }
                     }
                 )
                 val boundPort = server.start(settings.signalingPort)
@@ -1120,14 +1401,122 @@ class MainActivity : ComponentActivity() {
                 discoveryManager = mgr
                 mgr.startDiscovery()
 
-                regenerateQr()
+                val bridgeRx = BridgeReceiverClient(
+                    trustStore = trustStore,
+                    displayNameProvider = { settings.deviceName },
+                    qrTokenValidator = { tok ->
+                        val nowSec = System.currentTimeMillis() / 1000L
+                        when {
+                            activeQrConsumed -> false to "QR code already used."
+                            nowSec >= activeQrExpSec -> false to "QR code expired."
+                            tok != activeQrToken -> false to "Invalid QR token."
+                            else -> { activeQrConsumed = true; true to "" }
+                        }
+                    },
+                    inviteCodeValidator = { raw ->
+                        val nowMs = System.currentTimeMillis()
+                        val nowSec = nowMs / 1000L
+                        if (nowMs < inviteLockoutUntilMs) {
+                            false to "Too many failed attempts. Wait ${((inviteLockoutUntilMs - nowMs) / 1000) + 1}s."
+                        } else if (activeInviteConsumed) {
+                            failedInviteAttempts.incrementAndGet()
+                            false to "Invitation code already used."
+                        } else if (nowSec >= activeInviteExpSec) {
+                            false to "Invitation code expired."
+                        } else if (PairingManager.normalizeInviteCode(raw) != activeInviteNormalized) {
+                            if (failedInviteAttempts.incrementAndGet() >= 5) {
+                                inviteLockoutUntilMs = nowMs + 60_000L
+                                failedInviteAttempts.set(0)
+                            }
+                            false to "Invalid invitation code."
+                        } else {
+                            activeInviteConsumed = true
+                            failedInviteAttempts.set(0)
+                            true to ""
+                        }
+                    },
+                    autoAcceptTrustedProvider = { settings.autoAcceptTrusted },
+                    onStatus = { msg -> runOnUiThread { relayBridgeStatus = msg; fileLogger.info("BridgeRx", msg) } },
+                    onApprovalNeeded = { req, reply -> runOnUiThread { pendingApproval = req to reply } },
+                    onSessionStarted = { peerName, w, h, fps ->
+                        runOnUiThread {
+                            activeTab = "Receive"
+                            rxSessionText = "ANY-NETWORK LIVE from $peerName (${w}×$h @ ${fps} FPS)"
+                            statusMessage = "Receiving E2EE stream from $peerName (Any Network)"
+                        }
+                    },
+                    onVideoFrameReceived = { frame ->
+                        if (frame.flags == SessionFrameCipher.FLAG_PCM_AUDIO || frame.flags == SessionFrameCipher.FLAG_VOICE_AUDIO) {
+                            val allowed = frame.flags != SessionFrameCipher.FLAG_VOICE_AUDIO || settings.allowMutualComm
+                            if (allowed && !isRxAudioMuted) audioPlayer.playPcm16(frame.payload, frame.width, frame.height)
+                            return@BridgeReceiverClient
+                        }
+                        if (!rxDecodeBusy.compareAndSet(false, true)) return@BridgeReceiverClient
+                        try {
+                            val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+                            val bmp = BitmapFactory.decodeByteArray(frame.payload, 0, frame.payload.size, opts)
+                            if (bmp != null) {
+                                runOnUiThread {
+                                    rxFrameCount++
+                                    receivedBitmap = bmp
+                                    rxSessionText = "ANY-NETWORK LIVE ${frame.width}×${frame.height} · #$rxFrameCount"
+                                }
+                            }
+                        } catch (_: OutOfMemoryError) {
+                            fileLogger.warn("BridgeRx", "Dropped oversized frame")
+                        } finally {
+                            rxDecodeBusy.set(false)
+                        }
+                    },
+                    onSessionStopped = { reason ->
+                        runOnUiThread {
+                            receivedBitmap = null
+                            rxFrameCount = 0L
+                            isRxFullScreen = false
+                            rxSessionText = "Relay session ended ($reason)"
+                        }
+                    },
+                    onRemoteMediaControl = { action ->
+                        if (settings.allowRemoteMediaControl) runOnUiThread { dispatchAndroidMediaKey(action) }
+                    },
+                    onRemoteFileListRequested = { path, reply ->
+                        if (!settings.allowRemoteFileAccess) {
+                            reply(JSONObject().put("path", path).put("parentPath", "").put("allowed", false).put("error", "Remote file access disabled in Settings.").put("items", org.json.JSONArray()))
+                        } else {
+                            reply(RemoteFileHelper.toJson(RemoteFileHelper.listDirectory(path)))
+                        }
+                    },
+                    onRemoteFileOpenRequested = { path, reply ->
+                        if (settings.allowRemoteFileAccess) {
+                            val (ok, msg) = RemoteFileHelper.openFile(this@MainActivity, path)
+                            reply(ok, path, msg)
+                        } else reply(false, path, "Remote file access disabled in Settings.")
+                    },
+                    onRemoteFileDownloadRequested = { path, replyStart, replyChunk, replyError ->
+                        if (settings.allowRemoteFileAccess) {
+                            RemoteFileHelper.sendFileInBackground(path, replyStart, replyChunk, replyError)
+                        } else replyError(JSONObject().put("transferId", "denied").put("message", "Remote file access disabled in Settings."))
+                    },
+                    onChatMessageReceived = { sender, _, text, _ ->
+                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, text, false) }
+                    },
+                    onVoiceNoteReceived = { sender, b64, dur, sr ->
+                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, "", false, b64, dur, sr) }
+                    }
+                )
+                activeBridgeRxRef.set(bridgeRx)
+
+                // Generate Invite Code FIRST so QR embeds the live relay bridge code!
                 regenerateInviteCode()
+                regenerateQr()
                 val primaryIp = localIps.firstOrNull() ?: "No Wi-Fi IP"
-                statusMessage = "Ready at $primaryIp:$boundPort"
+                statusMessage = "Ready at $primaryIp:$boundPort · Any-Network Relay active"
 
                 onDispose {
                     stopCasting()
                     stopRelayViewer()
+                    bridgeRx.dispose()
+                    activeBridgeRxRef.set(null)
                     voiceMicRouted.stop()
                     audioPlayer.release()
                     mgr.stopDiscovery()
@@ -1407,6 +1796,52 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text("💬 Chat, Voice Notes & Live Mic (Sender)", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
+                                                Text("Type a message, send a voice note, or turn ON Live Mic to talk with the receiver.", fontSize = 11.sp, color = mutedTextColor)
+                                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    OutlinedButton(onClick = { toggleTalkMic() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                                                        Text(if (isTalkMicOn) "🎤 Live Mic ON" else "🔇 Live Mic Off", fontSize = 12.sp)
+                                                    }
+                                                    Button(onClick = { toggleVoiceNoteRecording() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                                                        Text(if (isRecordingVoiceNote) "⏹ Stop & Send" else "🎙 Voice Note", fontSize = 12.sp)
+                                                    }
+                                                }
+                                                if (chatMessages.isNotEmpty()) {
+                                                    Column(modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        chatMessages.takeLast(5).forEachIndexed { offset, (hdr, txt, mine) ->
+                                                            val realIdx = (chatMessages.size - minOf(5, chatMessages.size)) + offset
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth().background(if (mine) Color(0x334F46E5) else Color(0x22FFFFFF), RoundedCornerShape(8.dp)).padding(8.dp),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    Text(hdr, fontSize = 10.sp, color = mutedTextColor)
+                                                                    Text(txt, fontSize = 12.sp, color = primaryTextColor)
+                                                                }
+                                                                if (voiceNotePayloads.containsKey(realIdx)) {
+                                                                    OutlinedButton(onClick = { playVoiceNoteAt(realIdx) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("▶", fontSize = 11.sp) }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    OutlinedTextField(
+                                                        value = chatDraft,
+                                                        onValueChange = { chatDraft = it },
+                                                        placeholder = { Text("Type message...") },
+                                                        modifier = Modifier.weight(1f),
+                                                        singleLine = true
+                                                    )
+                                                    Button(onClick = { sendLiveChat(chatDraft) }) { Text("Send") }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
 
                                 "Receive" -> {
@@ -1425,7 +1860,10 @@ class MainActivity : ComponentActivity() {
                                                         if (receivedBitmap != null || relayViewerActive) {
                                                             OutlinedButton(onClick = {
                                                                 if (relayViewerActive) stopRelayViewer()
-                                                                else signalingServer?.stopAllSessions("Disconnected by receiver")
+                                                                else {
+                                                                    signalingServer?.stopAllSessions("Disconnected by receiver")
+                                                                    activeBridgeRxRef.get()?.stopActiveSession("Disconnected by receiver")
+                                                                }
                                                             }) { Text("Stop") }
                                                         }
                                                     }
@@ -1486,6 +1924,7 @@ class MainActivity : ComponentActivity() {
                                                 Text("Invitation Code", color = mutedTextColor, fontSize = 12.sp)
                                                 Text(activeInviteCode, fontFamily = FontFamily.Monospace, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = accentColor)
                                                 Text(inviteCountdown, fontSize = 12.sp, color = mutedTextColor)
+                                                Text(relayBridgeStatus, fontSize = 11.sp, color = Color(0xFF10B981))
                                                 OutlinedButton(onClick = { regenerateInviteCode() }) { Text("Regenerate Code") }
                                                 HorizontalDivider()
                                                 Text("Watch Another Phone Anywhere (Room Code)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = primaryTextColor)
@@ -1531,6 +1970,52 @@ class MainActivity : ComponentActivity() {
                                                 Text(buildShareLink(), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = accentColor)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Button(onClick = { shareLinkExternally(buildShareLink()) }) { Text("Share Link") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text("💬 Chat, Voice Notes & Live Mic (Receiver)", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
+                                                Text("Talk live, send a voice note, or chat directly with the sender.", fontSize = 11.sp, color = mutedTextColor)
+                                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    OutlinedButton(onClick = { toggleTalkMic() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                                                        Text(if (isTalkMicOn) "🎤 Live Mic ON" else "🔇 Live Mic Off", fontSize = 12.sp)
+                                                    }
+                                                    Button(onClick = { toggleVoiceNoteRecording() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                                                        Text(if (isRecordingVoiceNote) "⏹ Stop & Send" else "🎙 Voice Note", fontSize = 12.sp)
+                                                    }
+                                                }
+                                                if (chatMessages.isNotEmpty()) {
+                                                    Column(modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        chatMessages.takeLast(5).forEachIndexed { offset, (hdr, txt, mine) ->
+                                                            val realIdx = (chatMessages.size - minOf(5, chatMessages.size)) + offset
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth().background(if (mine) Color(0x334F46E5) else Color(0x22FFFFFF), RoundedCornerShape(8.dp)).padding(8.dp),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    Text(hdr, fontSize = 10.sp, color = mutedTextColor)
+                                                                    Text(txt, fontSize = 12.sp, color = primaryTextColor)
+                                                                }
+                                                                if (voiceNotePayloads.containsKey(realIdx)) {
+                                                                    OutlinedButton(onClick = { playVoiceNoteAt(realIdx) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("▶", fontSize = 11.sp) }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    OutlinedTextField(
+                                                        value = chatDraft,
+                                                        onValueChange = { chatDraft = it },
+                                                        placeholder = { Text("Type message...") },
+                                                        modifier = Modifier.weight(1f),
+                                                        singleLine = true
+                                                    )
+                                                    Button(onClick = { sendLiveChat(chatDraft) }) { Text("Send") }
                                                 }
                                             }
                                         }

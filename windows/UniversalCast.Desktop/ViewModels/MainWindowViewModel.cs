@@ -26,6 +26,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private readonly InvitationCodeService _inviteService;
     private readonly LanDiscoveryService _discovery;
     private readonly LocalSignalingServer _signalingServer;
+    private readonly BridgeReceiverClient _bridgeReceiver;
     private readonly IScreenCaptureSource _captureSource;
     private readonly IBluetoothDiscoveryProvider _bluetoothProvider;
     private readonly UpdateChecker _updateChecker;
@@ -150,6 +151,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _chatDraftText = string.Empty;
     [ObservableProperty] private int _unreadChatCount;
     [ObservableProperty] private string _chatButtonText = "💬 Chat";
+    [ObservableProperty] private bool _isRecordingVoiceNote;
+    [ObservableProperty] private string _voiceNoteButtonText = "🎙 Voice Note";
+    private WindowsAudioCapture? _voiceNoteCapture;
+    private MemoryStream? _voiceNoteStream;
+    private DateTimeOffset _voiceNoteStartedUtc;
     public ObservableCollection<ChatEntry> ChatMessages { get; } = [];
 
     // First-Time After Update & Replayable Guided Tour
@@ -404,6 +410,86 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 Dispatcher.UIThread.Post(() => AppendChatMessage(entry));
         };
 
+        _bridgeReceiver = new BridgeReceiverClient(_identity, () => _store.LoadSettings(), _store, _qrService, _inviteService, _logger)
+        {
+            ApprovalHandler = HandleIncomingApprovalAsync
+        };
+        _bridgeReceiver.StatusChanged += msg => Dispatcher.UIThread.Post(() => StatusMessage = msg);
+        _bridgeReceiver.SessionStarted += (peerName, cfg) => Dispatcher.UIThread.Post(() =>
+        {
+            _sessionStartedUtc = DateTimeOffset.UtcNow;
+            _lastRxWindowUtc = DateTimeOffset.UtcNow;
+            _rxWindowFrames = 0;
+            _rxWindowBytes = 0;
+            ReceiverStatusText = $"ANY-NETWORK LIVE from {peerName} ({cfg.Width}×{cfg.Height} @ {cfg.TargetFps} FPS)";
+            ActiveSessionLabel = $"Receiving LIVE from {peerName} (E2EE Relay)";
+            StatusMessage = $"Receiving live encrypted video from {peerName} (Any Network)";
+            SelectedTab = "Receive";
+        });
+        _bridgeReceiver.VideoFrameReceived += frame =>
+        {
+            if (frame.Flags == SessionFrameCipher.FlagPcmAudio || frame.Flags == SessionFrameCipher.FlagVoiceAudio)
+            {
+                var allowed = frame.Flags != SessionFrameCipher.FlagVoiceAudio || _store.LoadSettings().AllowMutualComm;
+                if (allowed && !IsReceiverAudioMuted)
+                    _audioPlayer.PlayPcm16(frame.Payload, frame.Width, frame.Height);
+                return;
+            }
+            if (frame.Flags != SessionFrameCipher.FlagJpegVideo) return;
+            if (Interlocked.Exchange(ref _rxFrameBusy, 1) == 1) return;
+            Dispatcher.UIThread.Post(() =>
+            {
+                try
+                {
+                    using var ms = new MemoryStream(frame.Payload);
+                    var bmp = new Bitmap(ms);
+                    var old = ReceivedFrameBitmap;
+                    ReceivedFrameBitmap = bmp;
+                    HasReceivedFrame = true;
+                    old?.Dispose();
+                }
+                catch { }
+                finally { Interlocked.Exchange(ref _rxFrameBusy, 0); }
+            });
+        };
+        _bridgeReceiver.SessionStopped += reason => Dispatcher.UIThread.Post(() =>
+        {
+            if (IsReceiverFullScreen) ExitReceiverFullScreen();
+            _sessionStartedUtc = null;
+            HasReceivedFrame = false;
+            var old = ReceivedFrameBitmap;
+            ReceivedFrameBitmap = null;
+            old?.Dispose();
+            ReceiverStatusText = $"Relay session ended ({reason})";
+        });
+        _bridgeReceiver.RemoteMediaControlRequested += action =>
+        {
+            if (HandleMicActionIfMatch(action)) return;
+            WindowsRemoteControl.ExecuteMediaAction(action);
+        };
+        _bridgeReceiver.RemoteInputRequested += payload => WindowsRemoteControl.ExecuteRemoteInput(payload);
+        _bridgeReceiver.RemoteFileListRequested += async path =>
+        {
+            await _bridgeReceiver.SendAsync(SignalingTypes.RemoteFileListResponse, RemoteFileService.ListDirectory(path));
+        };
+        _bridgeReceiver.RemoteFileOpenRequested += async path =>
+        {
+            await _bridgeReceiver.SendAsync(SignalingTypes.RemoteFileOpenResult, RemoteFileService.OpenFileWithDefaultApp(path));
+        };
+        _bridgeReceiver.RemoteFileDownloadRequested += path =>
+        {
+            _ = Task.Run(() => RemoteFileService.SendFileAsync(
+                path,
+                start => _bridgeReceiver.SendAsync(SignalingTypes.RemoteFileTransferStart, start),
+                chunk => _bridgeReceiver.SendAsync(SignalingTypes.RemoteFileTransferChunk, chunk),
+                err => _bridgeReceiver.SendAsync(SignalingTypes.RemoteFileTransferError, err)));
+        };
+        _bridgeReceiver.ChatMessageReceived += entry =>
+        {
+            if (_store.LoadSettings().AllowMutualComm)
+                Dispatcher.UIThread.Post(() => AppendChatMessage(entry));
+        };
+
         _signalingServer.SecurityAlert += err =>
         {
             Dispatcher.UIThread.Post(() => ShowError(err));
@@ -543,6 +629,86 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             await _activeClient.SendChatMessageAsync(DeviceName, txt, "sender");
         if (_activeRxPeer is not null && _activeRxPeer.Socket.State == System.Net.WebSockets.WebSocketState.Open)
             await _signalingServer.SendChatMessageAsync(_activeRxPeer, DeviceName, txt, "receiver");
+        if (_bridgeReceiver.HasActiveSession)
+            await _bridgeReceiver.SendChatMessageAsync(DeviceName, txt, "receiver");
+    }
+
+    [RelayCommand]
+    private async Task ToggleVoiceNoteAsync()
+    {
+        if (IsRecordingVoiceNote)
+        {
+            IsRecordingVoiceNote = false;
+            VoiceNoteButtonText = "🎙 Voice Note";
+            _voiceNoteCapture?.Dispose();
+            _voiceNoteCapture = null;
+            var pcm = _voiceNoteStream?.ToArray() ?? [];
+            _voiceNoteStream?.Dispose();
+            _voiceNoteStream = null;
+            if (pcm.Length < 3200)
+            {
+                StatusMessage = "Voice note too short — speak at least 1 second.";
+                return;
+            }
+            var durSec = Math.Max(1, (int)(DateTimeOffset.UtcNow - _voiceNoteStartedUtc).TotalSeconds);
+            var b64 = Convert.ToBase64String(pcm);
+            var entry = new ChatEntry(DeviceName, _activeClient is not null ? "sender" : "receiver", "", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), true, b64, durSec, WindowsAudioCapture.SampleRate);
+            AppendChatMessage(entry);
+            if (_activeClient is not null && _activeClient.IsConnected)
+                await _activeClient.SendChatMessageAsync(DeviceName, "", "sender", audioBase64: b64, durationSec: durSec, sampleRate: WindowsAudioCapture.SampleRate);
+            if (_activeRxPeer is not null && _activeRxPeer.Socket.State == System.Net.WebSockets.WebSocketState.Open)
+                await _signalingServer.SendChatMessageAsync(_activeRxPeer, DeviceName, "", "receiver", audioBase64: b64, durationSec: durSec, sampleRate: WindowsAudioCapture.SampleRate);
+            if (_bridgeReceiver.HasActiveSession)
+                await _bridgeReceiver.SendChatMessageAsync(DeviceName, "", "receiver", audioBase64: b64, durationSec: durSec, sampleRate: WindowsAudioCapture.SampleRate);
+            StatusMessage = $"Voice note ({durSec}s) sent!";
+        }
+        else
+        {
+            _voiceNoteStream?.Dispose();
+            _voiceNoteStream = new MemoryStream();
+            _voiceNoteStartedUtc = DateTimeOffset.UtcNow;
+            _voiceNoteCapture?.Dispose();
+            _voiceNoteCapture = new WindowsAudioCapture();
+            _voiceNoteCapture.AudioChunkCaptured += pcm =>
+            {
+                if (IsRecordingVoiceNote && _voiceNoteStream is not null && _voiceNoteStream.Length < 320_000)
+                    _voiceNoteStream.Write(pcm, 0, pcm.Length);
+            };
+            if (_voiceNoteCapture.Start())
+            {
+                IsRecordingVoiceNote = true;
+                VoiceNoteButtonText = "⏹ Stop & Send";
+                StatusMessage = "Recording voice note... click Stop & Send when done.";
+            }
+            else
+            {
+                _voiceNoteCapture.Dispose();
+                _voiceNoteCapture = null;
+                StatusMessage = "Could not open microphone to record voice note.";
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void PlayVoiceNote(ChatEntry entry)
+    {
+        if (!entry.IsVoiceNote) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var pcm = Convert.FromBase64String(entry.AudioBase64);
+                for (var offset = 0; offset < pcm.Length; offset += 3200)
+                {
+                    var len = Math.Min(3200, pcm.Length - offset);
+                    var chunk = new byte[len];
+                    Buffer.BlockCopy(pcm, offset, chunk, 0, len);
+                    _audioPlayer.PlayPcm16(chunk, entry.SampleRate > 0 ? entry.SampleRate : 16000, 1);
+                    await Task.Delay(90);
+                }
+            }
+            catch { }
+        });
     }
 
     [RelayCommand]
@@ -571,6 +737,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 _ = _activeClient.SendEncryptedVoiceFrameAsync(pcm, WindowsAudioCapture.SampleRate, WindowsAudioCapture.Channels);
             if (_activeRxPeer is not null && _activeRxPeer.Socket.State == System.Net.WebSockets.WebSocketState.Open)
                 _ = _signalingServer.SendEncryptedVoiceFrameAsync(_activeRxPeer, pcm, WindowsAudioCapture.SampleRate, WindowsAudioCapture.Channels);
+            if (_bridgeReceiver.HasActiveSession)
+                _ = _bridgeReceiver.SendEncryptedVoiceFrameAsync(pcm, WindowsAudioCapture.SampleRate, WindowsAudioCapture.Channels);
         };
         if (_voiceCapture.Start())
         {
@@ -1104,8 +1272,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             IsReceiving = true;
             RefreshEnvironment();
             ReceiverStatusText = $"Listening on {PrimaryEndpointText} — ready for Windows & Android connections";
-            RegenerateQr();
             RegenerateInviteCode();
+            RegenerateQr();
             StatusMessage = $"Receiver ready at {PrimaryEndpointText}";
         }
         catch (Exception ex)
@@ -1169,12 +1337,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         var settings = _store.LoadSettings();
         var port = IsReceiving ? _signalingServer.ListeningPort : settings.SignalingPort;
+        var pubRelay = string.IsNullOrWhiteSpace(settings.PublicShareBaseUrl) ? AppSettings.DefaultPublicRelayUrl : settings.PublicShareBaseUrl;
+        var bridgeCode = ActiveInviteCode == "---- ----" ? string.Empty : InvitationCodeService.NormalizeCode(ActiveInviteCode);
         var (payload, uri) = _qrService.CreatePairingQr(
             _identity,
             DeviceName,
             hosts,
             port,
-            TimeSpan.FromSeconds(settings.PairingCodeTimeoutSeconds));
+            TimeSpan.FromSeconds(settings.PairingCodeTimeoutSeconds),
+            relayUrl: pubRelay,
+            bridgeCode: bridgeCode);
 
         QrPairingUri = uri;
         _qrExpiresAtUtc = payload.ExpiresAtUtc;
@@ -1194,9 +1366,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         var issue = _inviteService.IssueCode(TimeSpan.FromSeconds(settings.PairingCodeTimeoutSeconds));
         ActiveInviteCode = issue.DisplayCode;
         _inviteExpiresAtUtc = issue.ExpiresAtUtc;
+        var pubRelay = string.IsNullOrWhiteSpace(settings.PublicShareBaseUrl) ? AppSettings.DefaultPublicRelayUrl : settings.PublicShareBaseUrl;
+        _bridgeReceiver.Register(pubRelay, issue.DisplayCode);
         UpdateShareBrowserLink();
         UpdateCountdownsAndDuration();
-        _logger.Info("Pairing", "Generated fresh single-use invitation code");
+        _logger.Info("Pairing", "Generated fresh single-use invitation code (registered on any-network relay)");
     }
 
     [RelayCommand]
@@ -1244,6 +1418,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         string? qrToken = null;
         string? inviteCode = string.IsNullOrWhiteSpace(InviteCodeInput) ? null : InviteCodeInput.Trim();
 
+        var settings = _store.LoadSettings();
+        var defaultRelay = string.IsNullOrWhiteSpace(settings.PublicShareBaseUrl) ? AppSettings.DefaultPublicRelayUrl : settings.PublicShareBaseUrl;
+        string? relayFallback = null;
+        string? bridgeCodeFallback = null;
+
         // 1. QR URI pasted
         if (!string.IsNullOrWhiteSpace(QrUriInput))
         {
@@ -1256,7 +1435,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             host = qrParsed.Payload.HostAddresses.FirstOrDefault() ?? "127.0.0.1";
             port = qrParsed.Payload.Port;
             qrToken = qrParsed.Payload.Token;
+            relayFallback = string.IsNullOrWhiteSpace(qrParsed.Payload.RelayUrl) ? defaultRelay : qrParsed.Payload.RelayUrl;
+            bridgeCodeFallback = qrParsed.Payload.BridgeCode;
             method = PairingMethod.QrCode;
+        }
+        // 1b. Helpful UX: Invite Code pasted into Manual IP box
+        else if (!string.IsNullOrWhiteSpace(ManualIpInput) && InvitationCodeService.IsValidFormat(ManualIpInput) && inviteCode is null)
+        {
+            await ConnectAndStreamToEndpointAsync("0.0.0.0", 0, PairingMethod.InvitationCode, null, ManualIpInput.Trim(), relayUrlFallback: defaultRelay, bridgeCodeFallback: ManualIpInput.Trim());
+            return;
         }
         // 2. Manual IP entered (optionally with Invitation Code)
         else if (!string.IsNullOrWhiteSpace(ManualIpInput))
@@ -1270,6 +1457,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             host = parsed.Host;
             port = parsed.Port;
             method = inviteCode is not null ? PairingMethod.InvitationCode : PairingMethod.ManualIp;
+            if (inviteCode is not null)
+            {
+                relayFallback = defaultRelay;
+                bridgeCodeFallback = inviteCode;
+            }
         }
         // 3. Discovered LAN peer selected
         else if (SelectedPeer is not null)
@@ -1278,7 +1470,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             port = SelectedPeer.SignalingPort;
             method = inviteCode is not null ? PairingMethod.InvitationCode : SelectedPeer.DiscoverySource;
         }
-        // 4. Invitation Code only -> auto-lookup across discovered LAN peers!
+        // 4. Invitation Code only -> try LAN first, automatically fall back to Global E2EE Relay Bridge!
         else if (inviteCode is not null)
         {
             if (!InvitationCodeService.IsValidFormat(inviteCode))
@@ -1292,6 +1484,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 IsCasting = true;
                 return;
             }
+            StatusMessage = $"Connecting via Global Encrypted Relay with code {inviteCode}...";
+            await ConnectAndStreamToEndpointAsync("0.0.0.0", 0, PairingMethod.InvitationCode, null, inviteCode, relayUrlFallback: defaultRelay, bridgeCodeFallback: inviteCode);
             return;
         }
         else
@@ -1306,7 +1500,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             return;
         }
 
-        await ConnectAndStreamToEndpointAsync(host, port, method, qrToken, inviteCode);
+        await ConnectAndStreamToEndpointAsync(host, port, method, qrToken, inviteCode, relayUrlFallback: relayFallback, bridgeCodeFallback: bridgeCodeFallback);
     }
 
     private async Task<DiscoveredDevice?> TryLocateReceiverByInviteCodeAsync(string inviteCode)
@@ -1317,10 +1511,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             .ToArray();
 
         if (candidates.Length == 0)
-        {
-            ShowError(ErrorCatalog.ReceiverNotLocatedForCode());
             return null;
-        }
 
         StatusMessage = $"Searching {candidates.Length} local device(s) for invitation code...";
         foreach (var candidate in candidates)
@@ -1329,7 +1520,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             if (ok) return candidate;
         }
 
-        ShowError(ErrorCatalog.ReceiverNotLocatedForCode());
         return null;
     }
 
@@ -1339,20 +1529,37 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         PairingMethod method,
         string? qrToken,
         string? inviteCode,
-        bool suppressFailureBanner = false)
+        bool suppressFailureBanner = false,
+        string? relayUrlFallback = null,
+        string? bridgeCodeFallback = null)
     {
         _connectCts = new CancellationTokenSource();
         IsConnecting = true;
-        StatusMessage = $"Connecting to {host}:{port}...";
+        var useBridgeOnly = port <= 0 && !string.IsNullOrWhiteSpace(bridgeCodeFallback);
+        StatusMessage = useBridgeOnly
+            ? $"Connecting via Global Encrypted Relay ({bridgeCodeFallback})..."
+            : $"Connecting to {host}:{port}...";
 
         try
         {
-            var probe = await ManualIpValidator.ProbeTcpAsync(host, port, TimeSpan.FromSeconds(4), _connectCts.Token);
-            if (!probe.IsReachable)
+            var viaBridge = useBridgeOnly;
+            if (!useBridgeOnly)
             {
-                if (!suppressFailureBanner)
-                    ShowError(probe.Error ?? ErrorCatalog.EndpointUnreachable(host, port));
-                return false;
+                var probe = await ManualIpValidator.ProbeTcpAsync(host, port, TimeSpan.FromSeconds(string.IsNullOrWhiteSpace(bridgeCodeFallback) ? 4 : 2.5), _connectCts.Token);
+                if (!probe.IsReachable)
+                {
+                    if (!string.IsNullOrWhiteSpace(bridgeCodeFallback))
+                    {
+                        viaBridge = true;
+                        StatusMessage = "Direct LAN unreachable — switching to Global Encrypted Relay...";
+                    }
+                    else
+                    {
+                        if (!suppressFailureBanner)
+                            ShowError(probe.Error ?? ErrorCatalog.EndpointUnreachable(host, port));
+                        return false;
+                    }
+                }
             }
 
             _activeClient = new LocalSignalingClient(_identity, DeviceName, _logger);
@@ -1422,7 +1629,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             _activeClient.VideoFrameReceived += frame =>
             {
                 if ((frame.Flags == SessionFrameCipher.FlagPcmAudio || frame.Flags == SessionFrameCipher.FlagVoiceAudio) &&
-                    !IsSenderMicMuted &&
+                    !IsReceiverAudioMuted &&
                     (frame.Flags != SessionFrameCipher.FlagVoiceAudio || _store.LoadSettings().AllowMutualComm))
                 {
                     _audioPlayer.PlayPcm16(frame.Payload, frame.Width, frame.Height);
@@ -1442,7 +1649,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 StatusMessage = $"Session ended: {reason}. Click Reconnect to try again.";
             });
 
-            var peer = await _activeClient.ConnectAsync(host, port, _connectCts.Token);
+            PeerHelloInfo peer;
+            if (viaBridge && !string.IsNullOrWhiteSpace(bridgeCodeFallback))
+            {
+                var baseUrl = string.IsNullOrWhiteSpace(relayUrlFallback) ? AppSettings.DefaultPublicRelayUrl : relayUrlFallback.Trim().TrimEnd('/');
+                var wsBase = baseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? "wss://" + baseUrl[8..]
+                    : baseUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "ws://" + baseUrl[7..]
+                    : baseUrl.StartsWith("ws", StringComparison.OrdinalIgnoreCase) ? baseUrl
+                    : "wss://" + baseUrl;
+                var codeNorm = InvitationCodeService.NormalizeCode(bridgeCodeFallback);
+                peer = await _activeClient.ConnectUriAsync(new Uri($"{wsBase}/ws/bridge?role=sender&code={codeNorm}"), _connectCts.Token);
+            }
+            else
+            {
+                peer = await _activeClient.ConnectAsync(host, port, _connectCts.Token);
+            }
             StatusMessage = $"Waiting for {peer.DisplayName} to approve pairing...";
 
             var decision = await _activeClient.RequestPairingAsync(method, qrToken, inviteCode, _connectCts.Token);
@@ -1888,6 +2109,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     {
         _audioCapture?.Dispose();
         _audioCapture = null;
+        _voiceNoteCapture?.Dispose();
+        _voiceNoteCapture = null;
+        _voiceNoteStream?.Dispose();
+        _voiceNoteStream = null;
         _voiceCapture?.Dispose();
         _voiceCapture = null;
         IsTalkMicOn = false;
@@ -1909,6 +2134,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     {
         _uiTimer.Stop();
         await CleanupClientAsync();
+        await _bridgeReceiver.DisposeAsync();
         await _signalingServer.DisposeAsync();
         await _discovery.DisposeAsync();
         _audioPlayer.Dispose();

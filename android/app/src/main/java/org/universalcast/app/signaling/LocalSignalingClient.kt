@@ -38,6 +38,7 @@ class LocalSignalingClient(
     private val onRemoteFileTransferChunk: (JSONObject) -> Unit = {},
     private val onRemoteFileTransferError: (JSONObject) -> Unit = {},
     private val onChatMessageReceived: (sender: String, role: String, text: String, ts: Long) -> Unit = { _, _, _, _ -> },
+    private val onVoiceNoteReceived: (sender: String, audioB64: String, durationSec: Int, sampleRate: Int) -> Unit = { _, _, _, _ -> },
     private val onClosed: (reason: String) -> Unit
 ) {
     private val client = OkHttpClient.Builder()
@@ -60,19 +61,32 @@ class LocalSignalingClient(
         port: Int,
         method: PairingMethod,
         qrToken: String? = null,
-        inviteCode: String? = null
+        inviteCode: String? = null,
+        connectTimeoutSeconds: Long = 10L
+    ) {
+        val formattedHost = if (host.contains(":") && !host.startsWith("[")) "[$host]" else host
+        connectUrlAndPair("ws://$formattedHost:$port/ws/v1", method, qrToken, inviteCode, connectTimeoutSeconds)
+    }
+
+    fun connectUrlAndPair(
+        wsUrl: String,
+        method: PairingMethod,
+        qrToken: String? = null,
+        inviteCode: String? = null,
+        connectTimeoutSeconds: Long = 10L
     ) {
         pendingMethod = method
         pendingQrToken = qrToken
         pendingInviteCode = inviteCode
 
-        val formattedHost = if (host.contains(":") && !host.startsWith("[")) "[$host]" else host
-        val request = Request.Builder()
-            .url("ws://$formattedHost:$port/ws/v1")
+        val activeClient = if (connectTimeoutSeconds == 10L) client else client.newBuilder()
+            .connectTimeout(connectTimeoutSeconds.coerceIn(2L, 20L), TimeUnit.SECONDS)
             .build()
 
-        onStatus("Connecting to $host:$port...")
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+        val request = Request.Builder().url(wsUrl).build()
+        val displayTarget = wsUrl.substringAfter("://").substringBefore("?")
+        onStatus("Connecting to $displayTarget...")
+        webSocket = activeClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 send(
                     "hello",
@@ -96,6 +110,20 @@ class LocalSignalingClient(
                     "hello" -> {
                         remotePeerName = payload.optString("name", "Receiver")
                         onStatus("Connected to $remotePeerName — authenticating...")
+                    }
+                    "bridge_ready" -> {
+                        // Both sender & receiver matched on global relay; re-send hello to kick handshake
+                        onStatus("Relay bridge matched — handshaking E2EE...")
+                        send(
+                            "hello",
+                            JSONObject()
+                                .put("deviceId", trustStore.deviceId)
+                                .put("name", displayName)
+                                .put("platform", "android")
+                                .put("publicKeySpki", trustStore.publicKeySpkiBase64)
+                                .put("fingerprint", trustStore.fingerprintHex)
+                                .put("protocolVersion", 1)
+                        )
                     }
                     "pair_challenge" -> {
                         val challenge = payload.optString("challenge")
@@ -182,7 +210,15 @@ class LocalSignalingClient(
                     }
                     "chat_message" -> {
                         val txt = payload.optString("text", "")
-                        if (txt.isNotBlank()) {
+                        val audioB64 = payload.optString("audioBase64", "")
+                        if (audioB64.isNotBlank()) {
+                            onVoiceNoteReceived(
+                                payload.optString("sender", remotePeerName),
+                                audioB64,
+                                payload.optInt("durationSec", 1),
+                                payload.optInt("sampleRate", 16000)
+                            )
+                        } else if (txt.isNotBlank()) {
                             onChatMessageReceived(
                                 payload.optString("sender", remotePeerName),
                                 payload.optString("role", "receiver"),
@@ -251,11 +287,14 @@ class LocalSignalingClient(
         return ws.send(encrypted.toByteString(0, encrypted.size))
     }
 
-    fun sendChatMessage(sender: String, text: String, role: String = "sender") {
+    fun sendChatMessage(sender: String, text: String, role: String = "sender", audioBase64: String = "", durationSec: Int = 0, sampleRate: Int = 16000) {
         send("chat_message", JSONObject()
             .put("sender", sender)
             .put("role", role)
             .put("text", text.trim().take(500))
+            .put("audioBase64", audioBase64)
+            .put("durationSec", durationSec)
+            .put("sampleRate", sampleRate)
             .put("ts", System.currentTimeMillis()))
     }
 

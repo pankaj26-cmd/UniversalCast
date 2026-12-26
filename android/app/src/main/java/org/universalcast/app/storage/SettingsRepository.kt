@@ -24,7 +24,7 @@ data class AndroidAppSettings(
     val allowRemoteMediaControl: Boolean = false,
     val allowRemoteDeviceControl: Boolean = false,
     val allowRemoteFileAccess: Boolean = false,
-    val allowMutualComm: Boolean = false,
+    val allowMutualComm: Boolean = true,
     val lastSeenTourVersion: String = "",
     val hubServerModeEnabled: Boolean = false,
     val remoteRelayUrl: String = "",
@@ -56,7 +56,7 @@ class SettingsRepository(context: Context) {
         allowRemoteMediaControl = prefs.getBoolean("allow_media_ctrl", false),
         allowRemoteDeviceControl = prefs.getBoolean("allow_device_ctrl", false),
         allowRemoteFileAccess = prefs.getBoolean("allow_remote_files", false),
-        allowMutualComm = prefs.getBoolean("allow_mutual_comm", false),
+        allowMutualComm = prefs.getBoolean("allow_mutual_comm_v2", true),
         lastSeenTourVersion = prefs.getString("last_seen_tour_version", "") ?: "",
         hubServerModeEnabled = prefs.getBoolean("hub_server_mode", false),
         remoteRelayUrl = prefs.getString("remote_relay_url", "") ?: "",
@@ -85,7 +85,7 @@ class SettingsRepository(context: Context) {
             .putBoolean("allow_media_ctrl", settings.allowRemoteMediaControl)
             .putBoolean("allow_device_ctrl", settings.allowRemoteDeviceControl)
             .putBoolean("allow_remote_files", settings.allowRemoteFileAccess)
-            .putBoolean("allow_mutual_comm", settings.allowMutualComm)
+            .putBoolean("allow_mutual_comm_v2", settings.allowMutualComm)
             .putString("last_seen_tour_version", settings.lastSeenTourVersion)
             .putBoolean("hub_server_mode", settings.hubServerModeEnabled)
             .putString("remote_relay_url", settings.remoteRelayUrl.trim())

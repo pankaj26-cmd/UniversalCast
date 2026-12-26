@@ -149,7 +149,7 @@ public sealed class LocalSettingsStore : IDisposable
             AllowRemoteMediaControl = map.TryGetValue("AllowRemoteMediaControl", out var med) && bool.TryParse(med, out var medVal) && medVal,
             AllowRemoteDeviceControl = map.TryGetValue("AllowRemoteDeviceControl", out var ctrl) && bool.TryParse(ctrl, out var ctrlVal) && ctrlVal,
             AllowRemoteFileAccess = map.TryGetValue("AllowRemoteFileAccess", out var rf) && bool.TryParse(rf, out var rfVal) && rfVal,
-            AllowMutualComm = map.TryGetValue("AllowMutualComm", out var mc) && bool.TryParse(mc, out var mcVal) && mcVal,
+            AllowMutualComm = !map.TryGetValue("AllowMutualCommV2", out var mc) || !bool.TryParse(mc, out var mcVal) || mcVal,
             LastSeenTourVersion = map.TryGetValue("LastSeenTourVersion", out var tv) ? tv : string.Empty,
             PreserveNativeResolution = !map.TryGetValue("PreserveNativeResolution", out var nat) || !bool.TryParse(nat, out var natVal) || natVal,
             PublicShareBaseUrl = map.TryGetValue("PublicShareBaseUrl", out var pubUrl) && !string.IsNullOrWhiteSpace(pubUrl)
@@ -205,7 +205,7 @@ public sealed class LocalSettingsStore : IDisposable
             ["AllowRemoteMediaControl"] = settings.AllowRemoteMediaControl.ToString(),
             ["AllowRemoteDeviceControl"] = settings.AllowRemoteDeviceControl.ToString(),
             ["AllowRemoteFileAccess"] = settings.AllowRemoteFileAccess.ToString(),
-            ["AllowMutualComm"] = settings.AllowMutualComm.ToString(),
+            ["AllowMutualCommV2"] = settings.AllowMutualComm.ToString(),
             ["LastSeenTourVersion"] = settings.LastSeenTourVersion ?? string.Empty,
             ["PreserveNativeResolution"] = settings.PreserveNativeResolution.ToString(),
             ["PublicShareBaseUrl"] = settings.PublicShareBaseUrl.Trim()

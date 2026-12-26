@@ -26,6 +26,7 @@ const watchHtml = fs.existsSync(watchHtmlPath)
 const mjpegViewers = new Map(); // roomId -> Set<ServerResponse>
 const wsViewers = new Map();    // roomId -> Set<net.Socket>
 const wsPublishers = new Map(); // roomId -> Set<net.Socket>
+const bridgePairs = new Map();  // code -> { receiver: net.Socket|null, sender: net.Socket|null, ts: number }
 const lastFrames = new Map();   // roomId -> Buffer
 const chatHistory = new Map();  // roomId -> Array<object>
 const commEnabled = new Map();  // roomId -> boolean
@@ -206,6 +207,29 @@ function handleTextMessage(room, rawText, socket, isPublisher) {
     broadcastJson(room, chatObj, socket);
     // Echo back normalized message so sender confirms delivery
     safeWrite(socket, isPublisher ? wsPublishers.get(room) : wsViewers.get(room), encodeWsFrame(0x1, Buffer.from(JSON.stringify({ ...chatObj, self: true }), 'utf8')));
+    return;
+  }
+
+  if (msg.type === 'voice_note') {
+    if (commEnabled.get(room) === false) return;
+    const audioB64 = String(msg.audioBase64 || '');
+    if (!audioB64 || audioB64.length > 600_000) return;
+    const noteObj = {
+      type: 'voice_note',
+      id: String(msg.id || crypto.randomUUID()),
+      from: String(msg.from || (isPublisher ? 'Sender' : 'Viewer')).trim().slice(0, 40) || (isPublisher ? 'Sender' : 'Viewer'),
+      role: isPublisher ? 'sender' : 'viewer',
+      audioBase64: audioB64,
+      durationSec: Math.min(30, Math.max(1, Number(msg.durationSec || 1))),
+      sampleRate: Number(msg.sampleRate || 16000),
+      ts: Date.now()
+    };
+    let hist = chatHistory.get(room);
+    if (!hist) { hist = []; chatHistory.set(room, hist); }
+    hist.push(noteObj);
+    if (hist.length > MAX_CHAT_HISTORY) hist.shift();
+    broadcastJson(room, noteObj, socket);
+    safeWrite(socket, isPublisher ? wsPublishers.get(room) : wsViewers.get(room), encodeWsFrame(0x1, Buffer.from(JSON.stringify({ ...noteObj, self: true }), 'utf8')));
   }
 }
 
@@ -235,7 +259,7 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-    res.end(JSON.stringify({ ok: true, version: '1.5.0', rooms: activeRooms.size, author: 'Pankaj (pankaj26-cmd)' }));
+    res.end(JSON.stringify({ ok: true, version: '1.6.0', rooms: activeRooms.size, bridges: bridgePairs.size, author: 'Pankaj (pankaj26-cmd)' }));
     return;
   }
 
@@ -395,6 +419,84 @@ server.on('upgrade', (req, socket) => {
   const room = sanitizeRoom(urlObj);
   if (!room) { socket.destroy(); return; }
 
+  // App-to-App E2EE Signaling & Media Bridge: /ws/bridge?role=receiver|sender&code=CODE
+  // Blindly relays AES-256-GCM encrypted binary frames & JSON signaling between devices on ANY network.
+  if (urlObj.pathname.startsWith('/ws/bridge')) {
+    const rawCode = urlObj.searchParams.get('code') || urlObj.searchParams.get('room') || '';
+    const code = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24);
+    const role = (urlObj.searchParams.get('role') || '').toLowerCase();
+    if (!code || (role !== 'receiver' && role !== 'sender')) { socket.destroy(); return; }
+    if (!acceptWebSocket(req, socket)) { socket.destroy(); return; }
+
+    let pair = bridgePairs.get(code);
+    if (!pair) {
+      pair = { receiver: null, sender: null, ts: Date.now() };
+      bridgePairs.set(code, pair);
+    }
+    pair.ts = Date.now();
+
+    // Replace stale socket if reconnecting same role
+    const prev = pair[role];
+    if (prev && prev !== socket && !prev.destroyed) {
+      try { prev.end(); } catch {}
+    }
+    pair[role] = socket;
+
+    const peerRole = role === 'receiver' ? 'sender' : 'receiver';
+
+    // Notify both sides when the pair is matched so receiver immediately sends hello
+    if (pair.receiver && !pair.receiver.destroyed && pair.sender && !pair.sender.destroyed) {
+      const readyPkt = encodeWsFrame(0x1, Buffer.from(JSON.stringify({ v: 1, type: 'bridge_ready', payload: { code } }), 'utf8'));
+      safeWrite(pair.receiver, null, readyPkt);
+      safeWrite(pair.sender, null, readyPkt);
+    } else if (role === 'sender' && (!pair.receiver || pair.receiver.destroyed)) {
+      const waitPkt = encodeWsFrame(0x1, Buffer.from(JSON.stringify({
+        v: 1,
+        type: 'error',
+        payload: { code: 'PEER_OFFLINE', title: 'Receiver not online', message: 'No receiver registered for this code on the relay yet. Open Receive tab on the target phone/PC.', retryable: true }
+      }), 'utf8'));
+      safeWrite(socket, null, waitPkt);
+    }
+
+    const pingIv = setInterval(() => {
+      if (socket.destroyed || !socket.writable) { clearInterval(pingIv); return; }
+      try { socket.write(encodeWsFrame(0x9, Buffer.alloc(0))); } catch { clearInterval(pingIv); }
+    }, 20_000);
+
+    const cleanup = () => {
+      clearInterval(pingIv);
+      const current = bridgePairs.get(code);
+      if (current && current[role] === socket) {
+        current[role] = null;
+        const other = current[peerRole];
+        if (other && !other.destroyed && other.writable && role === 'sender') {
+          try {
+            other.write(encodeWsFrame(0x1, Buffer.from(JSON.stringify({
+              v: 1, type: 'session_stop', payload: { reason: 'Sender disconnected' }
+            }), 'utf8')));
+          } catch {}
+        }
+        if (!current.receiver && !current.sender) bridgePairs.delete(code);
+      }
+    };
+
+    attachWsReader(socket, (opcode, payload) => {
+      const current = bridgePairs.get(code);
+      if (!current) return;
+      current.ts = Date.now();
+      const target = current[peerRole];
+      if (!target || target.destroyed || !target.writable) return;
+      if (opcode === 0x2) {
+        // Drop stale binary frames under heavy congestion; keep signaling lossless
+        safeWrite(target, null, encodeWsFrame(0x2, payload), 768 * 1024);
+      } else if (opcode === 0x1) {
+        safeWrite(target, null, encodeWsFrame(0x1, payload));
+      }
+    }, cleanup);
+    socket.resume();
+    return;
+  }
+
   // Viewer WebSocket: /ws/watch?room=CODE
   if (urlObj.pathname.startsWith('/ws/watch')) {
     if (!acceptWebSocket(req, socket)) { socket.destroy(); return; }
@@ -477,8 +579,13 @@ setInterval(() => {
       commEnabled.delete(room);
     }
   }
+  for (const [code, pair] of bridgePairs.entries()) {
+    if (pair.ts < cutoff && (!pair.receiver || pair.receiver.destroyed) && (!pair.sender || pair.sender.destroyed)) {
+      bridgePairs.delete(code);
+    }
+  }
 }, 60_000).unref();
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`UniversalCast Relay v1.5.0 running on :${PORT} — © 2026 Pankaj (pankaj26-cmd)`);
+  console.log(`UniversalCast Relay v1.6.0 running on :${PORT} — © 2026 Pankaj (pankaj26-cmd)`);
 });

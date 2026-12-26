@@ -14,7 +14,9 @@ public sealed record QrPairingPayload(
     int Port,
     string Token,
     DateTimeOffset ExpiresAtUtc,
-    string FingerprintHex);
+    string FingerprintHex,
+    string RelayUrl = "",
+    string BridgeCode = "");
 
 public sealed record QrValidationResult(
     bool IsValid,
@@ -41,7 +43,9 @@ public sealed class QrPairingService
         IReadOnlyList<string> hostAddresses,
         int port,
         TimeSpan? lifetime = null,
-        DateTimeOffset? nowUtc = null)
+        DateTimeOffset? nowUtc = null,
+        string? relayUrl = null,
+        string? bridgeCode = null)
     {
         var ttl = lifetime ?? DefaultLifetime;
         if (ttl <= TimeSpan.Zero || ttl > TimeSpan.FromMinutes(10))
@@ -61,6 +65,9 @@ public sealed class QrPairingService
         var primaryHost = hostAddresses.FirstOrDefault(h => !string.IsNullOrWhiteSpace(h) && !h.Contains(':'))
             ?? hostAddresses.FirstOrDefault(h => !string.IsNullOrWhiteSpace(h))
             ?? "127.0.0.1";
+        var extra = !string.IsNullOrWhiteSpace(relayUrl) && !string.IsNullOrWhiteSpace(bridgeCode)
+            ? $"&relay={Uri.EscapeDataString(relayUrl.TrimEnd('/'))}&code={Uri.EscapeDataString(bridgeCode.Trim().ToUpperInvariant().Replace("-", ""))}"
+            : string.Empty;
         var uri = $"{Scheme}://{Host}?v=1" +
                   $"&id={Uri.EscapeDataString(identity.DeviceId)}" +
                   $"&name={Uri.EscapeDataString(displayName)}" +
@@ -68,7 +75,8 @@ public sealed class QrPairingService
                   $"&port={port}" +
                   $"&tok={Uri.EscapeDataString(token)}" +
                   $"&exp={expUnix}" +
-                  $"&fp={Uri.EscapeDataString(identity.FingerprintPreview)}";
+                  $"&fp={Uri.EscapeDataString(identity.FingerprintPreview)}" +
+                  extra;
 
         var payload = new QrPairingPayload(
             1,
@@ -78,7 +86,9 @@ public sealed class QrPairingService
             port,
             token,
             expiresAt,
-            identity.FingerprintHex);
+            identity.FingerprintHex,
+            relayUrl?.TrimEnd('/') ?? string.Empty,
+            bridgeCode?.Trim().ToUpperInvariant().Replace("-", "") ?? string.Empty);
 
         return (payload, uri);
     }
@@ -122,7 +132,9 @@ public sealed class QrPairingService
         if (now >= expiresAt)
             return new QrValidationResult(false, Error: ErrorCatalog.QrExpired());
 
-        var payload = new QrPairingPayload(1, deviceId, name, hosts, port, token, expiresAt, fingerprint.ToLowerInvariant());
+        var relayUrl = query.TryGetValue("relay", out var rRaw) ? rRaw.Trim() : string.Empty;
+        var bridgeCode = query.TryGetValue("code", out var cRaw) ? cRaw.Trim().ToUpperInvariant().Replace("-", "") : string.Empty;
+        var payload = new QrPairingPayload(1, deviceId, name, hosts, port, token, expiresAt, fingerprint.ToLowerInvariant(), relayUrl, bridgeCode);
         return new QrValidationResult(true, Payload: payload);
     }
 

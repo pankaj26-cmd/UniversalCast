@@ -3,314 +3,374 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>UniversalCast v1.0.0 — Live Interactive Simulator</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <title>UniversalCast v1.6.0 — Dual Sender &amp; Receiver Simulator</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
-    :root { --background:#12102c; --content:#191540; --card:#231d57; --border:#4338ca; --card-border:#312e81; --foreground:#f8fafc; --muted-foreground:#c4b5fd; --primary:#6366f1; --primary-foreground:#ffffff; --link:#38bdf8; color-scheme:dark; }
-    @media (prefers-color-scheme: light) { :root { --background:#eff4f9; --content:#e2e8f0; --card:#ffffff; --border:#cbd5e1; --card-border:#e2e8f0; --foreground:#0f172a; --muted-foreground:#334155; --primary:#2563eb; --primary-foreground:#ffffff; --link:#0f766e; color-scheme:light; } }
-    @keyframes ucPulse { 0%,100%{transform:scale(1);opacity:.92} 50%{transform:scale(1.07);opacity:1} }
-    @keyframes ucEq { 0%,100%{height:26%} 50%{height:94%} }
-    .uc-pulse { animation: ucPulse 1.8s ease-in-out infinite; }
-    .uc-eq { animation: ucEq .65s ease-in-out infinite; }
-    .no-scrollbar::-webkit-scrollbar { display: none; }
-    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .theme-spatial { --uc-bg:#12102C; --uc-chrome:#191540; --uc-card:#231D57; --uc-panel:#161238; --uc-border:#4338CA; --uc-text:#F8FAFC; --uc-muted:#C4B5FD; --uc-accent:#6366F1; --uc-hi:#2DD4BF; }
+    .theme-daylight { --uc-bg:#EFF4F9; --uc-chrome:#FFFFFF; --uc-card:#FFFFFF; --uc-panel:#E2E8F0; --uc-border:#CBD5E1; --uc-text:#0F172A; --uc-muted:#475569; --uc-accent:#2563EB; --uc-hi:#0D9488; }
+    .theme-stage { --uc-bg:#050507; --uc-chrome:#0D0F10; --uc-card:#151819; --uc-panel:#0C0E0F; --uc-border:#3F3F46; --uc-text:#FAFAFA; --uc-muted:#A1A1AA; --uc-accent:#10B981; --uc-hi:#34D399; }
+    .uc-surface { background: var(--uc-bg); color: var(--uc-text); border: 1px solid var(--uc-border); }
+    .uc-chrome { background: var(--uc-chrome); border-color: var(--uc-border); }
+    .uc-card { background: var(--uc-card); border: 1px solid var(--uc-border); }
+    .uc-panel { background: var(--uc-panel); border: 1px solid var(--uc-border); }
+    .uc-muted { color: var(--uc-muted); }
+    .uc-hi { color: var(--uc-hi); }
+    .uc-btn { background: var(--uc-accent); color: #fff; }
   </style>
 </head>
-<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-3 sm:p-5 space-y-4">
-
-  <!-- Top Bar -->
-  <header class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-3">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3 min-w-0">
-        <div id="hdrLogo" class="w-10 h-10 rounded-xl overflow-hidden shadow shrink-0"></div>
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <h1 class="text-base font-bold leading-tight">UniversalCast v1.0.0</h1>
-            <span class="text-xs px-2 py-0.5 rounded-full bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)] font-medium">Simulated Preview</span>
-          </div>
-          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">© 2026 Pankaj (pankaj26-cmd) · MIT · Windows + Android + Any-Network Web `/watch` &amp; `/cast`</p>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-3 sm:p-5">
+  <div id="app" class="theme-spatial max-w-7xl mx-auto space-y-4">
+    <!-- Global Toolbar -->
+    <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+      <div class="flex items-center gap-3">
+        <svg width="42" height="42" viewBox="0 0 100 100" class="rounded-xl shrink-0">
+          <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#312e81"/><stop offset="100%" stop-color="#0d9488"/></linearGradient></defs>
+          <rect width="100" height="100" rx="18" fill="url(#g)"/>
+          <circle cx="28" cy="72" r="9" fill="#f8fafc"/>
+          <path d="M28 50 A22 22 0 0 1 50 72" fill="none" stroke="#f8fafc" stroke-width="7" stroke-linecap="round"/>
+          <path d="M28 30 A42 42 0 0 1 70 72" fill="none" stroke="#a5f3fc" stroke-width="7" stroke-linecap="round"/>
+          <circle cx="72" cy="28" r="7" fill="#5eead4"/>
+        </svg>
+        <div>
+          <h1 class="text-lg font-bold leading-tight">UniversalCast v1.6.0 — Live Sender &amp; Receiver Simulator</h1>
+          <p class="text-xs text-[var(--muted-foreground)]">Any-Network E2EE Relay Bridge · Chat, Voice Notes &amp; Live Mic on BOTH sides · © 2026 Pankaj (pankaj26-cmd)</p>
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-2 text-xs">
-        <button id="btnReplaySplash" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] font-medium">Replay Splash</button>
-        <button id="btnOpenFiles" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold">Test Files &amp; Transfer</button>
+        <select id="netMode" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">
+          <option value="4g-5g">Network: 4G ↔ 5G (Different Networks)</option>
+          <option value="ap-iso">Network: Wi-Fi with AP Isolation</option>
+          <option value="lan">Network: Same Wi-Fi / Hotspot (Direct LAN)</option>
+        </select>
+        <button onclick="setTheme('theme-spatial')" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">Spatial</button>
+        <button onclick="setTheme('theme-daylight')" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">Daylight</button>
+        <button onclick="setTheme('theme-stage')" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)]">Stage</button>
+        <button onclick="openTour()" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold">Guided Tour</button>
       </div>
     </div>
 
-    <!-- Tabs + Network Mode + Theme -->
-    <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--card-border)]">
-      <nav class="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-xs pb-0.5">
-        <button data-tab="watch" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">Browser Display (`/watch`)</button>
-        <button data-tab="share" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">Share App (EXE/APK)</button>
-        <button data-tab="live" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">Live Mirror &amp; Volume</button>
-        <button data-tab="settings" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">All Files &amp; Settings</button>
-      </nav>
-      <div class="flex items-center gap-1.5 text-xs overflow-x-auto no-scrollbar">
-        <span class="text-[var(--muted-foreground)]">Theme:</span>
-        <button data-theme="spatial" class="theme-btn px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap">Spatial Glass</button>
-        <button data-theme="daylight" class="theme-btn px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap">Daylight Crisp</button>
-        <button data-theme="stage" class="theme-btn px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap">Stage Focus</button>
+    <!-- Status Banner -->
+    <div id="globalBanner" class="rounded-xl border border-[var(--border)] bg-[var(--card)] px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+      <span id="connLog" class="font-semibold text-emerald-400">● Ready — Both devices online on E2EE Relay Bridge (Code: K7M4-P9Q2). Try connecting via Invite Code, QR, or IP!</span>
+      <span class="text-[var(--muted-foreground)]">MIT License · ₹0 Cloud Fee · Direct App-to-App Primary</span>
+    </div>
+
+    <!-- Dual Side-by-Side Views: SENDER (Left) & RECEIVER (Right) -->
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+
+      <!-- ============ SENDER APP VIEW ============ -->
+      <section class="uc-surface rounded-2xl overflow-hidden shadow-xl">
+        <div class="uc-chrome px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-indigo-400"></span>
+            <h2 class="font-bold text-sm">📤 SENDER — Phone A (Share My Screen)</h2>
+          </div>
+          <span id="senderState" class="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-semibold">Idle</span>
+        </div>
+
+        <div class="p-4 space-y-3 text-xs">
+          <!-- Step 1: Connect -->
+          <div class="uc-card rounded-xl p-3 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-sm">1. Connect to Receiver (Any Network)</span>
+              <span class="uc-hi font-mono">E2EE AES-256-GCM</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label class="space-y-1">
+                <span class="uc-muted">Invitation Code (No IP needed)</span>
+                <input id="senderCodeInput" value="K7M4-P9Q2" class="w-full px-2.5 py-2 rounded-lg uc-panel font-mono tracking-widest uppercase" />
+              </label>
+              <label class="space-y-1">
+                <span class="uc-muted">Direct Wi-Fi IP:Port (Optional)</span>
+                <input id="senderIpInput" value="192.168.1.42:48210" class="w-full px-2.5 py-2 rounded-lg uc-panel font-mono" />
+              </label>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="pair('code')" class="px-3 py-1.5 rounded-lg uc-btn font-semibold">Connect by Invite Code</button>
+              <button onclick="pair('qr')" class="px-3 py-1.5 rounded-lg uc-panel font-semibold">Scan QR Code</button>
+              <button onclick="pair('ip')" class="px-3 py-1.5 rounded-lg uc-panel font-semibold">Connect IP:Port</button>
+              <button onclick="stopSession()" class="px-3 py-1.5 rounded-lg bg-red-600 text-white font-semibold">Stop</button>
+            </div>
+          </div>
+
+          <!-- Sender Live Preview & Guest Link -->
+          <div class="uc-card rounded-xl p-3 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="font-semibold">2. Screen Output (Native 1:1 / Adaptive HD)</span>
+              <span id="mediaState" class="uc-hi font-semibold">Media: Playing · Vol 70%</span>
+            </div>
+            <canvas id="senderCanvas" width="560" height="170" class="w-full rounded-lg bg-black border border-black/40"></canvas>
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span class="uc-muted">Guest without app? Share browser link:</span>
+              <button onclick="copyGuestLink()" class="px-2.5 py-1 rounded-lg uc-panel font-semibold">📋 Copy Guest Link</button>
+            </div>
+          </div>
+
+          <!-- Sender Always-Visible Chat, Voice Notes & Live Mic -->
+          <div class="uc-card rounded-xl p-3 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="font-bold">3. 💬 Chat, Voice Notes &amp; Live Mic (Sender)</span>
+              <div class="flex gap-1.5">
+                <button onclick="toggleMic('sender')" id="senderMicBtn" class="px-2.5 py-1 rounded-lg uc-panel font-semibold">🔇 Live Mic Off</button>
+                <button onclick="toggleVoiceNote('sender')" id="senderVnBtn" class="px-2.5 py-1 rounded-lg uc-btn font-semibold">🎙 Voice Note</button>
+              </div>
+            </div>
+            <div id="senderChatFeed" class="space-y-1.5 max-h-36 overflow-y-auto pr-1"></div>
+            <form onsubmit="sendText(event, 'sender')" class="flex gap-2">
+              <input id="senderChatInput" placeholder="Message receiver..." class="flex-1 px-2.5 py-1.5 rounded-lg uc-panel" />
+              <button type="submit" class="px-3 py-1.5 rounded-lg uc-btn font-semibold">Send</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ RECEIVER APP VIEW ============ -->
+      <section class="uc-surface rounded-2xl overflow-hidden shadow-xl">
+        <div class="uc-chrome px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-teal-400"></span>
+            <h2 class="font-bold text-sm">📥 RECEIVER — Phone B / PC (View Screen)</h2>
+          </div>
+          <span id="rxState" class="text-xs px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold">Listening + Relay Ready</span>
+        </div>
+
+        <div class="p-4 space-y-3 text-xs">
+          <!-- Receiver Live Viewport + Controls -->
+          <div class="uc-card rounded-xl p-3 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span id="rxStats" class="font-bold text-sm uc-hi">1. Live Viewport · Waiting for stream</span>
+              <div class="flex gap-1.5">
+                <button onclick="setQuality('fast')" class="px-2 py-1 rounded uc-panel">Fast 854p</button>
+                <button onclick="setQuality('hd')" class="px-2 py-1 rounded uc-btn">HD 1280p</button>
+                <button onclick="setQuality('ultra')" class="px-2 py-1 rounded uc-panel">Ultra 1600p</button>
+              </div>
+            </div>
+            <canvas id="rxCanvas" width="560" height="170" class="w-full rounded-lg bg-black border border-black/40"></canvas>
+            <div class="flex flex-wrap gap-1.5 pt-1">
+              <button onclick="mediaAction('prev')" class="px-2 py-1 rounded uc-panel">⏮</button>
+              <button onclick="mediaAction('play_pause')" class="px-2 py-1 rounded uc-panel">⏯ Play/Pause</button>
+              <button onclick="mediaAction('next')" class="px-2 py-1 rounded uc-panel">⏭</button>
+              <button onclick="mediaAction('vol_down')" class="px-2 py-1 rounded uc-panel">🔉 Vol-</button>
+              <button onclick="mediaAction('vol_up')" class="px-2 py-1 rounded uc-panel">🔊 Vol+</button>
+              <button onclick="toggleFiles()" class="px-2.5 py-1 rounded uc-btn font-semibold">📁 Sender Files (Play / Save)</button>
+            </div>
+          </div>
+
+          <!-- Receiver QR + Invite Code + Files -->
+          <div id="rxPairingCard" class="uc-card rounded-xl p-3 flex flex-wrap items-center gap-3">
+            <div class="w-20 h-20 bg-white rounded-lg p-1.5 grid grid-cols-5 gap-0.5 shrink-0">
+              <div class="bg-slate-900 col-span-2 row-span-2"></div><div class="bg-slate-200"></div><div class="bg-slate-900 col-span-2 row-span-2"></div>
+              <div class="bg-slate-900"></div><div class="bg-slate-200"></div><div class="bg-slate-900"></div><div class="bg-slate-200"></div><div class="bg-slate-900"></div>
+              <div class="bg-slate-900 col-span-2 row-span-2"></div><div class="bg-slate-900"></div><div class="bg-slate-200"></div><div class="bg-slate-900"></div>
+              <div class="bg-slate-200"></div><div class="bg-slate-900"></div><div class="bg-slate-900"></div>
+            </div>
+            <div class="flex-1 min-w-[180px] space-y-1">
+              <div class="font-bold">2. QR &amp; Invite Code (Works on ANY Network)</div>
+              <div class="text-xl font-mono font-bold tracking-widest uc-hi" id="rxCodeLabel">K7M4-P9Q2</div>
+              <div class="text-emerald-400">● Global Relay Bridge active · QR includes LAN IP + Relay Code</div>
+            </div>
+          </div>
+
+          <div id="filesCard" class="hidden uc-card rounded-xl p-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-bold">📁 Sender Device Files (Downloads / Movies)</span>
+              <button onclick="toggleFiles()" class="px-2 py-0.5 rounded uc-panel">Close</button>
+            </div>
+            <div class="space-y-1">
+              <div class="uc-panel rounded-lg px-2.5 py-1.5 flex items-center justify-between">
+                <span>🎬 demo_clip.mp4 (24.5 MB)</span>
+                <div class="flex gap-1"><button onclick="fileAct('Save demo_clip.mp4')" class="px-2 py-0.5 rounded uc-panel">Save</button><button onclick="fileAct('Play demo_clip.mp4 on sender')" class="px-2 py-0.5 rounded uc-btn">Play</button></div>
+              </div>
+              <div class="uc-panel rounded-lg px-2.5 py-1.5 flex items-center justify-between">
+                <span>📄 notes.pdf (1.2 MB)</span>
+                <div class="flex gap-1"><button onclick="fileAct('Save notes.pdf')" class="px-2 py-0.5 rounded uc-panel">Save</button><button onclick="fileAct('Open notes.pdf on sender')" class="px-2 py-0.5 rounded uc-btn">Play</button></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Receiver Always-Visible Chat, Voice Notes & Live Mic -->
+          <div class="uc-card rounded-xl p-3 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="font-bold">3. 💬 Chat, Voice Notes &amp; Live Mic (Receiver)</span>
+              <div class="flex gap-1.5">
+                <button onclick="toggleMic('receiver')" id="rxMicBtn" class="px-2.5 py-1 rounded-lg uc-panel font-semibold">🔇 Live Mic Off</button>
+                <button onclick="toggleVoiceNote('receiver')" id="rxVnBtn" class="px-2.5 py-1 rounded-lg uc-btn font-semibold">🎙 Voice Note</button>
+              </div>
+            </div>
+            <div id="rxChatFeed" class="space-y-1.5 max-h-36 overflow-y-auto pr-1"></div>
+            <form onsubmit="sendText(event, 'receiver')" class="flex gap-2">
+              <input id="rxChatInput" placeholder="Message sender..." class="flex-1 px-2.5 py-1.5 rounded-lg uc-panel" />
+              <button type="submit" class="px-3 py-1.5 rounded-lg uc-btn font-semibold">Send</button>
+            </form>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Guided Tour Modal -->
+    <div id="tourModal" class="hidden fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-50">
+      <div class="uc-card rounded-2xl max-w-md w-full p-5 space-y-3 shadow-2xl">
+        <div id="tourProg" class="text-xs font-semibold uc-hi">Step 1 of 6</div>
+        <h3 id="tourTitle" class="text-lg font-bold">Welcome to UniversalCast v1.6.0!</h3>
+        <p id="tourBody" class="text-sm uc-muted leading-relaxed"></p>
+        <div class="flex items-center justify-between pt-2">
+          <button onclick="closeTour()" class="px-3 py-1.5 rounded-lg uc-panel text-xs">Skip</button>
+          <div class="flex gap-2">
+            <button onclick="stepTour(-1)" id="tourBack" class="px-3 py-1.5 rounded-lg uc-panel text-xs">Back</button>
+            <button onclick="stepTour(1)" id="tourNext" class="px-4 py-1.5 rounded-lg uc-btn text-xs font-semibold">Next</button>
+          </div>
+        </div>
       </div>
     </div>
-
-    <!-- Network Simulation Switcher (shows why 4G needed relay + graceful HTTP close fix!) -->
-    <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--card-border)] text-xs">
-      <span class="text-[var(--muted-foreground)] font-medium">Simulate Phone Network:</span>
-      <button data-net="relay" class="net-btn px-2.5 py-1 rounded-full border font-medium">Global Relay (Any Network)</button>
-      <button data-net="wifi" class="net-btn px-2.5 py-1 rounded-full border font-medium">Wi-Fi / Hotspot (Fixed!)</button>
-      <button data-net="cell" class="net-btn px-2.5 py-1 rounded-full border font-medium">4G Mobile Data (No Relay)</button>
-    </div>
-  </header>
-
-  <!-- Main Stage -->
-  <main id="stage" class="grid grid-cols-1 xl:grid-cols-[1.65fr_1fr] gap-4 items-start"></main>
-
-  <!-- Feature Summary -->
-  <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-    <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-1">
-      <div class="font-bold">Fixed `ERR_CONNECTION_ABORTED`</div>
-      <p class="text-[var(--muted-foreground)]">Graceful TCP `shutdownOutput()` + FIN linger, `0.0.0.0` bind, `204 /favicon.ico`, and Wi-Fi/Hotspot IP priority over 4G carrier `rmnet`.</p>
-    </div>
-    <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-1">
-      <div class="font-bold">Any-Network Browser Relay</div>
-      <p class="text-[var(--muted-foreground)]">Phone pushes outbound to `relay/server.mjs` so ANY TV, laptop, or phone on 4G/5G/any Wi-Fi opens `/watch?room=CODE` live!</p>
-    </div>
-    <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-1">
-      <div class="font-bold">Download EXE &amp; APK + Share</div>
-      <p class="text-[var(--muted-foreground)]">Direct PC `.exe` &amp; Android `.apk` download buttons right on the web page, plus offline **Send APK File** inside the mobile app.</p>
-    </div>
-    <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-1">
-      <div class="font-bold">All Files + File Transfer</div>
-      <p class="text-[var(--muted-foreground)]">Android `MANAGE_EXTERNAL_STORAGE` Grant button fixes 0-item folders; **`Save`** transfers files in 96 KB chunks to `Downloads/UniversalCast`.</p>
-    </div>
-  </section>
-
-  <!-- Files & Transfer Modal -->
-  <div id="filesModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4" style="background:rgba(2,6,23,.82)">
-    <div id="filesCard" class="w-full max-w-lg rounded-2xl p-4 space-y-3 border-2"></div>
   </div>
-
-  <!-- Toast -->
-  <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2 rounded-full text-xs font-semibold shadow-lg border" style="background:#0f172a;color:#5eead4;border-color:#2dd4bf;"></div>
-
-  <!-- Splash -->
-  <div id="splash" class="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 transition-opacity duration-500" style="background:radial-gradient(circle at 20% 15%, rgba(99,102,241,0.5), transparent 50%), #12102c; color:#fff;">
-    <div id="splLogo" class="w-24 h-24 rounded-3xl overflow-hidden shadow-2xl uc-pulse"></div>
-    <div class="text-center">
-      <div class="text-2xl font-extrabold">UniversalCast v1.0.0</div>
-      <div class="text-xs font-mono mt-1" style="color:#5eead4">© 2026 Pankaj (pankaj26-cmd)</div>
-    </div>
-    <button id="btnSkipSplash" class="text-xs px-3 py-1 rounded-full border" style="border-color:rgba(255,255,255,.25);color:#e2e8f0">Skip</button>
-  </div>
-
-  <footer class="bg-[var(--card)] border border-[var(--border)] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
-    <span>© 2026 <strong class="text-[var(--foreground)]">Pankaj (pankaj26-cmd)</strong> · UniversalCast v1.0.0 · Simulated Preview</span>
-    <span class="font-mono"><a href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" rel="noopener noreferrer" class="underline text-[var(--link)]">Latest Release</a></span>
-  </footer>
 
   <script>
-    const castPulseSvg = (sz, uid="g") => `<svg width="${sz}" height="${sz}" viewBox="0 0 100 100"><defs><linearGradient id="cp_${uid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#312e81"/><stop offset="100%" stop-color="#0d9488"/></linearGradient></defs><rect width="100" height="100" fill="url(#cp_${uid})"/><circle cx="28" cy="72" r="9" fill="#f8fafc"/><path d="M28 50 A22 22 0 0 1 50 72" fill="none" stroke="#f8fafc" stroke-width="7" stroke-linecap="round"/><path d="M28 30 A42 42 0 0 1 70 72" fill="none" stroke="#a5f3fc" stroke-width="7" stroke-linecap="round"/><circle cx="72" cy="28" r="7" fill="#5eead4"/></svg>`;
+    let connected = false, qMode = 'hd', vol = 70, playing = true, tick = 0;
+    let senderMic = false, rxMic = false, senderRec = false, rxRec = false;
+    const messages = [
+      { who: 'sender', text: 'Hi! Connecting with your invite code now.', time: '14:07' },
+      { who: 'receiver', text: 'Got it! Send a voice note or turn on Live Mic anytime.', time: '14:07', voiceDur: 3 }
+    ];
+    const tourSteps = [
+      ["Welcome to UniversalCast v1.6.0!", "Both Sender and Receiver now have always-visible Live Chat, playable Voice Notes, and two-way Live Mic — plus QR, Invite Code, and Manual IP work across ANY network!"],
+      ["Step 1 — Any-Network Pairing", "Type the 8-char Invite Code (no IP needed!) or scan the QR. UniversalCast tries fast LAN first, then automatically switches to the encrypted E2EE Relay Bridge if networks differ."],
+      ["Step 2 — Chat, Voice Notes & Live Mic", "Use the inline Chat card on BOTH Sender & Receiver screens to type messages, record/play Voice Notes, or toggle Live Mic talkback."],
+      ["Step 3 — Remote Media & Files", "Receiver can Play/Pause, adjust Volume, and Browse/Play/Save sender files (with All Files Access on Android)."],
+      ["Step 4 — Guest Browser Cast", "Only needed when the guest doesn't have the app installed — zero-flicker canvas + voice + chat + downloads."],
+      ["You're All Set!", "Replay anytime from Settings → Start Guided Tour. © 2026 Pankaj (pankaj26-cmd)."]
+    ];
+    let tourIdx = 0;
 
-    const THEMES = {
-      spatial: { name:"Spatial Glass", bg:"#12102c", chrome:"#191540", card:"#231d57", panel:"#161238", border:"#4338ca", text:"#f8fafc", muted:"#c4b5fd", accent:"#6366f1", hl:"#38bdf8", okBg:"rgba(56,189,248,.18)", okFg:"#38bdf8" },
-      daylight:{ name:"Daylight Crisp", bg:"#eff4f9", chrome:"#ffffff", card:"#ffffff", panel:"#e2e8f0", border:"#cbd5e1", text:"#0f172a", muted:"#334155", accent:"#2563eb", hl:"#0f766e", okBg:"#dcfce7", okFg:"#166534" },
-      stage:   { name:"Stage Focus", bg:"#000000", chrome:"#060909", card:"#0b1110", panel:"#030606", border:"#115e59", text:"#ecfeff", muted:"#99f6e4", accent:"#0d9488", hl:"#2dd4bf", okBg:"rgba(45,212,191,.16)", okFg:"#2dd4bf" }
-    };
-
-    const state = {
-      tab: "watch",
-      theme: "spatial",
-      net: "relay", // relay | wifi | cell
-      allFilesGranted: true,
-      volume: 70,
-      muted: false,
-      playing: true,
-      dlName: "",
-      dlPct: 0,
-      files: [
-        { name: "Campus_Ep1.mp4", size: "42.6 MB", dir: false },
-        { name: "Project_Slides.pdf", size: "3.1 MB", dir: false },
-        { name: "Vacation_Photo.jpg", size: "4.8 MB", dir: false }
-      ]
-    };
-
-    let toastT = null;
-    function toast(msg) {
-      const el = document.getElementById("toast"); el.textContent = msg; el.classList.remove("hidden");
-      clearTimeout(toastT); toastT = setTimeout(()=>el.classList.add("hidden"), 2500);
+    function setTheme(c) {
+      const el = document.getElementById('app');
+      el.classList.remove('theme-spatial', 'theme-daylight', 'theme-stage');
+      el.classList.add(c);
     }
-    const watchUrl = () =>
-      state.net === "relay" ? "https://your-relay.up.railway.app/watch?room=P3CLFHPN" :
-      state.net === "wifi"  ? "http://192.168.1.42:48210/watch?t=P3CLFHPN" :
-                              "http://10.111.184.144:48210/watch?t=P3CLFHPN";
-
-    function renderDesktop() {
-      const t = THEMES[state.theme];
-      if (state.tab === "watch") {
-        if (state.net === "cell") {
-          return `<section style="background:#18181b;color:#f8fafc;border-radius:22px;padding:18px;border:1px solid #f59e0b;min-height:360px;display:flex;flex-direction:column;justify-content:center;gap:12px;">
-            <div style="font-size:12px;font-family:monospace;color:#fbbf24;background:rgba(245,158,11,.15);padding:6px 10px;border-radius:8px;word-break:break-all">${watchUrl()}</div>
-            <div style="font-size:20px;font-weight:800;">Why 4G IP Fails Without Relay</div>
-            <p style="font-size:13px;color:#d4d4d8;line-height:1.5;"><code>10.111.184.144</code> is a <strong>mobile carrier CGNAT IP</strong> — mobile carriers block direct incoming links with <code>ERR_CONNECTION_ABORTED</code>. Notice the new <strong>v1.0.0</strong> app detects this and shows a yellow warning with two instant fixes:</p>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px;">
-              <button onclick="setNet('wifi')" style="padding:8px 14px;border-radius:999px;background:#0d9488;color:#fff;font-weight:700;border:none;cursor:pointer">Switch to Wi-Fi / Hotspot</button>
-              <button onclick="setNet('relay')" style="padding:8px 14px;border-radius:999px;background:#4f46e5;color:#fff;font-weight:700;border:none;cursor:pointer">Enable Free Global Relay</button>
-            </div>
-          </section>`;
-        }
-        return `<section style="background:#000;color:#f8fafc;border-radius:22px;overflow:hidden;border:1px solid ${t.border};display:flex;flex-direction:column;min-height:360px;">
-          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:9px 14px;background:rgba(18,16,44,.95);border-bottom:1px solid rgba(99,102,241,.4);font-size:12px;">
-            <div style="display:flex;align-items:center;gap:8px;"><span style="width:8px;height:8px;border-radius:50%;background:#2dd4bf;"></span><strong>UniversalCast · Live Display</strong><span style="color:#5eead4">${state.net==='relay'?'LIVE (Any Network)':'LIVE (Wi-Fi Fixed!)'}</span></div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <a href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" style="padding:5px 10px;border-radius:999px;background:linear-gradient(135deg,#4f46e5,#0d9488);color:#fff;font-weight:700;text-decoration:none">Download PC (.exe)</a>
-              <a href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" style="padding:5px 10px;border-radius:999px;background:rgba(13,148,136,.3);border:1px solid #2dd4bf;color:#99f6e4;font-weight:700;text-decoration:none">Download Android (.apk)</a>
-            </div>
-          </div>
-          <div style="flex:1;background:linear-gradient(135deg,#1e1b4b,#0f172a,#0f766e);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;text-align:center;">
-            <div style="font-size:12px;font-family:monospace;color:#99f6e4;background:rgba(0,0,0,.45);padding:4px 10px;border-radius:999px">${watchUrl()}</div>
-            <div style="font-size:22px;font-weight:800;">Nothing A069 Screen · LIVE</div>
-            <div style="font-size:12px;color:#e2e8f0">Zero app installed · Full Screen · Graceful TCP FIN (No ERR_CONNECTION_ABORTED!)</div>
-          </div>
-          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 14px;background:rgba(10,12,28,.96);border-top:1px solid rgba(99,102,241,.3);font-size:12px;color:#cbd5e1;">
-            <span>© 2026 <strong style="color:#fff">Pankaj (pankaj26-cmd)</strong> · UniversalCast · MIT</span>
-            <span style="color:#5eead4">GitHub · All Releases</span>
-          </div>
-        </section>`;
+    function log(msg) { document.getElementById('connLog').textContent = msg; }
+    function pair(method) {
+      const net = document.getElementById('netMode').value;
+      const code = (document.getElementById('senderCodeInput').value || 'K7M4-P9Q2').toUpperCase();
+      connected = true;
+      document.getElementById('senderState').textContent = 'LIVE Casting';
+      document.getElementById('rxState').textContent = 'LIVE Receiving';
+      if (net === 'lan') log(`✅ Connected via Direct LAN (${method.toUpperCase()}) in 160 ms · AES-256-GCM active!`);
+      else log(`✅ LAN blocked (${net}) → Auto-routed through Global E2EE Relay Bridge (code=${code.replace('-','')}) · LIVE!`);
+      setQuality(qMode);
+    }
+    function stopSession() {
+      connected = false;
+      document.getElementById('senderState').textContent = 'Idle';
+      document.getElementById('rxState').textContent = 'Listening + Relay Ready';
+      document.getElementById('rxStats').textContent = '1. Live Viewport · Waiting for stream';
+      log('Session stopped. Both devices remain ready for the next connection.');
+    }
+    function setQuality(m) {
+      qMode = m;
+      const map = { fast: 'Fast 854p · 20 FPS · 28 KB', hd: 'HD 1280p · 18 FPS · 58 KB', ultra: 'Ultra 1600p · 14 FPS · 108 KB' };
+      document.getElementById('rxStats').textContent = connected ? `1. LIVE · ${map[m]}` : '1. Live Viewport · Waiting for stream';
+    }
+    function mediaAction(a) {
+      if (a === 'play_pause') playing = !playing;
+      if (a === 'vol_up') vol = Math.min(100, vol + 10);
+      if (a === 'vol_down') vol = Math.max(0, vol - 10);
+      document.getElementById('mediaState').textContent = `Media: ${playing ? 'Playing' : 'Paused'} · Vol ${vol}%`;
+      log(`Receiver sent remote control: ${a}`);
+    }
+    function toggleFiles() { document.getElementById('filesCard').classList.toggle('hidden'); }
+    function fileAct(msg) { log('📁 ' + msg); }
+    function copyGuestLink() { log('📋 Copied guest browser link: https://relay-production-3e213119.up.railway.app/watch?room=K7M4P9Q2'); }
+    function toggleMic(side) {
+      if (side === 'sender') { senderMic = !senderMic; document.getElementById('senderMicBtn').textContent = senderMic ? '🎤 Live Mic ON' : '🔇 Live Mic Off'; }
+      else { rxMic = !rxMic; document.getElementById('rxMicBtn').textContent = rxMic ? '🎤 Live Mic ON' : '🔇 Live Mic Off'; }
+      log(`${side === 'sender' ? 'Sender' : 'Receiver'} live mic ${(side === 'sender' ? senderMic : rxMic) ? 'UNMUTED' : 'muted'}.`);
+    }
+    function toggleVoiceNote(side) {
+      const btn = document.getElementById(side === 'sender' ? 'senderVnBtn' : 'rxVnBtn');
+      const rec = side === 'sender' ? (senderRec = !senderRec) : (rxRec = !rxRec);
+      if (rec) { btn.textContent = '⏹ Stop & Send'; log(`Recording voice note on ${side}...`); }
+      else {
+        btn.textContent = '🎙 Voice Note';
+        const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        messages.push({ who: side, text: '', time: now, voiceDur: 2 });
+        renderChats();
+        log(`🎙 Sent 2s voice note from ${side} to both devices!`);
       }
-      if (state.tab === "share") {
-        return `<section style="background:${t.bg};color:${t.text};border-radius:22px;padding:18px;border:1px solid ${t.border};display:flex;flex-direction:column;gap:12px;min-height:360px;">
-          <strong style="font-size:18px;">Share UniversalCast (PC EXE &amp; Mobile APK)</strong>
-          <p style="font-size:12px;color:${t.muted};">Forward directly over WhatsApp, Telegram, SMS, Email, or offline Quick Share / Bluetooth.</p>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;font-size:12px;">
-            <button onclick="toast('Shared BOTH PC .exe + Android .apk download links!')" style="padding:14px;border-radius:14px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer;text-align:left">Share Both Links<div style="font-weight:400;opacity:.9;margin-top:3px">PC EXE + Android APK</div></button>
-            <button onclick="toast('Shared Android .apk download link!')" style="padding:14px;border-radius:14px;background:${t.card};color:${t.text};border:1px solid ${t.border};font-weight:700;cursor:pointer;text-align:left">APK Link Only<div style="font-weight:400;color:${t.muted};margin-top:3px">Direct GitHub download</div></button>
-            <button onclick="toast('Shared Windows .exe download link!')" style="padding:14px;border-radius:14px;background:${t.card};color:${t.text};border:1px solid ${t.border};font-weight:700;cursor:pointer;text-align:left">EXE Link Only<div style="font-weight:400;color:${t.muted};margin-top:3px">Windows 10/11 portable</div></button>
-            <button onclick="toast('Sending installed UniversalCast-v1.0.0.apk offline via FileProvider!')" style="padding:14px;border-radius:14px;background:${t.card};color:${t.hl};border:1px solid ${t.hl};font-weight:700;cursor:pointer;text-align:left">Send APK File (Offline)<div style="font-weight:400;color:${t.muted};margin-top:3px">No internet required</div></button>
-          </div>
-          <div style="margin-top:auto;font-size:12px;color:${t.muted};border-top:1px solid ${t.border};padding-top:10px;">© 2026 Pankaj (pankaj26-cmd) · MIT License · ₹0 Cloud</div>
-        </section>`;
+    }
+    function sendText(e, side) {
+      e.preventDefault();
+      const inp = document.getElementById(side === 'sender' ? 'senderChatInput' : 'rxChatInput');
+      const txt = inp.value.trim();
+      if (!txt) return;
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      messages.push({ who: side, text: txt, time: now });
+      inp.value = '';
+      renderChats();
+    }
+    function renderChats() {
+      ['sender', 'receiver'].forEach(viewer => {
+        const el = document.getElementById(viewer === 'sender' ? 'senderChatFeed' : 'rxChatFeed');
+        el.innerHTML = '';
+        messages.slice(-8).forEach(m => {
+          const mine = m.who === viewer;
+          const div = document.createElement('div');
+          div.className = 'rounded-lg px-2.5 py-1.5 ' + (mine ? 'bg-indigo-500/30 border border-indigo-400/40 ml-6' : 'uc-panel mr-6');
+          const hdr = document.createElement('div');
+          hdr.className = 'text-[11px] uc-muted font-semibold';
+          hdr.textContent = `${mine ? 'You' : (m.who === 'sender' ? 'Phone A' : 'Phone B / PC')} · ${m.time}`;
+          div.appendChild(hdr);
+          if (m.voiceDur) {
+            const b = document.createElement('button');
+            b.className = 'mt-0.5 px-2 py-0.5 rounded bg-teal-500/30 border border-teal-400/50 text-teal-200 font-semibold';
+            b.textContent = `▶ Play Voice Note (${m.voiceDur}s)`;
+            b.onclick = () => log(`🔊 Playing ${m.voiceDur}s voice note from ${m.who}...`);
+            div.appendChild(b);
+          } else {
+            const p = document.createElement('div');
+            p.textContent = m.text;
+            div.appendChild(p);
+          }
+          el.appendChild(div);
+        });
+        el.scrollTop = el.scrollHeight;
+      });
+    }
+    function openTour() { tourIdx = 0; renderTour(); document.getElementById('tourModal').classList.remove('hidden'); }
+    function closeTour() { document.getElementById('tourModal').classList.add('hidden'); }
+    function stepTour(d) { if (tourIdx + d >= tourSteps.length) { closeTour(); return; } tourIdx = Math.max(0, tourIdx + d); renderTour(); }
+    function renderTour() {
+      document.getElementById('tourProg').textContent = `Step ${tourIdx + 1} of ${tourSteps.length}`;
+      document.getElementById('tourTitle').textContent = tourSteps[tourIdx][0];
+      document.getElementById('tourBody').textContent = tourSteps[tourIdx][1];
+      document.getElementById('tourBack').style.visibility = tourIdx === 0 ? 'hidden' : 'visible';
+      document.getElementById('tourNext').textContent = tourIdx === tourSteps.length - 1 ? 'Done' : 'Next';
+    }
+
+    const sCtx = document.getElementById('senderCanvas').getContext('2d');
+    const rCtx = document.getElementById('rxCanvas').getContext('2d');
+    function draw(ctx, label, active, mic) {
+      const g = ctx.createLinearGradient(0, 0, 560, 170);
+      g.addColorStop(0, '#0f172a'); g.addColorStop(1, active ? '#0f766e' : '#1e1b4b');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 560, 170);
+      ctx.strokeStyle = active ? 'rgba(94,234,212,0.75)' : 'rgba(148,163,184,0.3)';
+      ctx.lineWidth = 2; ctx.beginPath();
+      for (let x = 0; x <= 560; x += 8) {
+        const amp = mic ? 32 : (active ? 14 : 4);
+        const y = 105 + Math.sin(x * 0.02 + tick * (playing ? 2.5 : 0)) * amp;
+        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
-      if (state.tab === "live") {
-        return `<section style="background:${t.bg};color:${t.text};border-radius:22px;padding:16px;border:1px solid ${t.border};display:flex;flex-direction:column;gap:10px;min-height:360px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
-            <strong>Windows Receiver · ${t.name}</strong>
-            <span style="color:${t.hl};font-family:monospace">Vol ${state.muted?0:state.volume}% · Audio ON</span>
-          </div>
-          <div style="flex:1;min-height:220px;border-radius:16px;background:linear-gradient(135deg,#1e1b4b,#0f172a,#0f766e);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#fff;">
-            <div style="font-size:20px;font-weight:800">Nothing A069 · 1080×2400 Native 1:1</div>
-            <div style="width:180px;height:6px;border-radius:999px;background:rgba(255,255,255,.2);overflow:hidden"><div style="width:${state.muted?0:state.volume}%;height:100%;background:#2dd4bf"></div></div>
-            <div style="display:flex;gap:6px;margin-top:6px;font-size:12px;">
-              <button onclick="state.playing=!state.playing;render()" style="padding:5px 10px;border-radius:999px;background:#2dd4bf;color:#052e16;font-weight:700;border:none;cursor:pointer">${state.playing?'⏸ Pause':'▶ Play'}</button>
-              <button onclick="state.volume=Math.max(0,state.volume-10);render()" style="padding:5px 10px;border-radius:999px;background:rgba(255,255,255,.16);color:#fff;border:none;cursor:pointer">🔉-</button>
-              <button onclick="state.muted=false;state.volume=Math.min(100,state.volume+10);render()" style="padding:5px 10px;border-radius:999px;background:rgba(255,255,255,.16);color:#fff;border:none;cursor:pointer">🔊+</button>
-              <button onclick="state.muted=!state.muted;render()" style="padding:5px 10px;border-radius:999px;background:${state.muted?'#dc2626':'rgba(255,255,255,.16)'};color:#fff;border:none;cursor:pointer">🔇</button>
-              <button onclick="openFiles()" style="padding:5px 11px;border-radius:999px;background:#0d9488;color:#fff;font-weight:700;border:none;cursor:pointer">📁 Files</button>
-            </div>
-          </div>
-        </section>`;
-      }
-      return `<section style="background:${t.bg};color:${t.text};border-radius:22px;padding:18px;border:1px solid ${t.border};display:flex;flex-direction:column;gap:10px;min-height:360px;font-size:12px;">
-        <strong style="font-size:17px;">Android All Files Access &amp; Relay Settings</strong>
-        <div style="background:${t.card};border:1px solid ${t.border};border-radius:14px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-          <div>
-            <div style="font-weight:700;">MANAGE_EXTERNAL_STORAGE (All Files Access)</div>
-            <div style="color:${state.allFilesGranted?'#16a34a':'#f59e0b'}">${state.allFilesGranted?'✓ Granted — Download/Movies/Documents all visible!':'⚠ Not granted — Android hides folder files (0 items)'}</div>
-          </div>
-          <button onclick="state.allFilesGranted=!state.allFilesGranted;render()" style="padding:6px 12px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">${state.allFilesGranted?'Revoke Demo':'Grant'}</button>
-        </div>
-        <div style="background:${t.card};border:1px solid ${t.border};border-radius:14px;padding:12px;">
-          <div style="font-weight:700;margin-bottom:4px;">Public Share / Relay URL (for Any Network)</div>
-          <div style="font-family:monospace;color:${t.hl};background:${t.panel};padding:8px;border-radius:8px;">${state.net==='relay'?'https://your-relay.up.railway.app':'(blank — same Wi-Fi mode)'}</div>
-        </div>
-        <button onclick="openFiles()" style="align-self:flex-start;padding:8px 16px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">Open Sender Files Browser</button>
-      </section>`;
+      ctx.stroke();
+      ctx.fillStyle = '#f8fafc'; ctx.font = 'bold 16px system-ui'; ctx.fillText(label, 20, 38);
+      ctx.fillStyle = '#5eead4'; ctx.font = '12px ui-monospace, monospace';
+      ctx.fillText(active ? `E2EE LIVE (${qMode.toUpperCase()}) · ${mic ? 'MIC STREAMING' : 'MIC READY'}` : 'Waiting — click Connect on Sender', 20, 62);
     }
-
-    function renderPhone() {
-      const t = THEMES[state.theme];
-      return `<aside style="background:${t.bg};color:${t.text};border-radius:30px;padding:15px;border:1px solid ${t.border};max-width:360px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:10px;min-height:360px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
-          <div style="display:flex;align-items:center;gap:7px;"><div style="width:24px;height:24px;border-radius:7px;overflow:hidden">${castPulseSvg(24,"ph")}</div><strong>Nothing A069</strong></div>
-          <span style="font-family:monospace;color:${state.net==='cell'?'#f59e0b':t.hl}">${state.net==='relay'?'● Relay':state.net==='wifi'?'● Wi-Fi':'● 4G+'}</span>
-        </div>
-        <div style="background:${t.card};border:1px solid ${t.border};border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:7px;font-size:12px;">
-          <strong>Cast to Any Display Browser</strong>
-          <div style="font-family:monospace;font-size:12px;color:${t.hl};word-break:break-all;background:${t.panel};padding:7px;border-radius:8px;">${watchUrl()}</div>
-          ${state.net==='cell'?`<div style="color:#f59e0b;font-size:12px;">⚠ On Mobile Data (4G/5G carrier IP). Turn ON Wi-Fi/Hotspot or set Relay URL in Settings!</div>`:''}
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button onclick="toast('Copied: ' + watchUrl())" style="padding:6px 10px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">Copy Link</button>
-            <button onclick="toast('Opened http://127.0.0.1:48210/watch (OK!)')" style="padding:6px 10px;border-radius:999px;border:1px solid ${t.border};background:transparent;color:${t.text};cursor:pointer">Test Local</button>
-          </div>
-        </div>
-        <div style="background:${t.card};border:1px solid ${t.border};border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:7px;font-size:12px;margin-top:auto;">
-          <strong>Share App (PC EXE &amp; APK)</strong>
-          <div style="display:flex;gap:5px;flex-wrap:wrap;">
-            <button onclick="toast('Shared BOTH links!')" style="padding:5px 9px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">Both</button>
-            <button onclick="toast('Shared APK link!')" style="padding:5px 9px;border-radius:999px;border:1px solid ${t.border};background:transparent;color:${t.text};cursor:pointer">APK</button>
-            <button onclick="toast('Shared EXE link!')" style="padding:5px 9px;border-radius:999px;border:1px solid ${t.border};background:transparent;color:${t.text};cursor:pointer">EXE</button>
-            <button onclick="toast('Sending installed APK offline!')" style="padding:5px 9px;border-radius:999px;border:1px solid ${t.hl};background:transparent;color:${t.hl};cursor:pointer">Send File</button>
-          </div>
-        </div>
-      </aside>`;
+    function loop() {
+      tick += 0.04;
+      draw(sCtx, 'Phone A Screen (Capture)', true, senderMic || rxMic);
+      draw(rCtx, connected ? 'Mirrored Screen (Zero-Flicker)' : 'Waiting for Sender...', connected, senderMic || rxMic);
+      requestAnimationFrame(loop);
     }
-
-    function renderFiles() {
-      const ov = document.getElementById("filesModal");
-      if (ov.classList.contains("hidden")) return;
-      const t = THEMES[state.theme];
-      const card = document.getElementById("filesCard");
-      card.style.background = t.card; card.style.borderColor = t.hl; card.style.color = t.text;
-      if (!state.allFilesGranted) {
-        card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>Sender Device Files</strong><button onclick="closeFiles()" style="padding:4px 10px;border-radius:999px;background:#dc2626;color:#fff;border:none;cursor:pointer;font-size:12px">Close</button></div>
-          <div style="font-size:12px;color:#f59e0b;padding:8px 0">Android hid files in this folder (0 visible). Open UniversalCast Settings on phone and tap <strong>Grant</strong> (All Files Access).</div>
-          <button onclick="state.allFilesGranted=true;renderFiles()" style="padding:7px 14px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer;font-size:12px">Simulate Grant Access</button>`;
-        return;
-      }
-      card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>📁 /Download/Campus.Diaries (3 items)</strong><button onclick="closeFiles()" style="padding:4px 10px;border-radius:999px;background:#dc2626;color:#fff;border:none;cursor:pointer;font-size:12px">Close</button></div>
-        ${state.dlName?`<div style="font-size:12px;color:${t.hl};font-family:monospace">Downloading ${state.dlName}... ${state.dlPct}% → Downloads/UniversalCast/</div>`:''}
-        <div style="display:flex;flex-direction:column;gap:6px;">
-          ${state.files.map(f=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:10px;background:${t.panel};border:1px solid ${t.border};font-size:12px;">
-            <div><strong>📄 ${f.name}</strong><div style="color:${t.muted}">${f.size}</div></div>
-            <div style="display:flex;gap:6px;">
-              <button onclick="startDl('${f.name}')" style="padding:5px 10px;border-radius:999px;border:1px solid ${t.border};background:transparent;color:${t.text};cursor:pointer">Save</button>
-              <button onclick="toast('Playing ${f.name} on sender!')" style="padding:5px 11px;border-radius:999px;background:${t.accent};color:#fff;font-weight:700;border:none;cursor:pointer">Play</button>
-            </div>
-          </div>`).join("")}
-        </div>`;
-    }
-
-    let dlT = null;
-    window.startDl = (n) => {
-      clearInterval(dlT); state.dlName = n; state.dlPct = 0; renderFiles();
-      dlT = setInterval(()=>{ state.dlPct = Math.min(100, state.dlPct+20); renderFiles(); if(state.dlPct>=100){ clearInterval(dlT); toast('Saved to Downloads/UniversalCast/'+n); } }, 180);
-    };
-    window.openFiles = () => { document.getElementById("filesModal").classList.remove("hidden"); document.getElementById("filesModal").classList.add("flex"); renderFiles(); };
-    window.closeFiles = () => { document.getElementById("filesModal").classList.add("hidden"); document.getElementById("filesModal").classList.remove("flex"); };
-    window.setNet = (n) => { state.net = n; render(); };
-
-    function render() {
-      document.querySelectorAll(".tab-btn").forEach(b=>{ const a=b.dataset.tab===state.tab; b.style.background=a?"var(--primary)":"transparent"; b.style.color=a?"var(--primary-foreground)":"var(--foreground)"; b.style.borderColor=a?"var(--primary)":"var(--border)"; });
-      document.querySelectorAll(".theme-btn").forEach(b=>{ const a=b.dataset.theme===state.theme; b.style.background=a?"var(--content)":"transparent"; b.style.borderColor=a?"var(--primary)":"var(--border)"; });
-      document.querySelectorAll(".net-btn").forEach(b=>{ const a=b.dataset.net===state.net; b.style.background=a?"var(--primary)":"transparent"; b.style.color=a?"var(--primary-foreground)":"var(--foreground)"; b.style.borderColor=a?"var(--primary)":"var(--border)"; });
-      document.getElementById("stage").innerHTML = renderDesktop() + renderPhone();
-      renderFiles();
-    }
-
-    function playSplash() {
-      const s = document.getElementById("splash"); s.style.display="flex"; s.style.opacity="1";
-      setTimeout(()=>{ s.style.opacity="0"; setTimeout(()=>s.style.display="none",420); }, 1800);
-    }
-
-    document.getElementById("hdrLogo").innerHTML = castPulseSvg(40,"h");
-    document.getElementById("splLogo").innerHTML = castPulseSvg(96,"s");
-    document.querySelectorAll(".tab-btn").forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;render();});
-    document.querySelectorAll(".theme-btn").forEach(b=>b.onclick=()=>{state.theme=b.dataset.theme;render();});
-    document.querySelectorAll(".net-btn").forEach(b=>b.onclick=()=>{state.net=b.dataset.net;render();});
-    document.getElementById("btnReplaySplash").onclick = playSplash;
-    document.getElementById("btnOpenFiles").onclick = openFiles;
-    document.getElementById("btnSkipSplash").onclick = ()=>{ document.getElementById("splash").style.display="none"; };
-    render();
-    playSplash();
+    renderChats();
+    loop();
   </script>
 </body>
 </html>

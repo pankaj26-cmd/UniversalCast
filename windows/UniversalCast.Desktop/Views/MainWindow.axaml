@@ -211,9 +211,41 @@
                                     </Border>
 
                             <Border Classes="card">
-                                <StackPanel Spacing="4">
+                                <StackPanel Spacing="6">
                                     <TextBlock Text="{Binding ActiveSessionLabel}" FontWeight="SemiBold" Foreground="{Binding ThemeHighlight}" />
                                     <TextBlock Text="{Binding ActiveStatsText}" FontSize="12" Foreground="{Binding ThemeMuted}" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Always-visible Sender Chat, Voice Notes & Live Mic -->
+                            <Border Classes="card">
+                                <StackPanel Spacing="8">
+                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                        <TextBlock Text="💬 Chat, Voice Notes &amp; Live Mic (Sender)" FontWeight="SemiBold" Foreground="{Binding ThemeText}" VerticalAlignment="Center" />
+                                        <Button Grid.Column="1" Content="{Binding TalkMicButtonText}" Command="{Binding ToggleTalkMicCommand}" Padding="10,5" />
+                                        <Button Grid.Column="2" Classes="primary" Content="{Binding VoiceNoteButtonText}" Command="{Binding ToggleVoiceNoteCommand}" Padding="10,5" />
+                                    </Grid>
+                                    <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl ItemsSource="{Binding ChatMessages}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="models:ChatEntry">
+                                                    <Border Background="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemePanel}" CornerRadius="8" Padding="8,6" Margin="0,2">
+                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                            <StackPanel Grid.Column="0">
+                                                                <TextBlock Text="{Binding HeaderLabel}" FontSize="10" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" />
+                                                                <TextBlock Text="{Binding DisplayText}" FontSize="12" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeText}" TextWrapping="Wrap" />
+                                                            </StackPanel>
+                                                            <Button Grid.Column="1" Content="▶ Play" IsVisible="{Binding IsVoiceNote}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).PlayVoiceNoteCommand}" CommandParameter="{Binding}" Padding="8,3" />
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                        <TextBox Grid.Column="0" Text="{Binding ChatDraftText}" Watermark="Type a message to the receiver..." />
+                                        <Button Grid.Column="1" Classes="primary" Content="Send" Command="{Binding SendChatCommand}" Padding="14,6" />
+                                    </Grid>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -286,6 +318,38 @@
                                             </StackPanel>
                                             <TextBlock Text="{Binding ActiveSessionLabel}" Foreground="#16A34A" />
                                             <TextBlock Text="{Binding ActiveStatsText}" FontSize="12" Foreground="{Binding ThemeMuted}" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Always-visible Receiver Chat, Voice Notes & Live Mic -->
+                                    <Border Classes="card">
+                                        <StackPanel Spacing="8">
+                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                                <TextBlock Text="💬 Chat, Voice Notes &amp; Live Mic (Receiver)" FontWeight="SemiBold" Foreground="{Binding ThemeText}" VerticalAlignment="Center" />
+                                                <Button Grid.Column="1" Content="{Binding TalkMicButtonText}" Command="{Binding ToggleTalkMicCommand}" Padding="10,5" />
+                                                <Button Grid.Column="2" Classes="primary" Content="{Binding VoiceNoteButtonText}" Command="{Binding ToggleVoiceNoteCommand}" Padding="10,5" />
+                                            </Grid>
+                                            <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
+                                                <ItemsControl ItemsSource="{Binding ChatMessages}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="models:ChatEntry">
+                                                            <Border Background="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemePanel}" CornerRadius="8" Padding="8,6" Margin="0,2">
+                                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                                    <StackPanel Grid.Column="0">
+                                                                        <TextBlock Text="{Binding HeaderLabel}" FontSize="10" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" />
+                                                                        <TextBlock Text="{Binding DisplayText}" FontSize="12" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeText}" TextWrapping="Wrap" />
+                                                                    </StackPanel>
+                                                                    <Button Grid.Column="1" Content="▶ Play" IsVisible="{Binding IsVoiceNote}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).PlayVoiceNoteCommand}" CommandParameter="{Binding}" Padding="8,3" />
+                                                                </Grid>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <TextBox Grid.Column="0" Text="{Binding ChatDraftText}" Watermark="Type a message to the sender..." />
+                                                <Button Grid.Column="1" Classes="primary" Content="Send" Command="{Binding SendChatCommand}" Padding="14,6" />
+                                            </Grid>
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>

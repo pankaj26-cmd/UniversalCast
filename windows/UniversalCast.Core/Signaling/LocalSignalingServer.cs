@@ -579,14 +579,17 @@ public sealed class LocalSignalingServer : IAsyncDisposable
 
             case SignalingTypes.ChatMessage:
                 if (!peer.IsAuthenticated || !peer.IsApprovedForSession) break;
-                var chatText = TryGetString(msg.Payload, "text");
-                if (!string.IsNullOrWhiteSpace(chatText))
+                var chatText = TryGetString(msg.Payload, "text") ?? "";
+                var chatAudio = TryGetString(msg.Payload, "audioBase64") ?? "";
+                if (!string.IsNullOrWhiteSpace(chatText) || !string.IsNullOrWhiteSpace(chatAudio))
                 {
                     var chatSender = TryGetString(msg.Payload, "sender") ?? (peer.PeerDisplayName ?? "Peer");
                     var chatRole = TryGetString(msg.Payload, "role") ?? "sender";
                     var chatTs = msg.Payload.TryGetProperty("ts", out var tsEl) && tsEl.TryGetInt64(out var tsVal)
                         ? tsVal : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    ChatMessageReceived?.Invoke(peer, new ChatEntry(chatSender, chatRole, chatText, chatTs, false));
+                    var dur = msg.Payload.TryGetProperty("durationSec", out var dEl) && dEl.TryGetInt32(out var dv) ? dv : 0;
+                    var sr = msg.Payload.TryGetProperty("sampleRate", out var sEl) && sEl.TryGetInt32(out var sv) ? sv : 16000;
+                    ChatMessageReceived?.Invoke(peer, new ChatEntry(chatSender, chatRole, chatText, chatTs, false, chatAudio, dur, sr));
                 }
                 break;
 
@@ -852,12 +855,15 @@ public sealed class LocalSignalingServer : IAsyncDisposable
         }
     }
 
-    public Task SendChatMessageAsync(SignalingPeerContext peer, string sender, string text, string role = "receiver", CancellationToken cancellationToken = default)
+    public Task SendChatMessageAsync(SignalingPeerContext peer, string sender, string text, string role = "receiver", CancellationToken cancellationToken = default, string audioBase64 = "", int durationSec = 0, int sampleRate = 16000)
         => SendAsync(peer, SignalingTypes.ChatMessage, new
         {
             sender,
             role,
             text = text.Trim().Length > 500 ? text.Trim()[..500] : text.Trim(),
+            audioBase64,
+            durationSec,
+            sampleRate,
             ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         }, cancellationToken);
 

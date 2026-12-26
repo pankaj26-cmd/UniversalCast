@@ -216,12 +216,15 @@ public sealed class LocalSignalingClient : IAsyncDisposable
         }
     }
 
-    public Task SendChatMessageAsync(string sender, string text, string role = "sender", CancellationToken cancellationToken = default)
+    public Task SendChatMessageAsync(string sender, string text, string role = "sender", CancellationToken cancellationToken = default, string audioBase64 = "", int durationSec = 0, int sampleRate = 16000)
         => SendAsync(SignalingTypes.ChatMessage, new
         {
             sender,
             role,
             text = text.Trim().Length > 500 ? text.Trim()[..500] : text.Trim(),
+            audioBase64,
+            durationSec,
+            sampleRate,
             ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         }, cancellationToken);
 
@@ -361,6 +364,18 @@ public sealed class LocalSignalingClient : IAsyncDisposable
                 _helloTcs?.TrySetResult(new PeerHelloInfo(deviceId, name, plat, spki, fp));
                 break;
 
+            case "bridge_ready":
+                _ = SendAsync(SignalingTypes.Hello, new
+                {
+                    deviceId = _identity.DeviceId,
+                    name = _displayName,
+                    platform = "windows",
+                    publicKeySpki = _identity.PublicKeySpkiBase64,
+                    fingerprint = _identity.FingerprintHex,
+                    protocolVersion = 1
+                });
+                break;
+
             case SignalingTypes.PairChallenge:
                 var ch = TryGetString(msg.Payload, "challenge");
                 var ecdhPub = TryGetString(msg.Payload, "ecdhPub");
@@ -458,14 +473,17 @@ public sealed class LocalSignalingClient : IAsyncDisposable
                 break;
 
             case SignalingTypes.ChatMessage:
-                var chatText = TryGetString(msg.Payload, "text");
-                if (!string.IsNullOrWhiteSpace(chatText))
+                var chatText = TryGetString(msg.Payload, "text") ?? "";
+                var chatAudio = TryGetString(msg.Payload, "audioBase64") ?? "";
+                if (!string.IsNullOrWhiteSpace(chatText) || !string.IsNullOrWhiteSpace(chatAudio))
                 {
                     var chatSender = TryGetString(msg.Payload, "sender") ?? (RemotePeer?.DisplayName ?? "Peer");
                     var chatRole = TryGetString(msg.Payload, "role") ?? "receiver";
                     var chatTs = msg.Payload.TryGetProperty("ts", out var tsEl) && tsEl.TryGetInt64(out var tsVal)
                         ? tsVal : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    ChatMessageReceived?.Invoke(new ChatEntry(chatSender, chatRole, chatText, chatTs, false));
+                    var dur = msg.Payload.TryGetProperty("durationSec", out var dEl) && dEl.TryGetInt32(out var dv) ? dv : 0;
+                    var sr = msg.Payload.TryGetProperty("sampleRate", out var sEl) && sEl.TryGetInt32(out var sv) ? sv : 16000;
+                    ChatMessageReceived?.Invoke(new ChatEntry(chatSender, chatRole, chatText, chatTs, false, chatAudio, dur, sr));
                 }
                 break;
 

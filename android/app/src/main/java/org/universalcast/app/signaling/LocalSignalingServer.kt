@@ -65,7 +65,8 @@ class LocalSignalingServer(
     private val browserWatchHtmlProvider: () -> String = { "<html><body>UniversalCast Live Viewer</body></html>" },
     private val watchTokenProvider: () -> String = { "" },
     private val autoAcceptTrustedProvider: () -> Boolean = { false },
-    private val onChatMessageReceived: (sender: String, role: String, text: String, ts: Long) -> Unit = { _, _, _, _ -> }
+    private val onChatMessageReceived: (sender: String, role: String, text: String, ts: Long) -> Unit = { _, _, _, _ -> },
+    private val onVoiceNoteReceived: (sender: String, audioB64: String, durationSec: Int, sampleRate: Int) -> Unit = { _, _, _, _ -> }
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
@@ -123,11 +124,14 @@ class LocalSignalingServer(
         return true
     }
 
-    fun sendChatMessage(sender: String, text: String, role: String = "receiver"): Boolean =
+    fun sendChatMessage(sender: String, text: String, role: String = "receiver", audioBase64: String = "", durationSec: Int = 0, sampleRate: Int = 16000): Boolean =
         sendToActivePeer("chat_message", JSONObject()
             .put("sender", sender)
             .put("role", role)
             .put("text", text.trim().take(500))
+            .put("audioBase64", audioBase64)
+            .put("durationSec", durationSec)
+            .put("sampleRate", sampleRate)
             .put("ts", System.currentTimeMillis()))
 
     fun start(preferredPort: Int = 48210): Int {
@@ -581,7 +585,15 @@ class LocalSignalingServer(
                             "chat_message" -> {
                                 if (authenticated && approved) {
                                     val txt = payload.optString("text", "")
-                                    if (txt.isNotBlank()) {
+                                    val audioB64 = payload.optString("audioBase64", "")
+                                    if (audioB64.isNotBlank()) {
+                                        onVoiceNoteReceived(
+                                            payload.optString("sender", peerName),
+                                            audioB64,
+                                            payload.optInt("durationSec", 1),
+                                            payload.optInt("sampleRate", 16000)
+                                        )
+                                    } else if (txt.isNotBlank()) {
                                         onChatMessageReceived(
                                             payload.optString("sender", peerName),
                                             payload.optString("role", "sender"),
