@@ -25,7 +25,7 @@
     header {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 8px; padding: 10px 14px; background: var(--card); border-bottom: 1px solid var(--border);
-      width: 100%; max-width: 100%; overflow: hidden;
+      width: 100%; max-width: 100vw;
     }
     .brand { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-weight: 800; font-size: 14.5px; min-width: 0; }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex-shrink: 0; transition: background 0.2s; }
@@ -66,11 +66,49 @@
     button.primary, a.btn.primary { background: linear-gradient(135deg, #4f46e5, #0d9488); border: none; color: #fff; }
     button.danger { background: #dc2626; border: none; color: #fff; }
     .stage {
-      width: 100%; min-height: 280px; max-height: 76vh; background: #000;
-      border-radius: 12px; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative;
+      width: 100%; height: clamp(300px, 64vh, 720px); background: #000;
+      border-radius: 12px; display: flex; align-items: center; justify-content: center;
+      overflow: hidden; position: relative;
     }
-    video, canvas { width: 100%; height: auto; max-height: 76vh; object-fit: contain; display: block; }
+    .stage:fullscreen, .stage:-webkit-full-screen {
+      width: 100vw; height: 100vh; max-height: none; border-radius: 0;
+    }
+    .stage video, .stage canvas {
+      width: 100%; height: 100%; object-fit: contain; object-position: center center;
+      display: block; background: #000; image-rendering: auto;
+    }
+    .stage.fill-mode video, .stage.fill-mode canvas {
+      object-fit: cover;
+    }
     #liveCanvas { display: none; }
+    .seg-group {
+      display: inline-flex; border: 1px solid var(--border); border-radius: 10px;
+      overflow: hidden; background: var(--panel);
+    }
+    .seg-btn {
+      border: none; border-radius: 0; padding: 7px 11px; font-size: 12px; font-weight: 600;
+      background: transparent; color: var(--muted); cursor: pointer; white-space: nowrap;
+    }
+    .seg-btn + .seg-btn { border-left: 1px solid var(--border); }
+    .seg-btn.active {
+      background: linear-gradient(135deg, #4f46e5, #0d9488); color: #fff;
+    }
+    .fs-bar {
+      position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+      display: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px;
+      padding: 8px 12px; border-radius: 14px;
+      background: rgba(15, 16, 36, 0.78); border: 1px solid rgba(99, 102, 241, 0.55);
+      backdrop-filter: blur(8px); z-index: 6; max-width: calc(100vw - 24px);
+      transition: opacity 0.25s ease;
+    }
+    .stage:fullscreen .fs-bar, .stage:-webkit-full-screen .fs-bar { display: flex; }
+    .fs-bar.idle { opacity: 0.12; }
+    .fs-bar:hover, .fs-bar:focus-within { opacity: 1 !important; }
+    .fs-bar button { padding: 6px 10px; font-size: 12px; }
+    @media (max-width: 640px) {
+      .stage { height: clamp(260px, 56vh, 520px); }
+      .seg-btn { padding: 6px 9px; font-size: 11.5px; }
+    }
     .stage-hint { position: absolute; color: #94a3b8; font-size: 13px; text-align: center; padding: 16px; pointer-events: none; z-index: 2; }
     .conn-overlay {
       position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
@@ -166,6 +204,10 @@
           <button onclick="copyShareLink()">📋 Copy Share Link</button>
           <button id="btnMic" onclick="toggleMic()">🔇 Mic Off</button>
           <button id="btnMute" onclick="toggleSpeaker()">🔊 Speaker ON</button>
+          <div class="seg-group" role="group" aria-label="Display mode">
+            <button id="btnFit" type="button" class="seg-btn active" onclick="setDisplayMode('fit')" title="Show complete sender screen preserving aspect ratio">▭ Fit to Screen</button>
+            <button id="btnFill" type="button" class="seg-btn" onclick="setDisplayMode('fill')" title="Fill entire player area (may crop edges, zero distortion)">⛶ Fill Screen</button>
+          </div>
           <button onclick="toggleFull()">⛶ Fullscreen</button>
           <button id="btnRetryTop" onclick="retryConnection()" style="display:none;border-color:var(--warn);color:var(--warn);">↻ Retry</button>
           <button class="danger" onclick="hangup()">Stop</button>
@@ -185,6 +227,14 @@
           </div>
           <video id="video" autoplay playsinline muted></video>
           <canvas id="liveCanvas"></canvas>
+          <div class="fs-bar" id="fsBar">
+            <div class="seg-group" role="group" aria-label="Fullscreen display mode">
+              <button id="fsBtnFit" type="button" class="seg-btn active" onclick="setDisplayMode('fit')">▭ Fit to Screen</button>
+              <button id="fsBtnFill" type="button" class="seg-btn" onclick="setDisplayMode('fill')">⛶ Fill Screen</button>
+            </div>
+            <button id="fsBtnMute" type="button" onclick="toggleSpeaker()">🔊 Speaker ON</button>
+            <button type="button" onclick="toggleFull()">✕ Exit</button>
+          </div>
         </div>
         <div id="statsLine" class="muted" style="font-size:11.5px;">Connection: Connecting · Mode: Idle · Viewers: 0</div>
       </section>
@@ -372,6 +422,8 @@
       videoEl.muted = webrtcVideoActive ? false : true;
       nextAudioTime = 0;
       document.getElementById('btnMute').textContent = '🔊 Speaker ON';
+      const fsMute = document.getElementById('fsBtnMute');
+      if (fsMute) fsMute.textContent = '🔊 Speaker ON';
       updateAudioBar();
     }
 
@@ -672,14 +724,17 @@
         videoEl.muted = true;
         if (micOn) toggleMic();
         document.getElementById('btnMute').textContent = '🔇 Speaker Muted';
+        if (document.getElementById('fsBtnMute')) document.getElementById('fsBtnMute').textContent = '🔇 Speaker Muted';
       } else if (mode === 'mic') {
         speakerMuted = true;
         videoEl.muted = true;
         document.getElementById('btnMute').textContent = '🔇 Speaker Muted';
+        if (document.getElementById('fsBtnMute')) document.getElementById('fsBtnMute').textContent = '🔇 Speaker Muted';
       } else {
         speakerMuted = false;
         nextAudioTime = 0;
         document.getElementById('btnMute').textContent = '🔊 Speaker ON';
+        if (document.getElementById('fsBtnMute')) document.getElementById('fsBtnMute').textContent = '🔊 Speaker ON';
         if (mode === 'system' && micOn) toggleMic();
       }
       setStatus(`Audio mode: ${sel.options[sel.selectedIndex]?.text || mode} — stream stays live.`);
@@ -1108,14 +1163,69 @@
       speakerMuted = !speakerMuted;
       videoEl.muted = speakerMuted || !webrtcVideoActive;
       if (!speakerMuted) nextAudioTime = 0;
-      document.getElementById('btnMute').textContent = speakerMuted ? '🔇 Speaker Muted' : '🔊 Speaker ON';
+      const lbl = speakerMuted ? '🔇 Speaker Muted' : '🔊 Speaker ON';
+      document.getElementById('btnMute').textContent = lbl;
+      const fsMute = document.getElementById('fsBtnMute');
+      if (fsMute) fsMute.textContent = lbl;
       updateAudioBar();
     }
+
+    let displayMode = 'fit';
+    let fsIdleTimer = null;
+    try {
+      const savedMode = sessionStorage.getItem('uc_display_mode');
+      if (savedMode === 'fill' || savedMode === 'fit') displayMode = savedMode;
+    } catch {}
+
+    function setDisplayMode(mode, announce = true) {
+      displayMode = mode === 'fill' ? 'fill' : 'fit';
+      const stageEl = document.getElementById('stage');
+      if (stageEl) stageEl.classList.toggle('fill-mode', displayMode === 'fill');
+      const isFill = displayMode === 'fill';
+      ['btnFit', 'fsBtnFit'].forEach(id => document.getElementById(id)?.classList.toggle('active', !isFill));
+      ['btnFill', 'fsBtnFill'].forEach(id => document.getElementById(id)?.classList.toggle('active', isFill));
+      try { sessionStorage.setItem('uc_display_mode', displayMode); } catch {}
+      if (announce) {
+        setStatus(isFill
+          ? 'Display mode: Fill Screen (no black bars, aspect ratio preserved, stream quality unchanged).'
+          : 'Display mode: Fit to Screen (full sender screen visible, stream quality unchanged).');
+      }
+      wakeFsBar();
+    }
+
+    function wakeFsBar() {
+      const bar = document.getElementById('fsBar');
+      if (!bar) return;
+      bar.classList.remove('idle');
+      if (fsIdleTimer) clearTimeout(fsIdleTimer);
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        fsIdleTimer = setTimeout(() => bar.classList.add('idle'), 2800);
+      }
+    }
+
     function toggleFull() {
       const el = document.getElementById('stage');
-      if (!document.fullscreenElement) el.requestFullscreen?.();
-      else document.exitFullscreen?.();
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      if (!fsEl) {
+        (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el);
+      } else {
+        (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+      }
     }
+
+    ['mousemove', 'pointerdown', 'touchstart'].forEach(evt => {
+      document.getElementById('stage')?.addEventListener(evt, wakeFsBar, { passive: true });
+    });
+    document.addEventListener('fullscreenchange', wakeFsBar);
+    document.addEventListener('webkitfullscreenchange', wakeFsBar);
+    window.addEventListener('keydown', e => {
+      const tag = (document.activeElement?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.key === 'f' || e.key === 'F') {
+        setDisplayMode(displayMode === 'fit' ? 'fill' : 'fit');
+      }
+    });
+    setDisplayMode(displayMode, false);
     function copyShareLink() {
       const url = `${location.origin}/?room=${encodeURIComponent(getCode())}`;
       navigator.clipboard?.writeText(url);
