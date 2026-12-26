@@ -84,6 +84,7 @@ export class RoomHub {
     this.lastSenderName = 'Sender';
     this.lastOffer = null;
     this.lastAnswer = null;
+    this.lastVideoFrame = null;
     this.chatHistory = [];
     this.maxChatHistory = 60;
     this.ctx.blockConcurrencyWhile(async () => {
@@ -120,7 +121,9 @@ export class RoomHub {
         }
         server.send(JSON.stringify({ type: 'comm_state', enabled: this.lastCommEnabled, senderName: this.lastSenderName }));
         const hasPub = this.getSocketsByRole('publish').length > 0;
-        if (hasPub) {
+        if (this.lastVideoFrame) {
+          server.send(this.lastVideoFrame);
+        } else if (hasPub) {
           server.send(JSON.stringify({ type: 'system', text: `Sender ${this.lastSenderName} is LIVE — waiting for next frame...` }));
         }
         this.broadcastViewerCount();
@@ -202,6 +205,10 @@ export class RoomHub {
       const isVoice = bytes.byteLength >= 5 && bytes[0] === 0x55 && bytes[1] === 0x41;
 
       if (role === 'publish') {
+        if (!isVoice) {
+          // Cache latest JPEG frame in RAM so newly-joined browsers render instantaneously (<50ms)!
+          this.lastVideoFrame = bytes.slice();
+        }
         this.broadcastToRoles(['watch'], bytes, ws);
       } else if (role === 'watch' && isVoice) {
         this.broadcastToRoles(['publish'], bytes, ws);
@@ -305,6 +312,7 @@ export class RoomHub {
   async webSocketClose(ws) {
     const meta = ws.deserializeAttachment() || {};
     if (meta.role === 'publish') {
+      this.lastVideoFrame = null;
       this.broadcastToRoles(['watch'], JSON.stringify({ type: 'system', text: 'Sender stopped casting.' }));
     } else if (meta.role === 'watch') {
       this.broadcastViewerCount();

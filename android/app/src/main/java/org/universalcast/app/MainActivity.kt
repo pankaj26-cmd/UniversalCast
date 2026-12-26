@@ -297,14 +297,31 @@ class MainActivity : ComponentActivity() {
                 val pair = voiceNotePayloads[idx] ?: return
                 Thread({
                     try {
-                        val pcm = Base64.getDecoder().decode(pair.first)
-                        val chunkSize = 3200
-                        var offset = 0
-                        while (offset < pcm.size) {
-                            val end = minOf(offset + chunkSize, pcm.size)
-                            audioPlayer.playPcm16(pcm.copyOfRange(offset, end), pair.second, 1)
-                            offset = end
-                            Thread.sleep(90L)
+                        val bytes = Base64.getDecoder().decode(pair.first)
+                        if (bytes.size < 4) return@Thread
+                        val isRiff = bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte()
+                        val isWebm = bytes[0] == 0x1A.toByte() && bytes[1] == 0x45.toByte() && bytes[2] == 0xDF.toByte() && bytes[3] == 0xA3.toByte()
+                        val isOgg = bytes[0] == 'O'.code.toByte() && bytes[1] == 'g'.code.toByte() && bytes[2] == 'g'.code.toByte() && bytes[3] == 'S'.code.toByte()
+                        val isMp4 = bytes.size >= 8 && bytes[4] == 'f'.code.toByte() && bytes[5] == 't'.code.toByte() && bytes[6] == 'y'.code.toByte() && bytes[7] == 'p'.code.toByte()
+
+                        if (isRiff || isWebm || isOgg || isMp4) {
+                            val ext = when { isRiff -> ".wav"; isWebm -> ".webm"; isOgg -> ".ogg"; else -> ".m4a" }
+                            val tmp = java.io.File(cacheDir, "vn_play_${System.currentTimeMillis()}$ext")
+                            tmp.writeBytes(bytes)
+                            val mp = android.media.MediaPlayer()
+                            mp.setAudioAttributes(
+                                android.media.AudioAttributes.Builder()
+                                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            mp.setDataSource(tmp.absolutePath)
+                            mp.setOnCompletionListener { it.release(); tmp.delete() }
+                            mp.setOnErrorListener { p, _, _ -> p.release(); tmp.delete(); true }
+                            mp.prepare()
+                            mp.start()
+                        } else {
+                            audioPlayer.playCompletePcm16(bytes, pair.second, 1)
                         }
                     } catch (_: Exception) {}
                 }, "uc-vn-play").apply { isDaemon = true; start() }
@@ -846,6 +863,7 @@ class MainActivity : ComponentActivity() {
                 ActivityResultContracts.StartActivityForResult()
             ) { result ->
                 if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                    val fastBrowserMode = isBrowserCasting
                     ScreenCaptureService.frameListener = { jpeg, w, h ->
                         signalingClient?.sendEncryptedVideoFrame(jpeg, w, h)
                         if (isBrowserCasting) {
@@ -866,7 +884,8 @@ class MainActivity : ComponentActivity() {
                     val svcIntent = Intent(this@MainActivity, ScreenCaptureService::class.java)
                         .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                         .putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
-                        .putExtra(ScreenCaptureService.EXTRA_NATIVE_RES, settings.preserveNativeResolution)
+                        .putExtra(ScreenCaptureService.EXTRA_NATIVE_RES, if (fastBrowserMode) false else settings.preserveNativeResolution)
+                        .putExtra(ScreenCaptureService.EXTRA_BROWSER_FAST, fastBrowserMode)
                         .putExtra(ScreenCaptureService.EXTRA_AUDIO_ENABLED, settings.audioEnabled)
                     ContextCompat.startForegroundService(this@MainActivity, svcIntent)
                     isCasting = true

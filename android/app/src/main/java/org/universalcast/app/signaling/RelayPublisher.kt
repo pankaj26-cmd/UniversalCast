@@ -353,11 +353,17 @@ class RelayPublisher(
                         val currentSock = ws ?: break
                         val qBytes = currentSock.queueSize()
                         if (!connected || qBytes > MAX_QUEUE_BYTES) continue
+                        // Fast zero-copy path! Skip expensive decode+re-encode whenever frame is already crisp & compact!
+                        if (raw.size <= 165 * 1024 && qualityMode != "fast") {
+                            lastSendMs = System.currentTimeMillis()
+                            currentSock.send(raw.toByteString(0, raw.size))
+                            continue
+                        }
                         val (targetDim, targetQ) = when {
                             qBytes > 64 * 1024L -> 900 to 56
-                            qualityMode == "ultra" -> 1600 to 78
-                            qualityMode == "fast" -> 854 to 56
-                            else -> 1280 to 70
+                            qualityMode == "ultra" -> 1600 to 80
+                            qualityMode == "fast" -> 854 to 58
+                            else -> 1280 to 74
                         }
                         val compact = reencodeForRelay(raw, targetDim, targetQ) ?: continue
                         lastSendMs = System.currentTimeMillis()
@@ -431,8 +437,8 @@ class RelayPublisher(
     }
 
     companion object {
-        private const val MIN_FRAME_INTERVAL_MS = 55L
-        private const val HTTP_MIN_FRAME_INTERVAL_MS = 160L // ~6 FPS crisp, instant, zero backlog on Vercel Hobby
-        private const val MAX_QUEUE_BYTES = 192 * 1024L
+        private const val MIN_FRAME_INTERVAL_MS = 40L
+        private const val HTTP_MIN_FRAME_INTERVAL_MS = 160L
+        private const val MAX_QUEUE_BYTES = 128 * 1024L
     }
 }

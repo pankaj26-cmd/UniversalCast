@@ -32,7 +32,7 @@ class VoiceMicHelper(
             ).coerceAtLeast(CHUNK_BYTES * 2)
 
             val rec = AudioRecord.Builder()
-                .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+                .setAudioSource(MediaRecorder.AudioSource.MIC)
                 .setAudioFormat(
                     AudioFormat.Builder()
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -48,6 +48,15 @@ class VoiceMicHelper(
                 onError("Microphone unavailable on this device.")
                 return false
             }
+
+            try {
+                if (android.media.audiofx.NoiseSuppressor.isAvailable()) {
+                    android.media.audiofx.NoiseSuppressor.create(rec.audioSessionId)?.enabled = true
+                }
+                if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
+                    android.media.audiofx.AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true
+                }
+            } catch (_: Exception) {}
 
             recorder = rec
             running.set(true)

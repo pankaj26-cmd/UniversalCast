@@ -36,6 +36,10 @@ class ScreenCaptureService : Service() {
     private var imageReader: ImageReader? = null
     private var workerThread: HandlerThread? = null
     private var lastFrameMs: Long = 0L
+    @Volatile private var lastJpegBytes: ByteArray? = null
+    @Volatile private var lastWidth: Int = 0
+    @Volatile private var lastHeight: Int = 0
+    @Volatile private var heartbeatRunning: Boolean = false
     private var audioRecord: AudioRecord? = null
     private val audioRunning = AtomicBoolean(false)
 
@@ -72,14 +76,15 @@ class ScreenCaptureService : Service() {
 
         if (resultCode == Activity.RESULT_OK && dataIntent != null) {
             val nativeRes = intent?.getBooleanExtra(EXTRA_NATIVE_RES, true) ?: true
+            val browserFast = intent?.getBooleanExtra(EXTRA_BROWSER_FAST, false) ?: false
             val captureAudio = intent?.getBooleanExtra(EXTRA_AUDIO_ENABLED, false) ?: false
-            startProjection(resultCode, dataIntent, nativeRes, captureAudio)
+            startProjection(resultCode, dataIntent, nativeRes, captureAudio, browserFast)
         }
 
         return START_NOT_STICKY
     }
 
-    private fun startProjection(resultCode: Int, data: Intent, preserveNativeRes: Boolean, captureAudio: Boolean) {
+    private fun startProjection(resultCode: Int, data: Intent, preserveNativeRes: Boolean, captureAudio: Boolean, browserFast: Boolean = false) {
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val proj = mpm.getMediaProjection(resultCode, data) ?: return
         mediaProjection = proj
@@ -93,11 +98,19 @@ class ScreenCaptureService : Service() {
             metrics.widthPixels to metrics.heightPixels
         }
 
-        // Default: FULL NATIVE 1:1 mobile resolution with ZERO downscaling and high JPEG quality!
-        val scale = if (preserveNativeRes) 1.0 else minOf(1.0, 1280.0 / maxOf(fullW, fullH).toDouble())
+        // Single crisp encode: for Browser Cast capture directly at 1280px Q76 (4-6x faster, zero double-JPEG!).
+        val scale = when {
+            browserFast -> minOf(1.0, 1280.0 / maxOf(fullW, fullH).toDouble())
+            preserveNativeRes -> 1.0
+            else -> minOf(1.0, 1280.0 / maxOf(fullW, fullH).toDouble())
+        }
         val width = maxOf(320, (fullW * scale).toInt() and 0xFFFE)
         val height = maxOf(240, (fullH * scale).toInt() and 0xFFFE)
-        val jpegQuality = if (preserveNativeRes) 86 else 70
+        val jpegQuality = when {
+            browserFast -> 76
+            preserveNativeRes -> 86
+            else -> 70
+        }
 
         val thread = HandlerThread("uc-mp-capture").apply { start() }
         workerThread = thread
@@ -133,7 +146,11 @@ class ScreenCaptureService : Service() {
                 cropped.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos)
                 if (cropped !== bmp) cropped.recycle()
                 bmp.recycle()
-                frameListener?.invoke(baos.toByteArray(), width, height)
+                val jpegOut = baos.toByteArray()
+                lastJpegBytes = jpegOut
+                lastWidth = width
+                lastHeight = height
+                frameListener?.invoke(jpegOut, width, height)
             } catch (e: Exception) {
                 onCaptureError?.invoke("Capture frame error: ${e.message ?: e.javaClass.simpleName}")
             } finally {
@@ -151,6 +168,19 @@ class ScreenCaptureService : Service() {
             null,
             handler
         )
+
+        if (browserFast) {
+            heartbeatRunning = true
+            Thread({
+                while (heartbeatRunning) {
+                    try { Thread.sleep(1200L) } catch (_: Exception) { break }
+                    val b = lastJpegBytes
+                    if (heartbeatRunning && b != null && (System.currentTimeMillis() - lastFrameMs) >= 1000L) {
+                        frameListener?.invoke(b, lastWidth, lastHeight)
+                    }
+                }
+            }, "uc-mp-hb").apply { isDaemon = true; start() }
+        }
 
         if (captureAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startAudioPlaybackCapture(proj)
@@ -207,6 +237,8 @@ class ScreenCaptureService : Service() {
     }
 
     private fun cleanup() {
+        heartbeatRunning = false
+        lastJpegBytes = null
         audioRunning.set(false)
         try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
         audioRecord = null
@@ -240,6 +272,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_NATIVE_RES = "native_res"
+        const val EXTRA_BROWSER_FAST = "browser_fast"
         const val EXTRA_AUDIO_ENABLED = "audio_enabled"
 
         @Volatile var frameListener: ((ByteArray, Int, Int) -> Unit)? = null
