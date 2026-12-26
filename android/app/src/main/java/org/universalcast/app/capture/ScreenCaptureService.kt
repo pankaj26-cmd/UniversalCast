@@ -82,7 +82,8 @@ class ScreenCaptureService : Service() {
                 val rtc = org.universalcast.app.streaming.WebRtcScreenPublisher(
                     context = this,
                     onStatus = { msg -> onStatusChanged?.invoke(msg) },
-                    onStoppedBySystem = { onStoppedBySystem?.invoke(); cleanup(); stopSelf() }
+                    onStoppedBySystem = { onStoppedBySystem?.invoke(); cleanup(); stopSelf() },
+                    onRelayFallbackFrame = { jpeg, w, h -> frameListener?.invoke(jpeg, w, h) }
                 )
                 webRtcPublisher = rtc
                 rtc.start(dataIntent, webrtcRelay, webrtcRoom)

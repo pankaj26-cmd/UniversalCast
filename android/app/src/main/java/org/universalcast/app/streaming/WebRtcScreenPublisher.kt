@@ -25,7 +25,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class WebRtcScreenPublisher(
     private val context: Context,
     private val onStatus: (String) -> Unit,
-    private val onStoppedBySystem: () -> Unit
+    private val onStoppedBySystem: () -> Unit,
+    private val onRelayFallbackFrame: ((ByteArray, Int, Int) -> Unit)? = null
 ) {
     private val clientId = "and-rtc-" + UUID.randomUUID().toString().replace("-", "").take(8)
     private val wsClient = OkHttpClient.Builder()
@@ -45,6 +46,11 @@ class WebRtcScreenPublisher(
     private val stopped = AtomicBoolean(false)
     private val pendingRemoteIce = mutableListOf<IceCandidate>()
     @Volatile private var hasRemoteAnswer = false
+    @Volatile private var rtcConnected = false
+    @Volatile private var lastOfferSentMs = 0L
+    @Volatile private var lastFallbackFrameMs = 0L
+    private val fallbackEncoding = AtomicBoolean(false)
+    private var relaySink: VideoSink? = null
 
     fun start(mediaProjectionData: Intent, relayBaseUrl: String, roomCode: String) {
         stopped.set(false)
@@ -112,7 +118,34 @@ class WebRtcScreenPublisher(
             track.setEnabled(true)
             videoTrack = track
 
-            onStatus("WebRTC HD ready (${capW}×${capH} @ 30 FPS) — connecting room $cleanRoom...")
+            // Attach automatic zero-stall relay fallback sink: streams crisp JPEG over Cloudflare DO
+            // whenever WebRTC P2P isn't CONNECTED (CGNAT, Brave Shields, firewall), drops to 0 overhead once CONNECTED!
+            if (onRelayFallbackFrame != null) {
+                val firstSent = AtomicBoolean(false)
+                val sink = VideoSink { frame ->
+                    if (stopped.get() || rtcConnected) return@VideoSink
+                    val now = System.currentTimeMillis()
+                    if (now - lastFallbackFrameMs < 95L) return@VideoSink // ~10 FPS smooth instant video
+                    if (!fallbackEncoding.compareAndSet(false, true)) return@VideoSink
+                    lastFallbackFrameMs = now
+                    try {
+                        val out = encodeVideoFrameToJpeg(frame, 72)
+                        if (out != null) {
+                            onRelayFallbackFrame.invoke(out.first, out.second, out.third)
+                            if (firstSent.compareAndSet(false, true)) {
+                                onStatus("Browser Cast LIVE on $cleanRoom (Instant Relay ${out.second}×${out.third} + WebRTC upgrading)!")
+                            }
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        fallbackEncoding.set(false)
+                    }
+                }
+                relaySink = sink
+                track.addSink(sink)
+            }
+
+            onStatus("Browser Cast LIVE (${capW}×${capH}) — instant Relay + upgrading to WebRTC P2P!")
 
             // 3. Connect Cloudflare Durable Object signaling WebSocket
             val req = Request.Builder()
@@ -131,8 +164,17 @@ class WebRtcScreenPublisher(
                     when (msg.optString("type")) {
                         "viewer_joined" -> {
                             val state = pc?.connectionState()
-                            if (state != PeerConnection.PeerConnectionState.CONNECTED && state != PeerConnection.PeerConnectionState.CONNECTING) {
+                            val recentOffer = (System.currentTimeMillis() - lastOfferSentMs) < 6000L
+                            // Guard against destroying an in-flight NEW PeerConnection right as the viewer's answer arrives!
+                            if (state != PeerConnection.PeerConnectionState.CONNECTED &&
+                                state != PeerConnection.PeerConnectionState.CONNECTING &&
+                                !recentOffer &&
+                                !hasRemoteAnswer) {
                                 onStatus("Browser viewer joined — starting P2P HD video...")
+                                createOfferAndSend()
+                            } else if (state == PeerConnection.PeerConnectionState.FAILED ||
+                                state == PeerConnection.PeerConnectionState.DISCONNECTED ||
+                                state == PeerConnection.PeerConnectionState.CLOSED) {
                                 createOfferAndSend()
                             }
                         }
@@ -198,12 +240,7 @@ class WebRtcScreenPublisher(
         val iceServers = listOf(
             PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
             PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
-            PeerConnection.IceServer.builder(listOf(
-                "turn:openrelay.metered.ca:80",
-                "turn:openrelay.metered.ca:443",
-                "turn:openrelay.metered.ca:443?transport=tcp"
-            )).setUsername("openrelayproject").setPassword("openrelayproject").createIceServer()
+            PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer()
         )
         val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
@@ -226,10 +263,16 @@ class WebRtcScreenPublisher(
 
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState?) {
                 when (newState) {
-                    PeerConnection.PeerConnectionState.CONNECTED ->
+                    PeerConnection.PeerConnectionState.CONNECTED -> {
+                        rtcConnected = true
                         onStatus("DIRECT P2P HD LIVE (WebRTC DTLS-SRTP · 30 FPS)!")
-                    PeerConnection.PeerConnectionState.FAILED ->
-                        onStatus("WebRTC direct P2P blocked by strict NAT — retrying...")
+                    }
+                    PeerConnection.PeerConnectionState.FAILED,
+                    PeerConnection.PeerConnectionState.DISCONNECTED,
+                    PeerConnection.PeerConnectionState.CLOSED -> {
+                        rtcConnected = false
+                        onStatus("Using instant Cloudflare Relay (NAT blocked direct P2P) — video stays LIVE!")
+                    }
                     else -> {}
                 }
             }
@@ -263,6 +306,7 @@ class WebRtcScreenPublisher(
         peer.createOffer(object : SdpObserver {
             override fun onCreateSuccess(sdp: SessionDescription?) {
                 if (sdp == null || stopped.get()) return
+                lastOfferSentMs = System.currentTimeMillis()
                 peer.setLocalDescription(NoopSdpObserver(), sdp)
                 val msg = JSONObject()
                     .put("type", "offer")
@@ -277,6 +321,9 @@ class WebRtcScreenPublisher(
 
     fun stop() {
         if (stopped.getAndSet(true)) return
+        rtcConnected = false
+        try { relaySink?.let { videoTrack?.removeSink(it) } } catch (_: Exception) {}
+        relaySink = null
         try { ws?.close(1000, "Stopped") } catch (_: Exception) {}
         ws = null
         try { capturer?.stopCapture() } catch (_: Exception) {}
@@ -294,6 +341,49 @@ class WebRtcScreenPublisher(
         factory = null
         try { eglBase?.release() } catch (_: Exception) {}
         eglBase = null
+    }
+
+    private fun encodeVideoFrameToJpeg(frame: VideoFrame, quality: Int): Triple<ByteArray, Int, Int>? {
+        val i420 = frame.buffer.toI420() ?: return null
+        return try {
+            val w = i420.width
+            val h = i420.height
+            if (w <= 0 || h <= 0) return null
+            val nv21 = ByteArray(w * h + (w * h) / 2)
+            val yBuf = i420.dataY
+            val uBuf = i420.dataU
+            val vBuf = i420.dataV
+            val strideY = i420.strideY
+            val strideU = i420.strideU
+            val strideV = i420.strideV
+
+            // Copy Y plane
+            var dst = 0
+            for (row in 0 until h) {
+                yBuf.position(row * strideY)
+                yBuf.get(nv21, dst, w)
+                dst += w
+            }
+            // Interleave V, U for NV21
+            val halfH = h / 2
+            val halfW = w / 2
+            for (row in 0 until halfH) {
+                val uRow = row * strideU
+                val vRow = row * strideV
+                for (col in 0 until halfW) {
+                    nv21[dst++] = vBuf.get(vRow + col)
+                    nv21[dst++] = uBuf.get(uRow + col)
+                }
+            }
+            val yuv = android.graphics.YuvImage(nv21, android.graphics.ImageFormat.NV21, w, h, null)
+            val baos = java.io.ByteArrayOutputStream(64 * 1024)
+            yuv.compressToJpeg(android.graphics.Rect(0, 0, w, h), quality, baos)
+            Triple(baos.toByteArray(), w, h)
+        } catch (_: Exception) {
+            null
+        } finally {
+            i420.release()
+        }
     }
 
     private class NoopSdpObserver : SdpObserver {

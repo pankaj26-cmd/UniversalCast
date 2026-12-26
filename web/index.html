@@ -14,6 +14,9 @@
       --text: #0f172a; --muted: #475569; --accent: #2563eb; --hi: #0d9488; --ok: #16a34a; --warn: #d97706;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; max-width: 100vw; overflow-x: hidden;
+    }
     body {
       font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
       background: var(--bg); color: var(--text); min-height: 100vh;
@@ -32,7 +35,7 @@
       flex: 1; max-width: 1280px; width: 100%; margin: 0 auto; padding: 14px;
       display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px;
     }
-    @media (min-width: 1080px) { main { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); } }
+    @media (min-width: 1120px) { main { grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr); } }
     main > div, .card { min-width: 0; max-width: 100%; overflow: hidden; }
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 16px;
@@ -200,8 +203,7 @@
   <script>
     const RELAY_BASE = 'wss://universalcast-relay.universalcast-relay.workers.dev';
     const ICE = [
-      { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
-      { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' }
+      { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }
     ];
     const params = new URLSearchParams(location.search);
     const codeEl = document.getElementById('roomCode');
@@ -389,7 +391,7 @@
             const ans = await pc.createAnswer();
             await pc.setLocalDescription(ans);
             sendSig({ type: 'answer', data: ans });
-            setStatus('WebRTC answer sent — connecting crisp 30 FPS P2P video...');
+            setStatus('WebRTC answer sent — streaming via instant Relay while P2P connects...');
           })
           .catch(() => {});
       } else if (t === 'answer' && role === 'sender' && pc && msg.data && !pc.currentRemoteDescription) {
@@ -574,10 +576,13 @@
         }
       };
       if (statsTimer) clearInterval(statsTimer);
+      const createdAt = Date.now();
       statsTimer = setInterval(() => {
         if (pc && videoEl.videoWidth > 0) {
           webrtcVideoActive = true;
           statsEl.textContent = `Mode: WebRTC P2P (${pc.connectionState}) · ${videoEl.videoWidth}×${videoEl.videoHeight} crisp · Viewers: ${viewerCount}`;
+        } else if (pc && !webrtcVideoActive && canvasEl.style.display === 'none' && (Date.now() - createdAt) > 5000) {
+          setStatus('Direct P2P still connecting (NAT/Brave) — waiting for live Cloudflare Relay frame...');
         }
       }, 1500);
     }
