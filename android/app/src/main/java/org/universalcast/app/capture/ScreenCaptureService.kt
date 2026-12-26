@@ -78,19 +78,24 @@ class ScreenCaptureService : Service() {
         if (resultCode == Activity.RESULT_OK && dataIntent != null) {
             val webrtcRoom = intent?.getStringExtra(EXTRA_WEBRTC_ROOM).orEmpty()
             val webrtcRelay = intent?.getStringExtra(EXTRA_WEBRTC_RELAY).orEmpty()
+            val captureAudio = intent?.getBooleanExtra(EXTRA_AUDIO_ENABLED, false) ?: false
             if (webrtcRoom.isNotBlank() && webrtcRelay.isNotBlank()) {
                 val rtc = org.universalcast.app.streaming.WebRtcScreenPublisher(
                     context = this,
                     onStatus = { msg -> onStatusChanged?.invoke(msg) },
                     onStoppedBySystem = { onStoppedBySystem?.invoke(); cleanup(); stopSelf() },
-                    onRelayFallbackFrame = { jpeg, w, h -> frameListener?.invoke(jpeg, w, h) }
+                    onRelayFallbackFrame = { jpeg, w, h -> frameListener?.invoke(jpeg, w, h) },
+                    onProjectionReady = { proj ->
+                        if (captureAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            startAudioPlaybackCapture(proj)
+                        }
+                    }
                 )
                 webRtcPublisher = rtc
                 rtc.start(dataIntent, webrtcRelay, webrtcRoom)
             } else {
                 val nativeRes = intent?.getBooleanExtra(EXTRA_NATIVE_RES, true) ?: true
                 val browserFast = intent?.getBooleanExtra(EXTRA_BROWSER_FAST, false) ?: false
-                val captureAudio = intent?.getBooleanExtra(EXTRA_AUDIO_ENABLED, false) ?: false
                 startProjection(resultCode, dataIntent, nativeRes, captureAudio, browserFast)
             }
         }

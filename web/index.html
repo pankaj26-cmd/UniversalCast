@@ -320,12 +320,22 @@
       } finally { ac.close().catch(() => {}); }
     }
 
+    function unlockAudio() {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      } catch {}
+    }
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio, { passive: true });
+
     function playLivePcm16(pcmBytes) {
       if (speakerMuted) return;
       try {
         if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-        if (audioCtx.state === 'suspended') audioCtx.resume();
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
         const samples = Math.floor(pcmBytes.byteLength / 2);
+        if (samples < 1) return;
         const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, samples * 2);
         const f32 = new Float32Array(samples);
         for (let i = 0; i < samples; i++) f32[i] = view.getInt16(i * 2, true) / 32768;
@@ -333,8 +343,10 @@
         buf.getChannelData(0).set(f32);
         const src = audioCtx.createBufferSource();
         src.buffer = buf; src.connect(audioCtx.destination);
-        const t = Math.max(audioCtx.currentTime, nextAudioTime);
+        const now = audioCtx.currentTime;
+        const t = nextAudioTime > now ? nextAudioTime : (now + 0.06);
         src.start(t); nextAudioTime = t + buf.duration;
+        if (nextAudioTime - now > 0.65) nextAudioTime = now + 0.06; // Keep audio lip-sync tight!
       } catch {}
     }
 
@@ -767,7 +779,9 @@
       }
     }
     function toggleSpeaker() {
+      unlockAudio();
       speakerMuted = !speakerMuted; videoEl.muted = speakerMuted;
+      if (!speakerMuted) nextAudioTime = 0;
       document.getElementById('btnMute').textContent = speakerMuted ? '🔇 Speaker Muted' : '🔊 Speaker ON';
     }
     function toggleFull() {

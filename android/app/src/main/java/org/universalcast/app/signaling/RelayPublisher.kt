@@ -306,7 +306,7 @@ class RelayPublisher(
         if (httpMode) return false // Live PCM stream uses WebSocket mode; use Voice Notes on HTTP mode
         val sock = ws ?: return false
         if (!connected || pcmBytes.isEmpty()) return false
-        if (sock.queueSize() > 64 * 1024L) return false
+        if (sock.queueSize() > 160 * 1024L) return false
         val pkt = ByteArray(3 + pcmBytes.size)
         pkt[0] = 0x55
         pkt[1] = 0x41

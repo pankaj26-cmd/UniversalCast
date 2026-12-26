@@ -26,7 +26,8 @@ class WebRtcScreenPublisher(
     private val context: Context,
     private val onStatus: (String) -> Unit,
     private val onStoppedBySystem: () -> Unit,
-    private val onRelayFallbackFrame: ((ByteArray, Int, Int) -> Unit)? = null
+    private val onRelayFallbackFrame: ((ByteArray, Int, Int) -> Unit)? = null,
+    private val onProjectionReady: ((MediaProjection) -> Unit)? = null
 ) {
     private val clientId = "and-rtc-" + UUID.randomUUID().toString().replace("-", "").take(8)
     private val wsClient = OkHttpClient.Builder()
@@ -113,6 +114,7 @@ class WebRtcScreenPublisher(
             capturer = screenCap
             screenCap.initialize(helper, context.applicationContext, src.capturerObserver)
             screenCap.startCapture(capW, capH, 30)
+            screenCap.mediaProjection?.let { proj -> onProjectionReady?.invoke(proj) }
 
             val track = pcf.createVideoTrack("uc-screen-v0", src)
             track.setEnabled(true)

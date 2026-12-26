@@ -12,8 +12,8 @@ android {
         applicationId = "org.universalcast.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 36
-        versionName = "2.3.5"
+        versionCode = 37
+        versionName = "2.3.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

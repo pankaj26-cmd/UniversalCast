@@ -684,23 +684,15 @@ class MainActivity : ComponentActivity() {
                     }
                     val durSec = maxOf(1, ((System.currentTimeMillis() - voiceNoteStartMs) / 1000L).toInt())
                     val b64 = Base64.getEncoder().encodeToString(pcm)
-                    var sentAny = false
-                    if (isBrowserCasting && isCasting) sentAny = relayPublisher.sendVoiceNote(settings.deviceName, b64, durSec, VoiceMicHelper.SAMPLE_RATE) || sentAny
-                    activeRelayViewer?.let { if (it.isConnected) sentAny = it.sendVoiceNote(settings.deviceName, b64, durSec, VoiceMicHelper.SAMPLE_RATE) || sentAny }
+                    if (isBrowserCasting && isCasting) relayPublisher.sendVoiceNote(settings.deviceName, b64, durSec, VoiceMicHelper.SAMPLE_RATE)
+                    activeRelayViewer?.let { if (it.isConnected) it.sendVoiceNote(settings.deviceName, b64, durSec, VoiceMicHelper.SAMPLE_RATE) }
                     if (signalingClient?.isConnected == true) {
                         signalingClient?.sendChatMessage(settings.deviceName, "", "sender", b64, durSec, VoiceMicHelper.SAMPLE_RATE)
-                        pushChat(settings.deviceName, "", true, b64, durSec, VoiceMicHelper.SAMPLE_RATE)
-                        sentAny = true
                     }
-                    if (signalingServer?.sendChatMessage(settings.deviceName, "", "receiver", b64, durSec, VoiceMicHelper.SAMPLE_RATE) == true) {
-                        pushChat(settings.deviceName, "", true, b64, durSec, VoiceMicHelper.SAMPLE_RATE)
-                        sentAny = true
-                    }
-                    if (activeBridgeRxRef.get()?.sendChatMessage(settings.deviceName, "", "receiver", b64, durSec, VoiceMicHelper.SAMPLE_RATE) == true) {
-                        pushChat(settings.deviceName, "", true, b64, durSec, VoiceMicHelper.SAMPLE_RATE)
-                        sentAny = true
-                    }
-                    if (!sentAny) pushChat(settings.deviceName, "", true, b64, durSec, VoiceMicHelper.SAMPLE_RATE)
+                    signalingServer?.sendChatMessage(settings.deviceName, "", "receiver", b64, durSec, VoiceMicHelper.SAMPLE_RATE)
+                    activeBridgeRxRef.get()?.sendChatMessage(settings.deviceName, "", "receiver", b64, durSec, VoiceMicHelper.SAMPLE_RATE)
+                    // Always echo sent voice note immediately ONCE on sender's screen
+                    pushChat(settings.deviceName, "", true, b64, durSec, VoiceMicHelper.SAMPLE_RATE)
                     statusMessage = "Voice note (${durSec}s) sent!"
                 } else {
                     if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -749,29 +741,19 @@ class MainActivity : ComponentActivity() {
                     statusMessage = "Enable 'Two-Way Voice & Chat' in Settings first."
                     return
                 }
-                var delivered = false
                 if (isBrowserCasting && isCasting) {
-                    delivered = relayPublisher.sendChat(settings.deviceName, txt) || delivered
+                    relayPublisher.sendChat(settings.deviceName, txt)
                 }
                 activeRelayViewer?.let { rv ->
-                    if (rv.isConnected) delivered = rv.sendChat(settings.deviceName, txt) || delivered
+                    if (rv.isConnected) rv.sendChat(settings.deviceName, txt)
                 }
                 if (signalingClient?.isConnected == true) {
                     signalingClient?.sendChatMessage(settings.deviceName, txt, "sender")
-                    pushChat(settings.deviceName, txt, true)
-                    delivered = true
                 }
-                if (signalingServer?.sendChatMessage(settings.deviceName, txt, "receiver") == true) {
-                    pushChat(settings.deviceName, txt, true)
-                    delivered = true
-                }
-                if (activeBridgeRxRef.get()?.sendChatMessage(settings.deviceName, txt, "receiver") == true) {
-                    pushChat(settings.deviceName, txt, true)
-                    delivered = true
-                }
-                if (!delivered) {
-                    pushChat(settings.deviceName, txt, true)
-                }
+                signalingServer?.sendChatMessage(settings.deviceName, txt, "receiver")
+                activeBridgeRxRef.get()?.sendChatMessage(settings.deviceName, txt, "receiver")
+                // Always display sender's own sent message immediately ONCE!
+                pushChat(settings.deviceName, txt, true)
                 chatDraft = ""
             }
 
@@ -947,6 +929,9 @@ class MainActivity : ComponentActivity() {
                     }
                     ScreenCaptureService.audioListener = { pcm, sr, ch ->
                         signalingClient?.sendEncryptedAudioFrame(pcm, sr, ch)
+                        if (isBrowserCasting) {
+                            relayPublisher.sendVoicePcm16(pcm)
+                        }
                     }
                     ScreenCaptureService.onStoppedBySystem = {
                         runOnUiThread { stopCasting() }
