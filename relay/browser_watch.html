@@ -137,24 +137,48 @@
     const btnFit = document.getElementById('btnFit');
     const btnReload = document.getElementById('btnReload');
     const btnFull = document.getElementById('btnFull');
+    let ws = null, lastObjUrl = null, frames = 0;
 
-    function connectStream() {
-      const qs = token ? `?t=${encodeURIComponent(token)}&room=${encodeURIComponent(token)}&r=${Date.now()}` : `?r=${Date.now()}`;
-      img.src = `/stream.mjpeg${qs}`;
-      status.textContent = 'Connecting...';
-    }
-
-    img.onload = () => {
+    function showLive(src) {
       hint.style.display = 'none';
       img.style.display = 'block';
-      status.textContent = 'LIVE (Any Network)';
-    };
-    img.onerror = () => {
-      status.textContent = 'Waiting for stream...';
-      img.style.display = 'none';
-      hint.style.display = 'block';
-      setTimeout(connectStream, 2000);
-    };
+      img.src = src;
+    }
+
+    function connectMjpegFallback() {
+      const qs = token ? `?t=${encodeURIComponent(token)}&room=${encodeURIComponent(token)}&r=${Date.now()}` : `?r=${Date.now()}`;
+      img.onload = () => { hint.style.display = 'none'; img.style.display = 'block'; status.textContent = 'LIVE (MJPEG)'; };
+      img.onerror = () => { status.textContent = 'Waiting for phone stream...'; setTimeout(connectStream, 2000); };
+      img.src = `/stream.mjpeg${qs}`;
+    }
+
+    function connectStream() {
+      if (ws) { try { ws.close(); } catch {} ws = null; }
+      if (!token) {
+        status.textContent = 'Ready — open a share link with ?room=CODE';
+        return;
+      }
+      if (!window.WebSocket) { connectMjpegFallback(); return; }
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      status.textContent = 'Connecting globally...';
+      ws = new WebSocket(`${proto}//${location.host}/ws/watch?room=${encodeURIComponent(token)}`);
+      ws.binaryType = 'blob';
+      ws.onopen = () => { status.textContent = 'Connected — waiting for frames...'; };
+      ws.onmessage = (ev) => {
+        if (!(ev.data instanceof Blob)) return;
+        const url = URL.createObjectURL(ev.data);
+        showLive(url);
+        if (lastObjUrl) URL.revokeObjectURL(lastObjUrl);
+        lastObjUrl = url;
+        frames++;
+        status.textContent = `LIVE Globally · #${frames}`;
+      };
+      ws.onerror = () => { status.textContent = 'Retrying via MJPEG...'; };
+      ws.onclose = () => {
+        if (frames === 0) connectMjpegFallback();
+        else setTimeout(connectStream, 1500);
+      };
+    }
 
     btnFit.onclick = () => img.classList.toggle('fill');
     btnReload.onclick = connectStream;

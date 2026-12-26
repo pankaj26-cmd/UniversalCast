@@ -1,6 +1,7 @@
 // Zero-dependency UniversalCast Any-Network Browser Relay Server
 // © 2026 Pankaj (pankaj26-cmd) · MIT License
-// Allows an Android phone on ANY network (4G/5G/Wi-Fi) to stream live to ANY browser on ANY network.
+// Supports BOTH WebSocket live viewing (/ws/watch) AND MJPEG fallback (/stream.mjpeg)
+// so streaming works reliably through Railway/Cloudflare proxies across ANY country.
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -18,37 +19,70 @@ const watchHtml = fs.existsSync(watchHtmlPath)
   ? fs.readFileSync(watchHtmlPath, 'utf8')
   : '<html><body><h1>UniversalCast Relay</h1></body></html>';
 
-// roomId -> Set<http.ServerResponse>
-const viewers = new Map();
-// roomId -> Buffer (latest JPEG frame for instant display on new viewers)
-const lastFrames = new Map();
-// roomId -> timestamp of last publisher activity
-const activeRooms = new Map();
+const mjpegViewers = new Map(); // roomId -> Set<ServerResponse>
+const wsViewers = new Map();    // roomId -> Set<net.Socket>
+const lastFrames = new Map();   // roomId -> Buffer
+const activeRooms = new Map();  // roomId -> timestamp
 
 function sanitizeRoom(urlObj) {
   const raw = urlObj.searchParams.get('room') || urlObj.searchParams.get('t') || '';
   return raw.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
 }
 
+function encodeWsFrame(opcode, payloadBuf) {
+  const len = payloadBuf.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.allocUnsafe(2);
+    header[0] = 0x80 | opcode;
+    header[1] = len;
+  } else if (len < 65536) {
+    header = Buffer.allocUnsafe(4);
+    header[0] = 0x80 | opcode;
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.allocUnsafe(10);
+    header[0] = 0x80 | opcode;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  return Buffer.concat([header, payloadBuf]);
+}
+
 function broadcastFrame(room, jpegBuf) {
   lastFrames.set(room, jpegBuf);
   activeRooms.set(room, Date.now());
-  const set = viewers.get(room);
-  if (!set || set.size === 0) return;
 
-  const hdr = Buffer.from(`--ucframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpegBuf.length}\r\n\r\n`, 'ascii');
-  const tail = Buffer.from('\r\n', 'ascii');
-  for (const res of set) {
-    if (res.writableEnded || res.destroyed) {
-      set.delete(res);
-      continue;
+  // 1. WebSocket viewers (zero proxy buffering, lowest latency India <-> US <-> AU)
+  const wset = wsViewers.get(room);
+  if (wset && wset.size > 0) {
+    const wsPacket = encodeWsFrame(0x2, jpegBuf);
+    for (const sock of wset) {
+      if (sock.destroyed || !sock.writable) {
+        wset.delete(sock);
+        continue;
+      }
+      // Drop frame for slow viewer instead of blowing memory
+      if (sock.writableLength > 2 * 1024 * 1024) continue;
+      try { sock.write(wsPacket); } catch { wset.delete(sock); }
     }
-    try {
-      res.write(hdr);
-      res.write(jpegBuf);
-      res.write(tail);
-    } catch {
-      set.delete(res);
+  }
+
+  // 2. MJPEG HTTP viewers (universal fallback for Smart TVs & legacy browsers)
+  const mset = mjpegViewers.get(room);
+  if (mset && mset.size > 0) {
+    const hdr = Buffer.from(`--ucframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpegBuf.length}\r\n\r\n`, 'ascii');
+    const tail = Buffer.from('\r\n', 'ascii');
+    for (const res of mset) {
+      if (res.writableEnded || res.destroyed) { mset.delete(res); continue; }
+      try {
+        res.write(hdr);
+        res.write(jpegBuf);
+        res.write(tail);
+      } catch {
+        mset.delete(res);
+      }
     }
   }
 }
@@ -71,8 +105,14 @@ const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = urlObj.pathname;
 
+  if (pathname === '/favicon.ico') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
   if (pathname === '/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
     res.end(JSON.stringify({ ok: true, rooms: activeRooms.size, author: 'Pankaj (pankaj26-cmd)' }));
     return;
   }
@@ -101,12 +141,14 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       'Content-Type': 'multipart/x-mixed-replace; boundary=ucframe',
       'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'X-Accel-Buffering': 'no',
       Pragma: 'no-cache',
       Connection: 'close',
       'Access-Control-Allow-Origin': '*'
     });
-    if (!viewers.has(room)) viewers.set(room, new Set());
-    viewers.get(room).add(res);
+    res.flushHeaders?.();
+    if (!mjpegViewers.has(room)) mjpegViewers.set(room, new Set());
+    mjpegViewers.get(room).add(res);
 
     const last = lastFrames.get(room);
     if (last) {
@@ -116,11 +158,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     req.on('close', () => {
-      const set = viewers.get(room);
-      if (set) {
-        set.delete(res);
-        if (set.size === 0) viewers.delete(room);
-      }
+      const set = mjpegViewers.get(room);
+      if (set) { set.delete(res); if (set.size === 0) mjpegViewers.delete(room); }
     });
     return;
   }
@@ -128,7 +167,8 @@ const server = http.createServer(async (req, res) => {
   if (pathname === '/' || pathname === '/watch') {
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store'
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*'
     });
     res.end(watchHtml);
     return;
@@ -138,20 +178,9 @@ const server = http.createServer(async (req, res) => {
   res.end('Not Found');
 });
 
-// Minimal RFC 6455 WebSocket server for outbound binary JPEG publishing (/ws/publish?room=TOKEN)
-server.on('upgrade', (req, socket) => {
-  const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-  if (!urlObj.pathname.startsWith('/ws/publish')) {
-    socket.destroy();
-    return;
-  }
-  const room = sanitizeRoom(urlObj);
+function acceptWebSocket(req, socket) {
   const wsKey = req.headers['sec-websocket-key'];
-  if (!room || !wsKey) {
-    socket.destroy();
-    return;
-  }
-
+  if (!wsKey) return false;
   const accept = crypto.createHash('sha1').update(String(wsKey).trim() + WS_GUID).digest('base64');
   socket.write(
     'HTTP/1.1 101 Switching Protocols\r\n' +
@@ -160,8 +189,46 @@ server.on('upgrade', (req, socket) => {
     `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
   );
   socket.setNoDelay(true);
-  activeRooms.set(room, Date.now());
+  return true;
+}
 
+server.on('upgrade', (req, socket) => {
+  const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const room = sanitizeRoom(urlObj);
+  if (!room) { socket.destroy(); return; }
+
+  // Viewer WebSocket: /ws/watch?room=CODE
+  if (urlObj.pathname.startsWith('/ws/watch')) {
+    if (!acceptWebSocket(req, socket)) { socket.destroy(); return; }
+    if (!wsViewers.has(room)) wsViewers.set(room, new Set());
+    wsViewers.get(room).add(socket);
+
+    const last = lastFrames.get(room);
+    if (last) {
+      try { socket.write(encodeWsFrame(0x2, last)); } catch {}
+    }
+
+    const pingIv = setInterval(() => {
+      if (socket.destroyed || !socket.writable) { clearInterval(pingIv); return; }
+      try { socket.write(encodeWsFrame(0x9, Buffer.alloc(0))); } catch { clearInterval(pingIv); }
+    }, 20_000);
+
+    const cleanup = () => {
+      clearInterval(pingIv);
+      const set = wsViewers.get(room);
+      if (set) { set.delete(socket); if (set.size === 0) wsViewers.delete(room); }
+    };
+    socket.on('close', cleanup);
+    socket.on('error', cleanup);
+    socket.resume();
+    return;
+  }
+
+  // Publisher WebSocket: /ws/publish?room=CODE
+  if (!urlObj.pathname.startsWith('/ws/publish')) { socket.destroy(); return; }
+  if (!acceptWebSocket(req, socket)) { socket.destroy(); return; }
+
+  activeRooms.set(room, Date.now());
   let buf = Buffer.alloc(0);
   let fragBuf = [];
   let fragOpcode = 0;
@@ -202,12 +269,9 @@ server.on('upgrade', (req, socket) => {
         for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
       }
 
-      if (opcode === 0x8) { socket.end(); return; } // Close
-      if (opcode === 0x9) { // Ping -> Pong
-        const pong = Buffer.alloc(2 + payload.length);
-        pong[0] = 0x8a; pong[1] = payload.length;
-        payload.copy(pong, 2);
-        socket.write(pong);
+      if (opcode === 0x8) { socket.end(); return; }
+      if (opcode === 0x9) {
+        try { socket.write(encodeWsFrame(0xA, payload)); } catch {}
         continue;
       }
 
@@ -233,15 +297,10 @@ server.on('upgrade', (req, socket) => {
     }
   });
 
-  socket.on('close', () => {
-    activeRooms.delete(room);
-  });
-  socket.on('error', () => {
-    activeRooms.delete(room);
-  });
+  socket.on('close', () => { activeRooms.delete(room); });
+  socket.on('error', () => { activeRooms.delete(room); });
 });
 
-// Clean stale rooms older than 10 minutes
 setInterval(() => {
   const cutoff = Date.now() - 10 * 60 * 1000;
   for (const [room, ts] of activeRooms.entries()) {
