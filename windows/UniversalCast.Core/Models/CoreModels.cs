@@ -153,6 +153,8 @@ public sealed record AppSettings
     public bool AllowRemoteMediaControl { get; init; } = false;
     public bool AllowRemoteDeviceControl { get; init; } = false;
     public bool AllowRemoteFileAccess { get; init; } = false;
+    public bool AllowMutualComm { get; init; } = false;
+    public string LastSeenTourVersion { get; init; } = string.Empty;
     public bool PreserveNativeResolution { get; init; } = true;
     public const string DefaultPublicRelayUrl = "https://relay-production-3e213119.up.railway.app";
     public string PublicShareBaseUrl { get; init; } = DefaultPublicRelayUrl;
@@ -176,6 +178,8 @@ public sealed record AppSettings
         AllowRemoteMediaControl = false,
         AllowRemoteDeviceControl = false,
         AllowRemoteFileAccess = false,
+        AllowMutualComm = false,
+        LastSeenTourVersion = string.Empty,
         PreserveNativeResolution = true,
         PublicShareBaseUrl = DefaultPublicRelayUrl
     };
@@ -256,6 +260,18 @@ public static class SignalingTypes
     public const string RemoteFileTransferStart = "remote_file_transfer_start";
     public const string RemoteFileTransferChunk = "remote_file_transfer_chunk";
     public const string RemoteFileTransferError = "remote_file_transfer_error";
+    public const string ChatMessage = "chat_message";
+}
+
+public sealed record ChatEntry(
+    string Sender,
+    string Role,
+    string Text,
+    long TimestampMs,
+    bool IsMine)
+{
+    public string TimeLabel => DateTimeOffset.FromUnixTimeMilliseconds(TimestampMs).ToLocalTime().ToString("HH:mm");
+    public string HeaderLabel => $"{(IsMine ? "You" : Sender)} · {TimeLabel}";
 }
 
 public sealed record RemoteFileEntry(

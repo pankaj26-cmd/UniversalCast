@@ -20,18 +20,18 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      padding: 8px 14px;
-      background: rgba(18, 16, 44, 0.94);
+      gap: 8px;
+      padding: 8px 12px;
+      background: rgba(15, 14, 38, 0.96);
       border-bottom: 1px solid rgba(99, 102, 241, 0.38);
       flex-wrap: wrap;
-      z-index: 10;
+      z-index: 20;
     }
-    .brand { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 700; }
+    .brand { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; flex-wrap: wrap; }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: #2dd4bf; box-shadow: 0 0 8px #2dd4bf; }
-    .btns { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-    button, a.dl {
-      padding: 6px 12px;
+    .btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    button, select, a.dl {
+      padding: 6px 11px;
       border-radius: 999px;
       border: 1px solid rgba(255,255,255,0.22);
       background: rgba(255,255,255,0.1);
@@ -43,9 +43,21 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
+      outline: none;
     }
+    select option { background: #0f172a; color: #f8fafc; }
     button.primary, a.dl-win { background: linear-gradient(135deg, #4f46e5, #0d9488); border: none; color: #fff; }
+    button.active { background: rgba(13, 148, 136, 0.42); border-color: #2dd4bf; color: #ccfbf1; }
+    button.danger { background: rgba(220, 38, 38, 0.38); border-color: #f87171; color: #fee2e2; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     a.dl-apk { background: rgba(13, 148, 136, 0.28); border-color: #2dd4bf; color: #99f6e4; }
+    .main {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      position: relative;
+      overflow: hidden;
+    }
     .stage {
       flex: 1;
       display: flex;
@@ -54,16 +66,16 @@
       background: #000;
       position: relative;
       overflow: hidden;
-      min-height: 0;
+      min-width: 0;
     }
-    img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
-    img.fill { width: 100%; height: 100%; object-fit: cover; }
+    canvas, img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+    canvas.fill, img.fill { width: 100%; height: 100%; object-fit: cover; }
     .hint {
       position: absolute;
       text-align: center;
       padding: 20px 24px;
       border-radius: 18px;
-      background: rgba(18, 16, 44, 0.88);
+      background: rgba(18, 16, 44, 0.90);
       border: 1px solid rgba(99, 102, 241, 0.42);
       font-size: 14px;
       line-height: 1.55;
@@ -73,16 +85,120 @@
     }
     .hint strong { color: #5eead4; }
     .hint-dl { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+    .chat-panel {
+      width: 310px;
+      max-width: 92vw;
+      background: rgba(14, 16, 36, 0.98);
+      border-left: 1px solid rgba(99, 102, 241, 0.38);
+      display: none;
+      flex-direction: column;
+      z-index: 15;
+    }
+    .chat-panel.open { display: flex; }
+    @media (max-width: 720px) {
+      .chat-panel {
+        position: absolute;
+        right: 0;
+        top: 0;
+        bottom: 0;
+        width: 100%;
+        max-width: 340px;
+        box-shadow: -8px 0 30px rgba(0,0,0,0.65);
+      }
+    }
+    .chat-hdr {
+      padding: 10px 12px;
+      border-bottom: 1px solid rgba(99, 102, 241, 0.28);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 700;
+      color: #e2e8f0;
+    }
+    .chat-name {
+      padding: 8px 10px 0;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .chat-name input {
+      flex: 1;
+      padding: 6px 9px;
+      border-radius: 8px;
+      border: 1px solid rgba(148,163,184,0.32);
+      background: rgba(2,6,23,0.7);
+      color: #f8fafc;
+      font-size: 12px;
+    }
+    .chat-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .bubble {
+      padding: 8px 10px;
+      border-radius: 12px;
+      font-size: 12.5px;
+      line-height: 1.4;
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      align-self: flex-start;
+      max-width: 90%;
+      word-break: break-word;
+    }
+    .bubble.mine {
+      background: rgba(79, 70, 229, 0.42);
+      border-color: rgba(129, 140, 248, 0.5);
+      align-self: flex-end;
+    }
+    .bubble.sys {
+      background: rgba(120, 53, 15, 0.35);
+      border-color: rgba(251, 191, 36, 0.4);
+      align-self: center;
+      font-size: 11.5px;
+      color: #fef3c7;
+    }
+    .bubble .meta { font-size: 10.5px; color: #94a3b8; margin-bottom: 2px; font-weight: 600; }
+    .chat-form {
+      padding: 10px;
+      border-top: 1px solid rgba(99, 102, 241, 0.28);
+      display: flex;
+      gap: 6px;
+    }
+    .chat-form input {
+      flex: 1;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(148,163,184,0.35);
+      background: rgba(2,6,23,0.75);
+      color: #f8fafc;
+      font-size: 12.5px;
+      outline: none;
+    }
+    .chat-form input:focus { border-color: #2dd4bf; }
+    .badge {
+      background: #ef4444;
+      color: #fff;
+      font-size: 10px;
+      border-radius: 999px;
+      padding: 1px 5px;
+      min-width: 16px;
+      text-align: center;
+    }
     .foot {
       display: flex;
       align-items: center;
       justify-content: space-between;
       flex-wrap: wrap;
       gap: 8px;
-      padding: 7px 14px;
+      padding: 6px 12px;
       background: rgba(10, 12, 28, 0.96);
       border-top: 1px solid rgba(99, 102, 241, 0.28);
-      font-size: 12px;
+      font-size: 11.5px;
       color: #cbd5e1;
     }
     .foot a { color: #5eead4; text-decoration: none; }
@@ -93,32 +209,55 @@
   <div class="bar">
     <div class="brand">
       <span class="dot"></span>
-      <span>UniversalCast · Live Display</span>
+      <span>UniversalCast</span>
       <span id="status" style="color:#5eead4;font-weight:500;font-size:12px;">Connecting...</span>
     </div>
     <div class="btns">
-      <a class="dl dl-win" href="/download/windows" target="_blank" rel="noopener noreferrer">Download PC (.exe)</a>
-      <a class="dl dl-apk" href="/download/android" target="_blank" rel="noopener noreferrer">Download Android (.apk)</a>
+      <select id="selQuality" title="Stream Quality">
+        <option value="hd">HD Instant</option>
+        <option value="ultra">Ultra Crisp</option>
+        <option value="fast">Fast Saver</option>
+      </select>
+      <button id="btnAudio" class="active" title="Mute/Unmute incoming voice audio">🔊 Speaker ON</button>
+      <button id="btnMic" title="Toggle microphone talkback to sender">🎤 Mic Muted</button>
+      <button id="btnChat">💬 Chat <span id="chatBadge" class="badge" style="display:none;">0</span></button>
       <button id="btnFit">Fit / Fill</button>
       <button id="btnReload">Reload</button>
       <button id="btnFull" class="primary">Full Screen</button>
     </div>
   </div>
-  <div class="stage" id="stage">
-    <div class="hint" id="hint">
-      Waiting for the phone to start casting…<br/>
-      On the phone, tap <strong>Start Browser Cast</strong> in the <strong>Cast</strong> tab.
-      <div style="margin-top:10px;padding:10px;border-radius:12px;background:rgba(15,23,42,0.75);border:1px solid rgba(99,102,241,0.32);font-size:12px;color:#cbd5e1;">
-        <div style="color:#f8fafc;font-weight:700;">Owner: Pankaj (@pankaj26-cmd)</div>
-        <div>© 2026 Pankaj (pankaj26-cmd) · UniversalCast · MIT License</div>
-        <div><a href="https://github.com/pankaj26-cmd/UniversalCast" target="_blank" rel="noopener noreferrer" style="color:#5eead4;">github.com/pankaj26-cmd/UniversalCast</a></div>
+  <div class="main">
+    <div class="stage" id="stage">
+      <div class="hint" id="hint">
+        Waiting for the phone to start casting…<br/>
+        On the phone, tap <strong>Start Browser Cast</strong> in the <strong>Cast</strong> tab.
+        <div style="margin-top:10px;padding:10px;border-radius:12px;background:rgba(15,23,42,0.75);border:1px solid rgba(99,102,241,0.32);font-size:12px;color:#cbd5e1;">
+          <div style="color:#f8fafc;font-weight:700;">Owner: Pankaj (@pankaj26-cmd)</div>
+          <div>© 2026 Pankaj (pankaj26-cmd) · UniversalCast · MIT License</div>
+          <div><a href="https://github.com/pankaj26-cmd/UniversalCast" target="_blank" rel="noopener noreferrer" style="color:#5eead4;">github.com/pankaj26-cmd/UniversalCast</a></div>
+        </div>
+        <div class="hint-dl">
+          <a class="dl dl-win" href="/download/windows" target="_blank" rel="noopener noreferrer">Download PC (.exe)</a>
+          <a class="dl dl-apk" href="/download/android" target="_blank" rel="noopener noreferrer">Download Android (.apk)</a>
+        </div>
       </div>
-      <div class="hint-dl">
-        <a class="dl dl-win" href="/download/windows" target="_blank" rel="noopener noreferrer">Download PC (.exe)</a>
-        <a class="dl dl-apk" href="/download/android" target="_blank" rel="noopener noreferrer">Download Android (.apk)</a>
-      </div>
+      <canvas id="canvas" style="display:none;"></canvas>
+      <img id="screen" alt="Live mirrored phone screen" style="display:none;" />
     </div>
-    <img id="screen" alt="Live mirrored phone screen" style="display:none;" />
+    <aside class="chat-panel" id="chatPanel">
+      <div class="chat-hdr">
+        <span>💬 Live Chat &amp; Voice</span>
+        <button id="btnCloseChat" style="padding:3px 9px;font-size:11px;">Close</button>
+      </div>
+      <div class="chat-name">
+        <input id="viewerName" placeholder="Your name" value="Viewer" maxlength="32" />
+      </div>
+      <div class="chat-list" id="chatList"></div>
+      <form class="chat-form" id="chatForm">
+        <input id="chatInput" placeholder="Type a message..." maxlength="500" autocomplete="off" />
+        <button type="submit" class="primary">Send</button>
+      </form>
+    </aside>
   </div>
   <footer class="foot">
     <span>Owner: <strong>Pankaj (@pankaj26-cmd)</strong> · © 2026 Pankaj (pankaj26-cmd) · UniversalCast · MIT License</span>
@@ -131,23 +270,214 @@
   <script>
     const params = new URLSearchParams(location.search);
     const token = params.get('room') || params.get('t') || '';
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d', { desynchronized: true, alpha: false }) || canvas.getContext('2d');
     const img = document.getElementById('screen');
     const hint = document.getElementById('hint');
     const status = document.getElementById('status');
+    const selQuality = document.getElementById('selQuality');
+    const btnAudio = document.getElementById('btnAudio');
+    const btnMic = document.getElementById('btnMic');
+    const btnChat = document.getElementById('btnChat');
+    const btnCloseChat = document.getElementById('btnCloseChat');
+    const chatPanel = document.getElementById('chatPanel');
+    const chatBadge = document.getElementById('chatBadge');
+    const chatList = document.getElementById('chatList');
+    const chatForm = document.getElementById('chatForm');
+    const chatInput = document.getElementById('chatInput');
+    const viewerName = document.getElementById('viewerName');
     const btnFit = document.getElementById('btnFit');
     const btnReload = document.getElementById('btnReload');
     const btnFull = document.getElementById('btnFull');
-    let ws = null, lastObjUrl = null, frames = 0, fpsCount = 0, lastFpsTs = Date.now(), lastKb = 0;
 
-    function showLive(src) {
+    let ws = null, lastObjUrl = null, frames = 0, fpsCount = 0, lastFpsTs = Date.now(), lastKb = 0;
+    let decoding = false, pendingBlob = null, viewerCount = 0;
+    let speakerMuted = false, micOn = false, commAllowed = true, unread = 0;
+    let audioCtx = null, nextPlayTime = 0;
+    let micStream = null, micProc = null, micSource = null;
+
+    function ensureAudioCtx() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC({ sampleRate: 16000 });
+      }
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+
+    // Play incoming PCM16 LE 16 kHz mono voice frame from sender/other viewer
+    function playVoicePcm16(u8) {
+      if (speakerMuted || !commAllowed || u8.length < 5) return;
+      const ac = ensureAudioCtx();
+      if (!ac) return;
+      const pcmBytes = u8.subarray(3);
+      const samples = Math.floor(pcmBytes.length / 2);
+      if (samples <= 0) return;
+      const buf = ac.createBuffer(1, samples, 16000);
+      const ch = buf.getChannelData(0);
+      const dv = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, samples * 2);
+      for (let i = 0; i < samples; i++) ch[i] = dv.getInt16(i * 2, true) / 32768.0;
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      src.connect(ac.destination);
+      const now = ac.currentTime;
+      if (nextPlayTime < now || nextPlayTime > now + 0.35) nextPlayTime = now + 0.03;
+      src.start(nextPlayTime);
+      nextPlayTime += buf.duration;
+    }
+
+    function downsampleTo16kPcm16(floatData, inRate) {
+      const ratio = inRate / 16000;
+      const outLen = Math.floor(floatData.length / ratio);
+      const out = new Uint8Array(3 + outLen * 2);
+      out[0] = 0x55; out[1] = 0x41; out[2] = 2; // "UA", role=2 (viewer)
+      const dv = new DataView(out.buffer);
+      for (let i = 0; i < outLen; i++) {
+        const s = Math.max(-1, Math.min(1, floatData[Math.floor(i * ratio)] || 0));
+        dv.setInt16(3 + i * 2, s < 0 ? s * 32768 : s * 32767, true);
+      }
+      return out;
+    }
+
+    async function toggleMic() {
+      if (!commAllowed) {
+        appendBubble({ sys: true, text: 'Two-way voice & chat is turned OFF by the sender in Settings.' });
+        chatPanel.classList.add('open');
+        return;
+      }
+      if (micOn) {
+        stopMic();
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        appendBubble({ sys: true, text: 'Microphone requires HTTPS or localhost in this browser.' });
+        chatPanel.classList.add('open');
+        return;
+      }
+      try {
+        const ac = ensureAudioCtx();
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
+        micSource = ac.createMediaStreamSource(micStream);
+        micProc = ac.createScriptProcessor(2048, 1, 1);
+        micProc.onaudioprocess = (ev) => {
+          if (!micOn || !ws || ws.readyState !== 1) return;
+          if (ws.bufferedAmount > 48 * 1024) return;
+          const pkt = downsampleTo16kPcm16(ev.inputBuffer.getChannelData(0), ac.sampleRate);
+          ws.send(pkt.buffer);
+        };
+        micSource.connect(micProc);
+        micProc.connect(ac.destination); // silenced output via zero buffer
+        micOn = true;
+        btnMic.textContent = '🎤 Mic ON';
+        btnMic.classList.add('active');
+        btnMic.classList.remove('danger');
+      } catch (e) {
+        appendBubble({ sys: true, text: 'Mic permission denied: ' + (e.message || e) });
+        chatPanel.classList.add('open');
+      }
+    }
+
+    function stopMic() {
+      micOn = false;
+      try { micProc?.disconnect(); } catch {}
+      try { micSource?.disconnect(); } catch {}
+      try { micStream?.getTracks().forEach(t => t.stop()); } catch {}
+      micProc = null; micSource = null; micStream = null;
+      btnMic.textContent = '🎤 Mic Muted';
+      btnMic.classList.remove('active');
+    }
+
+    function appendBubble(m) {
+      const div = document.createElement('div');
+      if (m.sys) {
+        div.className = 'bubble sys';
+        div.textContent = m.text;
+      } else {
+        const mine = Boolean(m.self);
+        div.className = 'bubble' + (mine ? ' mine' : '');
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        const ts = m.ts ? new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        meta.textContent = `${mine ? 'You' : (m.from || (m.role === 'sender' ? 'Sender' : 'Viewer'))} · ${ts}`;
+        const body = document.createElement('div');
+        body.textContent = m.text;
+        div.appendChild(meta);
+        div.appendChild(body);
+        if (!chatPanel.classList.contains('open') && !mine) {
+          unread++;
+          chatBadge.textContent = String(unread);
+          chatBadge.style.display = 'inline-block';
+        }
+      }
+      chatList.appendChild(div);
+      chatList.scrollTop = chatList.scrollHeight;
+    }
+
+    function updateCommUi() {
+      btnMic.disabled = !commAllowed;
+      if (!commAllowed && micOn) stopMic();
+    }
+
+    // Instant zero-flicker frame rendering via createImageBitmap -> Canvas (fallback to Image)
+    async function renderFrameBlob(blob) {
+      lastKb = Math.round(blob.size / 1024);
+      if (window.createImageBitmap) {
+        pendingBlob = blob;
+        if (decoding) return;
+        decoding = true;
+        try {
+          while (pendingBlob) {
+            const b = pendingBlob;
+            pendingBlob = null;
+            const bmp = await createImageBitmap(b);
+            if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+              canvas.width = bmp.width;
+              canvas.height = bmp.height;
+            }
+            ctx.drawImage(bmp, 0, 0);
+            bmp.close?.();
+            hint.style.display = 'none';
+            img.style.display = 'none';
+            canvas.style.display = 'block';
+            markFrame();
+          }
+        } catch {
+          fallbackBlobToImg(blob);
+        } finally {
+          decoding = false;
+        }
+      } else {
+        fallbackBlobToImg(blob);
+      }
+    }
+
+    function fallbackBlobToImg(blob) {
+      const url = URL.createObjectURL(blob);
       hint.style.display = 'none';
+      canvas.style.display = 'none';
       img.style.display = 'block';
-      img.src = src;
+      img.src = url;
+      if (lastObjUrl) URL.revokeObjectURL(lastObjUrl);
+      lastObjUrl = url;
+      markFrame();
+    }
+
+    function markFrame() {
+      frames++; fpsCount++;
+      const now = Date.now();
+      if (now - lastFpsTs >= 1000) {
+        const fps = (fpsCount * 1000 / (now - lastFpsTs)).toFixed(1);
+        const viewers = viewerCount > 0 ? ` · ${viewerCount} watching` : '';
+        status.textContent = `LIVE · ${fps} FPS · ${lastKb} KB${viewers}`;
+        fpsCount = 0; lastFpsTs = now;
+      }
     }
 
     function connectMjpegFallback() {
       const qs = token ? `?t=${encodeURIComponent(token)}&room=${encodeURIComponent(token)}&r=${Date.now()}` : `?r=${Date.now()}`;
-      img.onload = () => { hint.style.display = 'none'; img.style.display = 'block'; status.textContent = 'LIVE (MJPEG)'; };
+      img.onload = () => { hint.style.display = 'none'; canvas.style.display = 'none'; img.style.display = 'block'; status.textContent = 'LIVE (MJPEG)'; };
       img.onerror = () => { status.textContent = 'Waiting for phone stream...'; setTimeout(connectStream, 2000); };
       img.src = `/stream.mjpeg${qs}`;
     }
@@ -162,21 +492,39 @@
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       status.textContent = 'Connecting globally...';
       ws = new WebSocket(`${proto}//${location.host}/ws/watch?room=${encodeURIComponent(token)}`);
-      ws.binaryType = 'blob';
-      ws.onopen = () => { status.textContent = 'Connected — waiting for frames...'; fpsCount = 0; lastFpsTs = Date.now(); };
+      ws.binaryType = 'arraybuffer';
+      ws.onopen = () => {
+        status.textContent = 'Connected — waiting for frames...';
+        fpsCount = 0; lastFpsTs = Date.now();
+        ws.send(JSON.stringify({ type: 'quality', mode: selQuality.value }));
+      };
       ws.onmessage = (ev) => {
-        if (!(ev.data instanceof Blob)) return;
-        lastKb = Math.round(ev.data.size / 1024);
-        const url = URL.createObjectURL(ev.data);
-        showLive(url);
-        if (lastObjUrl) URL.revokeObjectURL(lastObjUrl);
-        lastObjUrl = url;
-        frames++; fpsCount++;
-        const now = Date.now();
-        if (now - lastFpsTs >= 1000) {
-          const fps = (fpsCount * 1000 / (now - lastFpsTs)).toFixed(1);
-          status.textContent = `LIVE · ${fps} FPS · ${lastKb} KB`;
-          fpsCount = 0; lastFpsTs = now;
+        if (typeof ev.data === 'string') {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'comm_state') {
+              commAllowed = Boolean(msg.enabled);
+              updateCommUi();
+            } else if (msg.type === 'viewer_count') {
+              viewerCount = Number(msg.count || 0);
+            } else if (msg.type === 'chat_history' && Array.isArray(msg.items)) {
+              chatList.innerHTML = '';
+              msg.items.forEach(appendBubble);
+            } else if (msg.type === 'chat') {
+              appendBubble(msg);
+            } else if (msg.type === 'system') {
+              appendBubble({ sys: true, text: msg.text });
+            }
+          } catch {}
+          return;
+        }
+        const ab = ev.data;
+        if (!(ab instanceof ArrayBuffer) || ab.byteLength < 2) return;
+        const u8 = new Uint8Array(ab);
+        if (u8[0] === 0x55 && u8[1] === 0x41) {
+          playVoicePcm16(u8);
+        } else {
+          renderFrameBlob(new Blob([u8], { type: 'image/jpeg' }));
         }
       };
       ws.onerror = () => { status.textContent = 'Retrying via MJPEG...'; };
@@ -186,14 +534,38 @@
       };
     }
 
-    btnFit.onclick = () => img.classList.toggle('fill');
+    selQuality.onchange = () => {
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'quality', mode: selQuality.value }));
+    };
+    btnAudio.onclick = () => {
+      ensureAudioCtx();
+      speakerMuted = !speakerMuted;
+      btnAudio.textContent = speakerMuted ? '🔇 Speaker Muted' : '🔊 Speaker ON';
+      btnAudio.classList.toggle('active', !speakerMuted);
+    };
+    btnMic.onclick = toggleMic;
+    btnChat.onclick = () => {
+      const open = chatPanel.classList.toggle('open');
+      if (open) { unread = 0; chatBadge.style.display = 'none'; chatInput.focus(); }
+    };
+    btnCloseChat.onclick = () => chatPanel.classList.remove('open');
+    chatForm.onsubmit = (e) => {
+      e.preventDefault();
+      const text = chatInput.value.trim();
+      if (!text || !ws || ws.readyState !== 1) return;
+      ws.send(JSON.stringify({ type: 'chat', from: (viewerName.value || 'Viewer').trim(), text }));
+      chatInput.value = '';
+    };
+    btnFit.onclick = () => { canvas.classList.toggle('fill'); img.classList.toggle('fill'); };
     btnReload.onclick = connectStream;
     btnFull.onclick = () => {
       const el = document.documentElement;
       if (!document.fullscreenElement) el.requestFullscreen?.();
       else document.exitFullscreen?.();
     };
+    canvas.ondblclick = () => btnFull.click();
     img.ondblclick = () => btnFull.click();
+    window.addEventListener('beforeunload', stopMic);
     connectStream();
   </script>
 </body>

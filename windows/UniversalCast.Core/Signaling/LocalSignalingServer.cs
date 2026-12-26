@@ -77,6 +77,7 @@ public sealed class LocalSignalingServer : IAsyncDisposable
     public event Action<SignalingPeerContext, RemoteFileTransferStart>? RemoteFileTransferStarted;
     public event Action<SignalingPeerContext, RemoteFileTransferChunk>? RemoteFileTransferChunkReceived;
     public event Action<SignalingPeerContext, RemoteFileTransferError>? RemoteFileTransferErrorReceived;
+    public event Action<SignalingPeerContext, ChatEntry>? ChatMessageReceived;
     public event Action<ErrorInfo>? SecurityAlert;
 
     public LocalSignalingServer(
@@ -576,6 +577,19 @@ public sealed class LocalSignalingServer : IAsyncDisposable
                 catch { }
                 break;
 
+            case SignalingTypes.ChatMessage:
+                if (!peer.IsAuthenticated || !peer.IsApprovedForSession) break;
+                var chatText = TryGetString(msg.Payload, "text");
+                if (!string.IsNullOrWhiteSpace(chatText))
+                {
+                    var chatSender = TryGetString(msg.Payload, "sender") ?? (peer.PeerDisplayName ?? "Peer");
+                    var chatRole = TryGetString(msg.Payload, "role") ?? "sender";
+                    var chatTs = msg.Payload.TryGetProperty("ts", out var tsEl) && tsEl.TryGetInt64(out var tsVal)
+                        ? tsVal : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    ChatMessageReceived?.Invoke(peer, new ChatEntry(chatSender, chatRole, chatText, chatTs, false));
+                }
+                break;
+
             default:
                 await SendErrorAsync(peer, ErrorCatalog.MalformedSignaling($"Unknown message type: {msg.Type}"), token).ConfigureAwait(false);
                 break;
@@ -819,6 +833,33 @@ public sealed class LocalSignalingServer : IAsyncDisposable
             catch { }
         }
     }
+
+    public async Task<bool> SendEncryptedVoiceFrameAsync(SignalingPeerContext peer, byte[] pcm16Bytes, int sampleRate = 16000, int channels = 1, CancellationToken cancellationToken = default)
+    {
+        if (peer.FrameCipher is null || peer.Socket.State != WebSocketState.Open || pcm16Bytes.Length < 2)
+            return false;
+        var encrypted = peer.FrameCipher.EncryptFrame(pcm16Bytes, sampleRate, channels, SessionFrameCipher.FlagVoiceAudio);
+        await peer.SendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (peer.Socket.State != WebSocketState.Open) return false;
+            await peer.Socket.SendAsync(encrypted, WebSocketMessageType.Binary, true, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            peer.SendLock.Release();
+        }
+    }
+
+    public Task SendChatMessageAsync(SignalingPeerContext peer, string sender, string text, string role = "receiver", CancellationToken cancellationToken = default)
+        => SendAsync(peer, SignalingTypes.ChatMessage, new
+        {
+            sender,
+            role,
+            text = text.Trim().Length > 500 ? text.Trim()[..500] : text.Trim(),
+            ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        }, cancellationToken);
 
     public async Task SendAsync(SignalingPeerContext peer, string type, object payload, CancellationToken cancellationToken = default)
     {

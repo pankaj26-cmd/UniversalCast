@@ -11,6 +11,7 @@ import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.view.KeyEvent
 import org.universalcast.app.audio.AndroidAudioPlayer
+import org.universalcast.app.audio.VoiceMicHelper
 import org.universalcast.app.diagnostics.SafeFileLogger
 import org.universalcast.app.files.RemoteFileHelper
 import org.universalcast.app.files.RemoteFileItem
@@ -61,6 +62,7 @@ import org.universalcast.app.signaling.LocalSignalingClient
 import org.universalcast.app.signaling.LocalSignalingServer
 import org.universalcast.app.signaling.PairingDecision
 import org.universalcast.app.signaling.RelayPublisher
+import org.universalcast.app.signaling.RelayViewerClient
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -99,10 +101,20 @@ class MainActivity : ComponentActivity() {
         val fileLogger = SafeFileLogger(this)
         val audioPlayer = AndroidAudioPlayer()
         var onRelayStatus: ((String) -> Unit)? = null
-        val relayPublisher = RelayPublisher { msg ->
-            fileLogger.info("Relay", msg)
-            runOnUiThread { onRelayStatus?.invoke(msg) }
-        }
+        var onRelayVoice: ((ByteArray) -> Unit)? = null
+        var onRelayChat: ((String, String, String, Long, Boolean) -> Unit)? = null
+        var onRelayViewers: ((Int) -> Unit)? = null
+        val relayPublisher = RelayPublisher(
+            onStatus = { msg ->
+                fileLogger.info("Relay", msg)
+                runOnUiThread { onRelayStatus?.invoke(msg) }
+            },
+            onVoiceFrameReceived = { pcm -> onRelayVoice?.invoke(pcm) },
+            onChatReceived = { from, role, text, ts, self ->
+                runOnUiThread { onRelayChat?.invoke(from, role, text, ts, self) }
+            },
+            onViewerCountChanged = { count -> runOnUiThread { onRelayViewers?.invoke(count) } }
+        )
         fileLogger.info("App", "UniversalCast v${UpdateChecker.CURRENT_VERSION} started (log: ${fileLogger.currentLogPath})")
 
         fun dispatchAndroidMediaKey(action: String) {
@@ -151,11 +163,41 @@ class MainActivity : ComponentActivity() {
             var qrCountdown by remember { mutableStateOf("") }
             var inviteCountdown by remember { mutableStateOf("") }
             var statusMessage by remember { mutableStateOf("Starting offline LAN services...") }
-            LaunchedEffect(Unit) { onRelayStatus = { statusMessage = it } }
+            var showChatDialog by remember { mutableStateOf(false) }
+            var chatDraft by remember { mutableStateOf("") }
+            var unreadChatCount by remember { mutableIntStateOf(0) }
+            var chatMessages by remember { mutableStateOf<List<Triple<String, String, Boolean>>>(emptyList()) }
+            var isTalkMicOn by remember { mutableStateOf(false) }
+            var relayViewerCount by remember { mutableIntStateOf(0) }
+            var relayViewerActive by remember { mutableStateOf(false) }
+            var relayViewerQuality by remember { mutableStateOf("hd") }
+            var relayCommAllowed by remember { mutableStateOf(true) }
+            var showGuidedTour by remember { mutableStateOf(false) }
+            var tourStep by remember { mutableIntStateOf(0) }
+
+            fun pushChat(from: String, text: String, isMine: Boolean) {
+                val timeStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+                val header = "${if (isMine) "You" else from} · $timeStr"
+                chatMessages = (chatMessages + Triple(header, text, isMine)).takeLast(100)
+                if (!isMine && !showChatDialog) unreadChatCount++
+            }
+
+            var isSenderMicMuted by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                onRelayStatus = { statusMessage = it }
+                onRelayVoice = { pcm ->
+                    if (settings.allowMutualComm && !isSenderMicMuted) {
+                        audioPlayer.playPcm16(pcm, VoiceMicHelper.SAMPLE_RATE, VoiceMicHelper.CHANNELS)
+                    }
+                }
+                onRelayChat = { from, _, text, _, self ->
+                    if (settings.allowMutualComm || self) pushChat(from, text, self)
+                }
+                onRelayViewers = { count -> relayViewerCount = count }
+            }
             var serverPort by remember { mutableIntStateOf(settings.signalingPort) }
             var isCasting by remember { mutableStateOf(false) }
             var isConnecting by remember { mutableStateOf(false) }
-            var isSenderMicMuted by remember { mutableStateOf(false) }
             var showRemoteFiles by remember { mutableStateOf(false) }
             var remoteFilesPath by remember { mutableStateOf("") }
             var remoteFilesParent by remember { mutableStateOf("") }
@@ -271,10 +313,21 @@ class MainActivity : ComponentActivity() {
             var isRxFullScreen by remember { mutableStateOf(false) }
             var showSplash by remember { mutableStateOf(true) }
 
-            // Short 2.3-second launch animation when app opens
+            // Short 2.3-second launch animation when app opens, then first-time Guided Tour after update
             LaunchedEffect(Unit) {
                 delay(2300L)
                 showSplash = false
+                if (settings.lastSeenTourVersion != UpdateChecker.CURRENT_VERSION) {
+                    tourStep = 0
+                    showGuidedTour = true
+                }
+            }
+
+            fun finishGuidedTour() {
+                showGuidedTour = false
+                val next = settings.copy(lastSeenTourVersion = UpdateChecker.CURRENT_VERSION)
+                settingsRepo.save(next)
+                settings = next
             }
 
             // True immersive fullscreen (hides status/nav bars) + keep screen awake while casting/receiving
@@ -351,6 +404,151 @@ class MainActivity : ComponentActivity() {
             }
             var isBrowserCasting by remember { mutableStateOf(false) }
 
+            var activeRelayViewer by remember { mutableStateOf<RelayViewerClient?>(null) }
+            val voiceMicRouted = remember {
+                VoiceMicHelper(
+                    onPcmChunk = { pcm ->
+                        if (isBrowserCasting && isCasting) relayPublisher.sendVoicePcm16(pcm)
+                        activeRelayViewer?.sendVoicePcm16(pcm)
+                        signalingClient?.sendEncryptedVoiceFrame(pcm, VoiceMicHelper.SAMPLE_RATE, VoiceMicHelper.CHANNELS)
+                        signalingServer?.sendEncryptedVoiceToPeer(pcm, VoiceMicHelper.SAMPLE_RATE, VoiceMicHelper.CHANNELS)
+                    },
+                    onError = { err -> runOnUiThread { isTalkMicOn = false; statusMessage = err } }
+                )
+            }
+            val micPermissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted) {
+                    if (voiceMicRouted.start()) {
+                        isTalkMicOn = true
+                        statusMessage = "Talk Mic ON — you can speak now!"
+                    }
+                } else {
+                    statusMessage = "Microphone permission denied."
+                }
+            }
+
+            fun toggleTalkMic() {
+                if (!settings.allowMutualComm && !relayViewerActive) {
+                    statusMessage = "Enable 'Two-Way Voice & Chat' in Settings first."
+                    return
+                }
+                if (relayViewerActive && !relayCommAllowed) {
+                    statusMessage = "Sender turned OFF two-way voice & chat in Settings."
+                    return
+                }
+                if (isTalkMicOn) {
+                    voiceMicRouted.stop()
+                    isTalkMicOn = false
+                    statusMessage = "Talk Mic muted."
+                } else if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    if (voiceMicRouted.start()) {
+                        isTalkMicOn = true
+                        statusMessage = "Talk Mic ON — speaking live!"
+                    }
+                } else {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+
+            fun sendLiveChat(rawText: String) {
+                val txt = rawText.trim()
+                if (txt.isBlank()) return
+                if (!settings.allowMutualComm && !relayViewerActive) {
+                    statusMessage = "Enable 'Two-Way Voice & Chat' in Settings first."
+                    return
+                }
+                var delivered = false
+                if (isBrowserCasting && isCasting) {
+                    delivered = relayPublisher.sendChat(settings.deviceName, txt) || delivered
+                }
+                activeRelayViewer?.let { rv ->
+                    if (rv.isConnected) delivered = rv.sendChat(settings.deviceName, txt) || delivered
+                }
+                if (signalingClient?.isConnected == true) {
+                    signalingClient?.sendChatMessage(settings.deviceName, txt, "sender")
+                    pushChat(settings.deviceName, txt, true)
+                    delivered = true
+                }
+                if (signalingServer?.sendChatMessage(settings.deviceName, txt, "receiver") == true) {
+                    pushChat(settings.deviceName, txt, true)
+                    delivered = true
+                }
+                if (!delivered) {
+                    pushChat(settings.deviceName, txt, true)
+                }
+                chatDraft = ""
+            }
+
+            fun stopRelayViewer() {
+                activeRelayViewer?.disconnect()
+                activeRelayViewer = null
+                relayViewerActive = false
+                if (isTalkMicOn && !isCasting) {
+                    voiceMicRouted.stop()
+                    isTalkMicOn = false
+                }
+            }
+
+            fun startRelayViewer(roomRaw: String) {
+                val room = roomRaw.trim().uppercase()
+                if (room.isBlank()) return
+                stopRelayViewer()
+                val pub = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                    org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                }
+                val viewer = RelayViewerClient(
+                    onStatus = { msg -> runOnUiThread { rxSessionText = msg; statusMessage = msg } },
+                    onVideoFrame = { jpeg ->
+                        if (!rxDecodeBusy.compareAndSet(false, true)) return@RelayViewerClient
+                        try {
+                            val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+                            val bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts)
+                            if (bmp != null) {
+                                runOnUiThread {
+                                    rxFrameCount++
+                                    receivedBitmap = bmp
+                                    rxSessionText = "RELAY LIVE ${bmp.width}×${bmp.height} · #${rxFrameCount}"
+                                }
+                            }
+                        } catch (_: OutOfMemoryError) {
+                            fileLogger.warn("RelayViewer", "Dropped oversized frame")
+                        } finally {
+                            rxDecodeBusy.set(false)
+                        }
+                    },
+                    onVoiceFrame = { pcm ->
+                        if (!isRxAudioMuted && relayCommAllowed) {
+                            audioPlayer.playPcm16(pcm, VoiceMicHelper.SAMPLE_RATE, VoiceMicHelper.CHANNELS)
+                        }
+                    },
+                    onChatMessage = { from, _, text, _, self ->
+                        runOnUiThread { pushChat(from, text, self) }
+                    },
+                    onCommStateChanged = { enabled ->
+                        runOnUiThread {
+                            relayCommAllowed = enabled
+                            if (!enabled && isTalkMicOn) {
+                                voiceMicRouted.stop()
+                                isTalkMicOn = false
+                            }
+                        }
+                    },
+                    onClosed = { reason ->
+                        runOnUiThread {
+                            relayViewerActive = false
+                            rxSessionText = "Room ended ($reason)"
+                            statusMessage = "Room ended: $reason"
+                        }
+                    }
+                )
+                activeRelayViewer = viewer
+                relayViewerActive = true
+                viewer.connect(pub, room, relayViewerQuality)
+                activeTab = "Receive"
+            }
+
             fun buildWatchUrl(): String {
                 val pub = settingsPublicUrl.trim().trimEnd('/').ifBlank {
                     org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
@@ -426,6 +624,10 @@ class MainActivity : ComponentActivity() {
                 signalingClient?.disconnect()
                 signalingClient = null
                 relayPublisher.disconnect()
+                if (!relayViewerActive) {
+                    voiceMicRouted.stop()
+                    isTalkMicOn = false
+                }
                 ScreenCaptureService.frameListener = null
                 ScreenCaptureService.audioListener = null
                 startService(Intent(this@MainActivity, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
@@ -491,27 +693,34 @@ class MainActivity : ComponentActivity() {
                 port: Int,
                 method: PairingMethod,
                 qrToken: String? = null,
-                inviteCode: String? = null
+                inviteCode: String? = null,
+                fallbackHosts: List<String> = emptyList()
             ) {
                 stopCasting()
                 isConnecting = true
+                var reachedSession = false
+                var selfClient: LocalSignalingClient? = null
                 val client = LocalSignalingClient(
                     trustStore = trustStore,
                     displayName = settings.deviceName,
                     onStatus = { msg -> runOnUiThread { statusMessage = msg } },
                     onPairApproved = {
                         runOnUiThread {
-                            signalingClient?.startSession(960, 540, 15)
+                            signalingClient?.startSession(settings.defaultWidth, settings.defaultHeight, settings.defaultFps)
                         }
                     },
                     onPairRejected = { reason ->
                         runOnUiThread {
+                            if (signalingClient !== selfClient) return@runOnUiThread
+                            signalingClient = null
                             isConnecting = false
                             statusMessage = "Pairing rejected: $reason"
                         }
                     },
                     onSessionReady = {
                         runOnUiThread {
+                            if (signalingClient !== selfClient) return@runOnUiThread
+                            reachedSession = true
                             isConnecting = false
                             canReconnect = false
                             lastEndpoint = Triple(host, port, signalingClient?.remotePeerName ?: "$host:$port")
@@ -583,16 +792,35 @@ class MainActivity : ComponentActivity() {
                     onRemoteFileTransferStart = { st -> handleTransferStart(st) },
                     onRemoteFileTransferChunk = { ck -> handleTransferChunk(ck) },
                     onRemoteFileTransferError = { er -> handleTransferError(er) },
+                    onVideoFrameReceived = { frame ->
+                        if (frame.flags == SessionFrameCipher.FLAG_PCM_AUDIO || frame.flags == SessionFrameCipher.FLAG_VOICE_AUDIO) {
+                            val allowed = frame.flags != SessionFrameCipher.FLAG_VOICE_AUDIO || settings.allowMutualComm
+                            if (allowed && !isSenderMicMuted) audioPlayer.playPcm16(frame.payload, frame.width, frame.height)
+                            return@LocalSignalingClient
+                        }
+                    },
+                    onChatMessageReceived = { sender, _, text, _ ->
+                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, text, false) }
+                    },
                     onClosed = { reason ->
                         runOnUiThread {
+                            if (signalingClient !== selfClient) return@runOnUiThread
+                            if (!reachedSession && fallbackHosts.isNotEmpty()) {
+                                val nextHost = fallbackHosts.first()
+                                statusMessage = "Retrying receiver at $nextHost:$port..."
+                                connectToEndpoint(nextHost, port, method, qrToken, inviteCode, fallbackHosts.drop(1))
+                                return@runOnUiThread
+                            }
+                            signalingClient = null
                             isConnecting = false
                             isCasting = false
                             canReconnect = lastEndpoint != null
                             ScreenCaptureService.frameListener = null
-                            statusMessage = if (canReconnect) "Session ended ($reason) — tap Reconnect" else "Session ended: $reason"
+                            statusMessage = if (canReconnect) "Session ended ($reason) — tap Reconnect" else "Could not reach $host:$port — $reason"
                         }
                     }
                 )
+                selfClient = client
                 signalingClient = client
                 client.connectAndPair(host, port, method, qrToken, inviteCode)
             }
@@ -609,7 +837,13 @@ class MainActivity : ComponentActivity() {
                             if (host.isNullOrBlank()) {
                                 statusMessage = "QR code contains no reachable IP address."
                             } else {
-                                connectToEndpoint(host, res.value.port, PairingMethod.QR_CODE, qrToken = res.value.token)
+                                connectToEndpoint(
+                                    host = host,
+                                    port = res.value.port,
+                                    method = PairingMethod.QR_CODE,
+                                    qrToken = res.value.token,
+                                    fallbackHosts = res.value.hostAddresses.drop(1)
+                                )
                             }
                         }
                         is ValidationResult.Err -> statusMessage = res.message
@@ -656,7 +890,7 @@ class MainActivity : ComponentActivity() {
                 activeQrToken = token
                 activeQrExpSec = exp
                 activeQrConsumed = false
-                val hosts = localIps.firstOrNull() ?: "127.0.0.1"
+                val hosts = localIps.take(3).joinToString(",").ifBlank { "127.0.0.1" }
                 val uri = "universalcast://pair?v=1" +
                     "&id=${URLEncoder.encode(trustStore.deviceId, "UTF-8")}" +
                     "&name=${URLEncoder.encode(settings.deviceName, "UTF-8")}" +
@@ -761,8 +995,9 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onVideoFrameReceived = { frame ->
-                        if (frame.flags == SessionFrameCipher.FLAG_PCM_AUDIO) {
-                            if (!isRxAudioMuted) audioPlayer.playPcm16(frame.payload, frame.width, frame.height)
+                        if (frame.flags == SessionFrameCipher.FLAG_PCM_AUDIO || frame.flags == SessionFrameCipher.FLAG_VOICE_AUDIO) {
+                            val allowed = frame.flags != SessionFrameCipher.FLAG_VOICE_AUDIO || settings.allowMutualComm
+                            if (allowed && !isRxAudioMuted) audioPlayer.playPcm16(frame.payload, frame.width, frame.height)
                             return@LocalSignalingServer
                         }
                         // Drop frame if previous frame is still decoding (prevents OOM/freeze on mobile-to-mobile!)
@@ -864,7 +1099,10 @@ class MainActivity : ComponentActivity() {
                         catch (_: Exception) { "<html><body>UniversalCast Browser Display unavailable</body></html>" }
                     },
                     watchTokenProvider = { watchToken },
-                    autoAcceptTrustedProvider = { settings.autoAcceptTrusted }
+                    autoAcceptTrustedProvider = { settings.autoAcceptTrusted },
+                    onChatMessageReceived = { sender, _, text, _ ->
+                        if (settings.allowMutualComm) runOnUiThread { pushChat(sender, text, false) }
+                    }
                 )
                 val boundPort = server.start(settings.signalingPort)
                 signalingServer = server
@@ -889,6 +1127,8 @@ class MainActivity : ComponentActivity() {
 
                 onDispose {
                     stopCasting()
+                    stopRelayViewer()
+                    voiceMicRouted.stop()
                     audioPlayer.release()
                     mgr.stopDiscovery()
                     server.stop()
@@ -1059,7 +1299,7 @@ class MainActivity : ComponentActivity() {
                                     item {
                                         Card(modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Text("Cast to Any Display Browser (No App Needed)", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
+                                                Text("Guest Browser Cast (Only when receiver has no app)", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
                                                 Text(
                                                     if (settingsPublicUrl.isNotBlank())
                                                         "Relay Mode active — works on ANY network (4G/5G/Wi-Fi). Includes EXE/APK download links."
@@ -1089,13 +1329,19 @@ class MainActivity : ComponentActivity() {
                                                                 val targetRelay = settingsPublicUrl.trim().ifBlank {
                                                                     org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
                                                                 }
-                                                                relayPublisher.connect(targetRelay, watchToken)
+                                                                relayPublisher.connect(targetRelay, watchToken, settings.allowMutualComm, settings.deviceName)
                                                                 val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                                                                 mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
                                                             }
                                                         },
                                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                                     ) { Text(if (isBrowserCasting && isCasting) "Stop Browser Cast" else "Start Browser Cast") }
+                                                    OutlinedButton(onClick = { toggleTalkMic() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                                                        Text(if (isTalkMicOn) "🎤 Talk ON" else "🔇 Talk Off")
+                                                    }
+                                                    OutlinedButton(onClick = { showChatDialog = true; unreadChatCount = 0 }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                                                        Text(if (unreadChatCount > 0) "💬 Chat ($unreadChatCount)" else "💬 Chat")
+                                                    }
                                                     OutlinedButton(onClick = { copyToClipboard("UniversalCast Watch Link", watchUrl) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Copy Link") }
                                                     OutlinedButton(onClick = {
                                                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:$serverPort/watch?t=$watchToken")))
@@ -1153,12 +1399,8 @@ class MainActivity : ComponentActivity() {
                                                         }
                                                     }
                                                     if (isCasting || isConnecting) {
-                                                        OutlinedButton(onClick = {
-                                                            val next = !isSenderMicMuted
-                                                            isSenderMicMuted = next
-                                                            ScreenCaptureService.isMicMuted = next
-                                                            statusMessage = if (next) "Microphone muted" else "Microphone unmuted"
-                                                        }) { Text(if (isSenderMicMuted) "🔇 Mic Muted" else "🎤 Mic ON") }
+                                                        OutlinedButton(onClick = { toggleTalkMic() }) { Text(if (isTalkMicOn) "🎤 Talk ON" else "🔇 Talk Off") }
+                                                        OutlinedButton(onClick = { showChatDialog = true; unreadChatCount = 0 }) { Text(if (unreadChatCount > 0) "💬 ($unreadChatCount)" else "💬 Chat") }
                                                         OutlinedButton(onClick = { stopCasting() }) { Text("Stop") }
                                                     }
                                                 }
@@ -1180,8 +1422,11 @@ class MainActivity : ComponentActivity() {
                                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                         OutlinedButton(onClick = { fitMode = !fitMode }) { Text(if (fitMode) "Fit" else "Fill") }
                                                         OutlinedButton(onClick = { isRxFullScreen = true }) { Text("Full") }
-                                                        if (receivedBitmap != null) {
-                                                            OutlinedButton(onClick = { signalingServer?.stopAllSessions("Disconnected by receiver") }) { Text("Stop") }
+                                                        if (receivedBitmap != null || relayViewerActive) {
+                                                            OutlinedButton(onClick = {
+                                                                if (relayViewerActive) stopRelayViewer()
+                                                                else signalingServer?.stopAllSessions("Disconnected by receiver")
+                                                            }) { Text("Stop") }
                                                         }
                                                     }
                                                 }
@@ -1217,7 +1462,8 @@ class MainActivity : ComponentActivity() {
                                                     OutlinedButton(onClick = { sendMediaOrVolume("vol_down") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🔉-") }
                                                     OutlinedButton(onClick = { sendMediaOrVolume("vol_up") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🔊+") }
                                                     OutlinedButton(onClick = { sendMediaOrVolume("mute") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🔇") }
-                                                    OutlinedButton(onClick = { sendMediaOrVolume("mic_toggle") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("🎤 Mic") }
+                                                    OutlinedButton(onClick = { toggleTalkMic() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text(if (isTalkMicOn) "🎤 Talk ON" else "🔇 Talk Off") }
+                                                    OutlinedButton(onClick = { showChatDialog = true; unreadChatCount = 0 }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text(if (unreadChatCount > 0) "💬 ($unreadChatCount)" else "💬 Chat") }
                                                     OutlinedButton(onClick = {
                                                         isRxAudioMuted = !isRxAudioMuted
                                                         audioPlayer.isMuted = isRxAudioMuted
@@ -1250,16 +1496,36 @@ class MainActivity : ComponentActivity() {
                                                     modifier = Modifier.fillMaxWidth(),
                                                     singleLine = true
                                                 )
-                                                Button(
-                                                    enabled = watchRoomInput.trim().isNotBlank(),
-                                                    onClick = {
-                                                        val pub = settingsPublicUrl.trim().trimEnd('/').ifBlank {
-                                                            org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Button(
+                                                        enabled = watchRoomInput.trim().isNotBlank(),
+                                                        onClick = { startRelayViewer(watchRoomInput) }
+                                                    ) { Text("Watch Live In-App") }
+                                                    OutlinedButton(
+                                                        enabled = watchRoomInput.trim().isNotBlank(),
+                                                        onClick = {
+                                                            val pub = settingsPublicUrl.trim().trimEnd('/').ifBlank {
+                                                                org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
+                                                            }
+                                                            val url = "$pub/watch?room=${watchRoomInput.trim()}"
+                                                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                                         }
-                                                        val url = "$pub/watch?room=${watchRoomInput.trim()}"
-                                                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                    ) { Text("Open in Browser") }
+                                                }
+                                                if (relayViewerActive) {
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        listOf("hd" to "HD Instant", "ultra" to "Ultra Crisp", "fast" to "Fast").forEach { (m, label) ->
+                                                            if (relayViewerQuality == m) {
+                                                                Button(onClick = {}, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(label, fontSize = 11.sp) }
+                                                            } else {
+                                                                OutlinedButton(onClick = {
+                                                                    relayViewerQuality = m
+                                                                    activeRelayViewer?.sendQuality(m)
+                                                                }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(label, fontSize = 11.sp) }
+                                                            }
+                                                        }
                                                     }
-                                                ) { Text("Watch Live (Any Network)") }
+                                                }
                                                 HorizontalDivider()
                                                 Text("Shareable Browser Cast Link (No App Needed)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = primaryTextColor)
                                                 Text(buildShareLink(), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = accentColor)
@@ -1326,6 +1592,14 @@ class MainActivity : ComponentActivity() {
                                                     })
                                                 }
                                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("Allow Two-Way Voice Mic & Live Chat", fontSize = 12.sp, color = primaryTextColor)
+                                                    Switch(checked = settings.allowMutualComm, onCheckedChange = {
+                                                        val next = settings.copy(allowMutualComm = it); settingsRepo.save(next); settings = next
+                                                        relayPublisher.sendCommState(it, settings.deviceName)
+                                                        if (!it && isTalkMicOn) { voiceMicRouted.stop(); isTalkMicOn = false }
+                                                    })
+                                                }
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                                     Text("Send Phone Audio when Casting", fontSize = 12.sp, color = primaryTextColor)
                                                     Switch(checked = settings.audioEnabled, onCheckedChange = {
                                                         val next = settings.copy(audioEnabled = it); settingsRepo.save(next); settings = next
@@ -1357,6 +1631,15 @@ class MainActivity : ComponentActivity() {
                                                         }
                                                     }
                                                 }
+                                            }
+                                        }
+                                    }
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text("Help & Guided Tour", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
+                                                Text("See a quick step-by-step walkthrough of casting, two-way voice mic, chat, and themes.", fontSize = 12.sp, color = mutedTextColor)
+                                                Button(onClick = { tourStep = 0; showGuidedTour = true }) { Text("Start Guided Tour") }
                                             }
                                         }
                                     }
@@ -1494,7 +1777,8 @@ class MainActivity : ComponentActivity() {
                                 OutlinedButton(onClick = { sendMediaOrVolume("vol_down") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🔉-", color = Color.White) }
                                 OutlinedButton(onClick = { sendMediaOrVolume("vol_up") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🔊+", color = Color.White) }
                                 OutlinedButton(onClick = { sendMediaOrVolume("mute") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🔇", color = Color.White) }
-                                OutlinedButton(onClick = { sendMediaOrVolume("mic_toggle") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("🎤", color = Color.White) }
+                                OutlinedButton(onClick = { toggleTalkMic() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(if (isTalkMicOn) "🎤ON" else "🔇Mic", color = Color.White) }
+                                OutlinedButton(onClick = { showChatDialog = true; unreadChatCount = 0 }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(if (unreadChatCount > 0) "💬$unreadChatCount" else "💬", color = Color.White) }
                                 OutlinedButton(onClick = {
                                     isRxAudioMuted = !isRxAudioMuted
                                     audioPlayer.isMuted = isRxAudioMuted
@@ -1507,6 +1791,91 @@ class MainActivity : ComponentActivity() {
                                 Button(onClick = { isRxFullScreen = false }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) { Text("Exit") }
                             }
                         }
+                    }
+
+                    // Live Chat Overlay Dialog (available across Cast, Receive, Browser Cast & Fullscreen)
+                    if (showChatDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showChatDialog = false },
+                            title = { Text("Live Chat & Voice") },
+                            text = {
+                                Column(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedButton(onClick = { toggleTalkMic() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                                            Text(if (isTalkMicOn) "🎤 Talk Mic ON" else "🔇 Talk Mic Off", fontSize = 11.sp)
+                                        }
+                                        if (!settings.allowMutualComm && !relayViewerActive) {
+                                            Button(onClick = {
+                                                val next = settings.copy(allowMutualComm = true); settingsRepo.save(next); settings = next
+                                                relayPublisher.sendCommState(true, settings.deviceName)
+                                            }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("Enable Comm", fontSize = 11.sp) }
+                                        }
+                                    }
+                                    LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 120.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (chatMessages.isEmpty()) {
+                                            item { Text("No messages yet. Say hello!", fontSize = 12.sp, color = Color(0xFF94A3B8)) }
+                                        }
+                                        items(chatMessages) { (hdr, msg, mine) ->
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth().background(
+                                                    if (mine) Color(0x444F46E5) else Color(0x28FFFFFF),
+                                                    RoundedCornerShape(10.dp)
+                                                ).padding(8.dp)
+                                            ) {
+                                                Text(hdr, fontSize = 10.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.SemiBold)
+                                                Text(msg, fontSize = 13.sp, color = Color.White)
+                                            }
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedTextField(
+                                            value = chatDraft,
+                                            onValueChange = { chatDraft = it },
+                                            placeholder = { Text("Type message...") },
+                                            modifier = Modifier.weight(1f),
+                                            singleLine = true
+                                        )
+                                        Button(onClick = { sendLiveChat(chatDraft) }) { Text("Send") }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { showChatDialog = false }) { Text("Close") }
+                            }
+                        )
+                    }
+
+                    // First-Time After Update & Replayable Guided Tour Overlay
+                    if (showGuidedTour) {
+                        val steps = listOf(
+                            "Welcome to UniversalCast v${UpdateChecker.CURRENT_VERSION}!" to "This quick tour shows what's new: sharper instant HD streaming, two-way voice talkback, live chat everywhere, and reliable mobile-to-mobile casting.",
+                            "Cast Tab — Share Anywhere" to "Scan a receiver QR, tap a LAN device, or press 'Start Browser Cast' to get a Room Code link that works on ANY network (4G/5G/Wi-Fi) worldwide.",
+                            "Receive Tab — Watch In-App" to "Share your QR/Invite Code for same Wi-Fi casting, OR enter another phone's 8-char Room Code and tap 'Watch Live In-App' for zero-setup global mirroring.",
+                            "Two-Way Voice Mic & Live Chat" to "Turn ON 'Allow Two-Way Voice Mic & Live Chat' in Settings (or tap Enable Comm inside Chat). Then use Talk Mic and Chat on Cast, Receive, Browser, and Fullscreen!",
+                            "Themes, Files & In-App Updates" to "Switch Spatial Glass / Daylight Crisp / Stage Focus themes, browse/save sender files, and install updates right inside the app without opening a browser.",
+                            "You're All Set!" to "You can replay this Guided Tour anytime from Settings → Help & Guided Tour. © 2026 Pankaj (pankaj26-cmd)."
+                        )
+                        val (tTitle, tBody) = steps[tourStep.coerceIn(0, steps.lastIndex)]
+                        AlertDialog(
+                            onDismissRequest = { finishGuidedTour() },
+                            title = { Text("${tourStep + 1}/${steps.size} · $tTitle") },
+                            text = { Text(tBody, fontSize = 14.sp, lineHeight = 20.sp) },
+                            confirmButton = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (tourStep > 0) {
+                                        TextButton(onClick = { tourStep-- }) { Text("Back") }
+                                    }
+                                    if (tourStep < steps.lastIndex) {
+                                        Button(onClick = { tourStep++ }) { Text("Next") }
+                                    } else {
+                                        Button(onClick = { finishGuidedTour() }) { Text("Done") }
+                                    }
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { finishGuidedTour() }) { Text("Skip") }
+                            }
+                        )
                     }
 
                     // Remote Sender Files Browser Dialog
@@ -1670,8 +2039,9 @@ class MainActivity : ComponentActivity() {
             val n = name.lowercase()
             return when {
                 n.startsWith("wlan") -> 0
-                n.startsWith("ap") || n.startsWith("swlan") || n.startsWith("softap") -> 1
+                n.startsWith("ap") || n.startsWith("swlan") || n.startsWith("softap") || n.startsWith("tether") || n.startsWith("bridge") -> 1
                 n.startsWith("rndis") || n.startsWith("eth") -> 2
+                n.startsWith("tun") || n.startsWith("ppp") -> 7
                 n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("pdp") -> 9
                 else -> 5
             }

@@ -37,11 +37,12 @@ class LocalSignalingClient(
     private val onRemoteFileTransferStart: (JSONObject) -> Unit = {},
     private val onRemoteFileTransferChunk: (JSONObject) -> Unit = {},
     private val onRemoteFileTransferError: (JSONObject) -> Unit = {},
+    private val onChatMessageReceived: (sender: String, role: String, text: String, ts: Long) -> Unit = { _, _, _, _ -> },
     private val onClosed: (reason: String) -> Unit
 ) {
     private val client = OkHttpClient.Builder()
         .pingInterval(15, TimeUnit.SECONDS)
-        .connectTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
@@ -179,6 +180,17 @@ class LocalSignalingClient(
                     "remote_file_transfer_error" -> {
                         onRemoteFileTransferError(payload)
                     }
+                    "chat_message" -> {
+                        val txt = payload.optString("text", "")
+                        if (txt.isNotBlank()) {
+                            onChatMessageReceived(
+                                payload.optString("sender", remotePeerName),
+                                payload.optString("role", "receiver"),
+                                txt,
+                                payload.optLong("ts", System.currentTimeMillis())
+                            )
+                        }
+                    }
                     "error" -> {
                         val msg = payload.optString("message", payload.optString("title", "Signaling error"))
                         onPairRejected(msg)
@@ -191,7 +203,8 @@ class LocalSignalingClient(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                onClosed(t.message ?: "Could not reach receiver")
+                val detail = t.message?.takeIf { it.isNotBlank() } ?: "Could not reach receiver"
+                onClosed("$detail (Check same Wi-Fi/Hotspot, or use Room Code for Any Network)")
                 this@LocalSignalingClient.webSocket = null
             }
 
@@ -228,6 +241,22 @@ class LocalSignalingClient(
         val ws = webSocket ?: return false
         val encrypted = cipher.encryptFrame(pcm16Bytes, sampleRate, channels, SessionFrameCipher.FLAG_PCM_AUDIO)
         return ws.send(encrypted.toByteString(0, encrypted.size))
+    }
+
+    fun sendEncryptedVoiceFrame(pcm16Bytes: ByteArray, sampleRate: Int = 16000, channels: Int = 1): Boolean {
+        val cipher = frameCipher ?: return false
+        val ws = webSocket ?: return false
+        if (ws.queueSize() > 64 * 1024L) return false
+        val encrypted = cipher.encryptFrame(pcm16Bytes, sampleRate, channels, SessionFrameCipher.FLAG_VOICE_AUDIO)
+        return ws.send(encrypted.toByteString(0, encrypted.size))
+    }
+
+    fun sendChatMessage(sender: String, text: String, role: String = "sender") {
+        send("chat_message", JSONObject()
+            .put("sender", sender)
+            .put("role", role)
+            .put("text", text.trim().take(500))
+            .put("ts", System.currentTimeMillis()))
     }
 
     fun send(type: String, payload: JSONObject) {

@@ -59,6 +59,7 @@ public sealed class LocalSignalingClient : IAsyncDisposable
     public event Action<RemoteFileTransferStart>? RemoteFileTransferStarted;
     public event Action<RemoteFileTransferChunk>? RemoteFileTransferChunkReceived;
     public event Action<RemoteFileTransferError>? RemoteFileTransferErrorReceived;
+    public event Action<ChatEntry>? ChatMessageReceived;
 
     public LocalSignalingClient(DeviceIdentity identity, string displayName, SafeLogger logger)
     {
@@ -194,6 +195,35 @@ public sealed class LocalSignalingClient : IAsyncDisposable
             _sendLock.Release();
         }
     }
+
+    public async Task<bool> SendEncryptedVoiceFrameAsync(byte[] pcm16Bytes, int sampleRate = 16000, int channels = 1, CancellationToken cancellationToken = default)
+    {
+        if (_frameCipher is null || _ws is null || _ws.State != WebSocketState.Open || pcm16Bytes.Length < 2)
+            return false;
+
+        var encrypted = _frameCipher.EncryptFrame(pcm16Bytes, sampleRate, channels, SessionFrameCipher.FlagVoiceAudio);
+        await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_ws.State != WebSocketState.Open)
+                return false;
+            await _ws.SendAsync(encrypted, WebSocketMessageType.Binary, true, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
+    }
+
+    public Task SendChatMessageAsync(string sender, string text, string role = "sender", CancellationToken cancellationToken = default)
+        => SendAsync(SignalingTypes.ChatMessage, new
+        {
+            sender,
+            role,
+            text = text.Trim().Length > 500 ? text.Trim()[..500] : text.Trim(),
+            ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        }, cancellationToken);
 
     public Task StopSessionAsync(string reason = "Stopped by sender", CancellationToken cancellationToken = default)
         => SendAsync(SignalingTypes.SessionStop, new { reason }, cancellationToken);
@@ -425,6 +455,18 @@ public sealed class LocalSignalingClient : IAsyncDisposable
                     if (er is not null) RemoteFileTransferErrorReceived?.Invoke(er);
                 }
                 catch { }
+                break;
+
+            case SignalingTypes.ChatMessage:
+                var chatText = TryGetString(msg.Payload, "text");
+                if (!string.IsNullOrWhiteSpace(chatText))
+                {
+                    var chatSender = TryGetString(msg.Payload, "sender") ?? (RemotePeer?.DisplayName ?? "Peer");
+                    var chatRole = TryGetString(msg.Payload, "role") ?? "receiver";
+                    var chatTs = msg.Payload.TryGetProperty("ts", out var tsEl) && tsEl.TryGetInt64(out var tsVal)
+                        ? tsVal : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    ChatMessageReceived?.Invoke(new ChatEntry(chatSender, chatRole, chatText, chatTs, false));
+                }
                 break;
 
             case SignalingTypes.Error:

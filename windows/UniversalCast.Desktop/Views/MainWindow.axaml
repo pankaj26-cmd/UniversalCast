@@ -197,6 +197,8 @@
                                         <Button Classes="primary" Content="Connect &amp; Cast Screen" Command="{Binding ConnectAndCastCommand}" />
                                         <Button Classes="primary" Content="{Binding ReconnectButtonText}" IsVisible="{Binding CanReconnect}" Command="{Binding ReconnectLastCommand}" />
                                         <Button Content="{Binding SenderMicButtonText}" Command="{Binding ToggleSenderMicMuteCommand}" />
+                                        <Button Content="{Binding TalkMicButtonText}" ToolTip.Tip="Two-way voice mic talkback" Command="{Binding ToggleTalkMicCommand}" />
+                                        <Button Content="{Binding ChatButtonText}" Command="{Binding ToggleChatCommand}" />
                                         <Button Content="Test Local Capture" Command="{Binding PreviewLocalCaptureCommand}" />
                                         <Button Classes="danger" Content="Stop Casting" Command="{Binding CancelOrStopCastCommand}" />
                                     </StackPanel>
@@ -277,6 +279,8 @@
                                                 <Button Content="🔊 +" ToolTip.Tip="Sender Volume Up" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="9,4" />
                                                 <Button Content="🔇" ToolTip.Tip="Sender Mute" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="9,4" />
                                                 <Button Content="🎤 Sender Mic" ToolTip.Tip="Mute/Unmute Sender Mic" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mic_toggle" Padding="9,4" />
+                                                <Button Content="{Binding TalkMicButtonText}" ToolTip.Tip="Two-way voice mic talkback" Command="{Binding ToggleTalkMicCommand}" Padding="9,4" />
+                                                <Button Content="{Binding ChatButtonText}" Command="{Binding ToggleChatCommand}" Padding="9,4" />
                                                 <Button Content="{Binding ReceiverAudioButtonText}" Command="{Binding ToggleReceiverAudioMuteCommand}" Padding="9,4" />
                                                 <Button Content="📁 Open File" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="10,4" />
                                             </StackPanel>
@@ -344,6 +348,7 @@
                                     <CheckBox Content="Preserve full native sender resolution (zero downscaling)" IsChecked="{Binding SettingsPreserveNativeRes}" />
                                     <CheckBox Content="Allow receiver to Play/Pause media &amp; adjust volume on this PC" IsChecked="{Binding SettingsAllowMediaControl}" />
                                     <CheckBox Content="Allow receiver to browse &amp; open/play any file on this PC (explicit opt-in)" IsChecked="{Binding SettingsAllowRemoteFileAccess}" />
+                                    <CheckBox Content="Allow Two-Way Voice Mic &amp; Live Chat (Mutual Communication across Cast, Receive &amp; Fullscreen)" IsChecked="{Binding SettingsAllowMutualComm}" />
                                     <CheckBox Content="Allow receiver to control mouse/keyboard on this PC (explicit opt-in)" IsChecked="{Binding SettingsAllowRemoteControl}" />
                                     <StackPanel Spacing="6">
                                         <TextBlock Text="Any-Network Relay Server URL (optional ws:// or wss:// for cross-network)" FontSize="12" Foreground="{Binding ThemeMuted}" />
@@ -356,6 +361,7 @@
                                     <StackPanel Orientation="Horizontal" Spacing="12">
                                         <Button Classes="primary" Content="Save Settings" Command="{Binding SaveSettingsCommand}" />
                                         <Button Content="Restore Safe Defaults" Command="{Binding RestoreDefaultSettingsCommand}" />
+                                        <Button Content="Start Guided Tour" Command="{Binding OpenGuidedTourCommand}" />
                                     </StackPanel>
                                     <TextBlock Text="{Binding SettingsFeedback}" Foreground="#4ADE80" FontSize="12" />
                                 </StackPanel>
@@ -449,6 +455,8 @@
                     <Button Content="🔊 +" ToolTip.Tip="Volume Up" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="vol_up" Padding="8,4" />
                     <Button Content="🔇" ToolTip.Tip="Mute / Unmute" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mute" Padding="8,4" />
                     <Button Content="🎤 Mic" ToolTip.Tip="Mute/Unmute Sender Mic" Command="{Binding SendReceiverMediaActionCommand}" CommandParameter="mic_toggle" Padding="8,4" />
+                    <Button Content="{Binding TalkMicButtonText}" Command="{Binding ToggleTalkMicCommand}" Padding="8,4" />
+                    <Button Content="{Binding ChatButtonText}" Command="{Binding ToggleChatCommand}" Padding="8,4" />
                     <Button Content="{Binding ReceiverAudioButtonText}" Command="{Binding ToggleReceiverAudioMuteCommand}" Padding="9,4" />
                     <Button Content="📁 Files" Command="{Binding OpenRemoteFilesBrowserCommand}" Padding="9,4" />
                     <Button Content="Fit / Fill" Command="{Binding ToggleVideoFitCommand}" Padding="10,4" />
@@ -519,6 +527,59 @@
                 </StackPanel>
             </Border>
         </Border>
+        <!-- Live Chat & Two-Way Voice Overlay (works across Cast, Receive & Fullscreen) -->
+        <Border Grid.RowSpan="3" IsVisible="{Binding IsChatOpen}" Background="#99020617">
+            <Border Classes="card" Width="460" Height="520" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="20" BorderBrush="#6366F1" BorderThickness="2">
+                <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Text="💬 Live Chat &amp; Voice" FontSize="19" FontWeight="Bold" Foreground="{Binding ThemeText}" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="danger" Content="Close" Command="{Binding CloseChatCommand}" Padding="10,4" />
+                    </Grid>
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
+                        <Button Content="{Binding TalkMicButtonText}" Command="{Binding ToggleTalkMicCommand}" Padding="10,5" />
+                        <Button Classes="primary" Content="Enable Comm" IsVisible="{Binding !SettingsAllowMutualComm}" Command="{Binding EnableMutualCommQuickCommand}" Padding="10,5" />
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding ChatMessages}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="models:ChatEntry">
+                                    <Border Background="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemePanel}" CornerRadius="10" Padding="10,8" Margin="0,4">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="{Binding HeaderLabel}" FontSize="10" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding Text}" FontSize="13" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeText}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox Grid.Column="0" Text="{Binding ChatDraftText}" Watermark="Type a message..." />
+                        <Button Grid.Column="1" Classes="primary" Content="Send" Command="{Binding SendChatCommand}" Padding="14,6" />
+                    </Grid>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- First-Time After Update & Replayable Guided Tour Overlay -->
+        <Border Grid.RowSpan="3" IsVisible="{Binding IsGuidedTourOpen}" Background="#CC020617">
+            <Border Classes="card" Width="500" HorizontalAlignment="Center" VerticalAlignment="Center" BorderBrush="#2DD4BF" BorderThickness="2">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="{Binding TourProgressLabel}" FontSize="12" FontWeight="SemiBold" Foreground="#2DD4BF" />
+                    <TextBlock Text="{Binding TourStepTitle}" FontSize="20" FontWeight="Bold" Foreground="{Binding ThemeText}" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding TourStepBody}" FontSize="14" Foreground="{Binding ThemeMuted}" TextWrapping="Wrap" LineHeight="22" />
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                        <Button Grid.Column="0" Content="Skip" Command="{Binding FinishGuidedTourCommand}" />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                            <Button Content="Back" IsVisible="{Binding CanTourGoBack}" Command="{Binding TourBackCommand}" />
+                            <Button Classes="primary" Content="Next" IsVisible="{Binding CanTourGoNext}" Command="{Binding TourNextCommand}" />
+                            <Button Classes="primary" Content="Done" IsVisible="{Binding IsTourLastStep}" Command="{Binding FinishGuidedTourCommand}" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Border>
+
         <!-- Launch Splash Animation (2.3 seconds on startup) -->
         <Grid Grid.RowSpan="3" IsVisible="{Binding IsSplashVisible}" Opacity="{Binding SplashOpacity}" Background="{Binding ThemeBg}">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16">

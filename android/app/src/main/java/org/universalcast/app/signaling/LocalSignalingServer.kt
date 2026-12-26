@@ -64,13 +64,15 @@ class LocalSignalingServer(
     private val browserCastHtmlProvider: () -> String = { "<html><body>UniversalCast Web Sender</body></html>" },
     private val browserWatchHtmlProvider: () -> String = { "<html><body>UniversalCast Live Viewer</body></html>" },
     private val watchTokenProvider: () -> String = { "" },
-    private val autoAcceptTrustedProvider: () -> Boolean = { false }
+    private val autoAcceptTrustedProvider: () -> Boolean = { false },
+    private val onChatMessageReceived: (sender: String, role: String, text: String, ts: Long) -> Unit = { _, _, _, _ -> }
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
     private val activeSockets = CopyOnWriteArrayList<Socket>()
     private val mjpegClients = CopyOnWriteArrayList<Pair<Socket, BufferedOutputStream>>()
     @Volatile private var activeSender: ((String, JSONObject) -> Unit)? = null
+    @Volatile private var activeVoiceSender: ((ByteArray, Int, Int) -> Unit)? = null
     @Volatile private var lastBroadcastMs: Long = 0L
     var listeningPort: Int = 48210
         private set
@@ -112,6 +114,21 @@ class LocalSignalingServer(
         }, "uc-ws-send").apply { isDaemon = true; start() }
         return true
     }
+
+    fun sendEncryptedVoiceToPeer(pcm16Bytes: ByteArray, sampleRate: Int = 16000, channels: Int = 1): Boolean {
+        val sender = activeVoiceSender ?: return false
+        Thread({
+            try { sender(pcm16Bytes, sampleRate, channels) } catch (_: Exception) {}
+        }, "uc-ws-voice").apply { isDaemon = true; start() }
+        return true
+    }
+
+    fun sendChatMessage(sender: String, text: String, role: String = "receiver"): Boolean =
+        sendToActivePeer("chat_message", JSONObject()
+            .put("sender", sender)
+            .put("role", role)
+            .put("text", text.trim().take(500))
+            .put("ts", System.currentTimeMillis()))
 
     fun start(preferredPort: Int = 48210): Int {
         if (running.getAndSet(true)) return listeningPort
@@ -300,6 +317,13 @@ class LocalSignalingServer(
 
             // Send initial server hello
             activeSender = { t, p -> sendJson(t, p) }
+            activeVoiceSender = { pcm, sr, ch ->
+                val cipher = frameCipher
+                if (cipher != null) {
+                    val enc = cipher.encryptFrame(pcm, sr, ch, SessionFrameCipher.FLAG_VOICE_AUDIO)
+                    writeWsFrame(rawOut, writeLock, 0x2, enc)
+                }
+            }
             sendJson(
                 "hello",
                 JSONObject()
@@ -553,6 +577,20 @@ class LocalSignalingServer(
                             "remote_file_transfer_error" -> {
                                 if (authenticated && approved) onRemoteFileTransferError(payload)
                             }
+
+                            "chat_message" -> {
+                                if (authenticated && approved) {
+                                    val txt = payload.optString("text", "")
+                                    if (txt.isNotBlank()) {
+                                        onChatMessageReceived(
+                                            payload.optString("sender", peerName),
+                                            payload.optString("role", "sender"),
+                                            txt,
+                                            payload.optLong("ts", System.currentTimeMillis())
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -561,7 +599,10 @@ class LocalSignalingServer(
             onDiagnostic("Connection error: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
             activeSockets.remove(socket)
-            if (activeSockets.isEmpty()) activeSender = null
+            if (activeSockets.isEmpty()) {
+                activeSender = null
+                activeVoiceSender = null
+            }
             try { socket.close() } catch (_: Exception) {}
             if (approved) onSessionStopped("Peer disconnected")
         }

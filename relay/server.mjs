@@ -1,7 +1,10 @@
 // Zero-dependency UniversalCast Any-Network Browser Relay Server
 // © 2026 Pankaj (pankaj26-cmd) · MIT License
-// Supports BOTH WebSocket live viewing (/ws/watch) AND MJPEG fallback (/stream.mjpeg)
-// so streaming works reliably through Railway/Cloudflare proxies across ANY country.
+// Supports:
+//   - Instant WebSocket live video (/ws/watch) with zero proxy buffering
+//   - MJPEG HTTP fallback (/stream.mjpeg) for Smart TVs & legacy browsers
+//   - Two-way live voice mic audio ("UA" binary frames: [0x55, 0x41, role, ...PCM16LE@16kHz])
+//   - Two-way live chat & quality control JSON text messages
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -13,6 +16,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_URL = 'https://github.com/pankaj26-cmd/UniversalCast';
 const LATEST_RELEASE_URL = `${REPO_URL}/releases/latest`;
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const MAX_CHAT_HISTORY = 50;
 
 const watchHtmlPath = path.join(__dirname, 'browser_watch.html');
 const watchHtml = fs.existsSync(watchHtmlPath)
@@ -21,7 +25,10 @@ const watchHtml = fs.existsSync(watchHtmlPath)
 
 const mjpegViewers = new Map(); // roomId -> Set<ServerResponse>
 const wsViewers = new Map();    // roomId -> Set<net.Socket>
+const wsPublishers = new Map(); // roomId -> Set<net.Socket>
 const lastFrames = new Map();   // roomId -> Buffer
+const chatHistory = new Map();  // roomId -> Array<object>
+const commEnabled = new Map();  // roomId -> boolean
 const activeRooms = new Map();  // roomId -> timestamp
 
 function sanitizeRoom(urlObj) {
@@ -50,22 +57,49 @@ function encodeWsFrame(opcode, payloadBuf) {
   return Buffer.concat([header, payloadBuf]);
 }
 
+function safeWrite(sock, set, packet, maxQueueBytes = 0) {
+  if (sock.destroyed || !sock.writable) {
+    if (set) set.delete(sock);
+    return false;
+  }
+  if (maxQueueBytes > 0 && sock.writableLength > maxQueueBytes) return false;
+  try {
+    sock.write(packet);
+    return true;
+  } catch {
+    if (set) set.delete(sock);
+    return false;
+  }
+}
+
+function broadcastJson(room, obj, excludeSock = null) {
+  const textBuf = Buffer.from(JSON.stringify(obj), 'utf8');
+  const packet = encodeWsFrame(0x1, textBuf);
+  const vset = wsViewers.get(room);
+  if (vset) {
+    for (const sock of vset) {
+      if (sock !== excludeSock) safeWrite(sock, vset, packet, 512 * 1024);
+    }
+  }
+  const pset = wsPublishers.get(room);
+  if (pset) {
+    for (const sock of pset) {
+      if (sock !== excludeSock) safeWrite(sock, pset, packet, 512 * 1024);
+    }
+  }
+}
+
 function broadcastFrame(room, jpegBuf) {
   lastFrames.set(room, jpegBuf);
   activeRooms.set(room, Date.now());
 
-  // 1. WebSocket viewers (zero proxy buffering, lowest latency India <-> US <-> AU)
+  // 1. WebSocket viewers (zero proxy buffering, lowest latency globally)
   const wset = wsViewers.get(room);
   if (wset && wset.size > 0) {
     const wsPacket = encodeWsFrame(0x2, jpegBuf);
     for (const sock of wset) {
-      if (sock.destroyed || !sock.writable) {
-        wset.delete(sock);
-        continue;
-      }
-      // Tight backpressure so viewers stay REAL-TIME instead of falling seconds behind!
-      if (sock.writableLength > 256 * 1024) continue;
-      try { sock.write(wsPacket); } catch { wset.delete(sock); }
+      // Allow crisp HD frames (up to ~120 KB) through cleanly while still dropping stale backlog
+      safeWrite(sock, wset, wsPacket, 384 * 1024);
     }
   }
 
@@ -87,10 +121,98 @@ function broadcastFrame(room, jpegBuf) {
   }
 }
 
+function broadcastVoice(room, voiceBuf, senderSock, fromPublisher) {
+  // Always gate relay voice if sender explicitly disabled comm
+  if (commEnabled.get(room) === false) return;
+  const packet = encodeWsFrame(0x2, voiceBuf);
+
+  if (fromPublisher) {
+    // Publisher voice -> all viewers
+    const vset = wsViewers.get(room);
+    if (vset) {
+      for (const sock of vset) {
+        if (sock !== senderSock) safeWrite(sock, vset, packet, 64 * 1024);
+      }
+    }
+  } else {
+    // Viewer voice -> publisher(s) + other viewers
+    const pset = wsPublishers.get(room);
+    if (pset) {
+      for (const sock of pset) {
+        if (sock !== senderSock) safeWrite(sock, pset, packet, 64 * 1024);
+      }
+    }
+    const vset = wsViewers.get(room);
+    if (vset) {
+      for (const sock of vset) {
+        if (sock !== senderSock) safeWrite(sock, vset, packet, 64 * 1024);
+      }
+    }
+  }
+}
+
+function sendViewerCount(room) {
+  const count = wsViewers.get(room)?.size || 0;
+  broadcastJson(room, { type: 'viewer_count', count });
+}
+
+function handleTextMessage(room, rawText, socket, isPublisher) {
+  let msg;
+  try { msg = JSON.parse(rawText); } catch { return; }
+  if (!msg || typeof msg !== 'object') return;
+  activeRooms.set(room, Date.now());
+
+  if (msg.type === 'comm_state' && isPublisher) {
+    const enabled = Boolean(msg.enabled);
+    commEnabled.set(room, enabled);
+    broadcastJson(room, { type: 'comm_state', enabled, senderName: String(msg.senderName || 'Sender').slice(0, 48) });
+    return;
+  }
+
+  if (msg.type === 'quality' && !isPublisher) {
+    const mode = ['ultra', 'hd', 'fast'].includes(msg.mode) ? msg.mode : 'hd';
+    const packet = encodeWsFrame(0x1, Buffer.from(JSON.stringify({ type: 'quality', mode }), 'utf8'));
+    const pset = wsPublishers.get(room);
+    if (pset) {
+      for (const ps of pset) safeWrite(ps, pset, packet, 128 * 1024);
+    }
+    return;
+  }
+
+  if (msg.type === 'chat') {
+    if (commEnabled.get(room) === false) {
+      try {
+        socket.write(encodeWsFrame(0x1, Buffer.from(JSON.stringify({
+          type: 'system',
+          text: 'Mutual communication & chat is disabled by the sender (Settings → Allow Two-Way Voice & Chat).'
+        }), 'utf8')));
+      } catch {}
+      return;
+    }
+    const text = String(msg.text || '').trim().slice(0, 500);
+    if (!text) return;
+    const chatObj = {
+      type: 'chat',
+      id: String(msg.id || crypto.randomUUID()),
+      from: String(msg.from || (isPublisher ? 'Sender' : 'Viewer')).trim().slice(0, 40) || (isPublisher ? 'Sender' : 'Viewer'),
+      role: isPublisher ? 'sender' : 'viewer',
+      text,
+      ts: Date.now()
+    };
+    let hist = chatHistory.get(room);
+    if (!hist) { hist = []; chatHistory.set(room, hist); }
+    hist.push(chatObj);
+    if (hist.length > MAX_CHAT_HISTORY) hist.shift();
+    broadcastJson(room, chatObj, socket);
+    // Echo back normalized message so sender confirms delivery
+    safeWrite(socket, isPublisher ? wsPublishers.get(room) : wsViewers.get(room), encodeWsFrame(0x1, Buffer.from(JSON.stringify({ ...chatObj, self: true }), 'utf8')));
+  }
+}
+
 async function resolveLatestAsset(ext) {
   try {
     const r = await fetch('https://api.github.com/repos/pankaj26-cmd/UniversalCast/releases/latest', {
-      headers: { 'User-Agent': 'UniversalCast-Relay/1.0', Accept: 'application/vnd.github+json' }
+      headers: { 'User-Agent': 'UniversalCast-Relay/1.5', Accept: 'application/vnd.github+json' }
     });
     if (r.ok) {
       const json = await r.json();
@@ -113,7 +235,7 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-    res.end(JSON.stringify({ ok: true, rooms: activeRooms.size, author: 'Pankaj (pankaj26-cmd)' }));
+    res.end(JSON.stringify({ ok: true, version: '1.5.0', rooms: activeRooms.size, author: 'Pankaj (pankaj26-cmd)' }));
     return;
   }
 
@@ -192,43 +314,7 @@ function acceptWebSocket(req, socket) {
   return true;
 }
 
-server.on('upgrade', (req, socket) => {
-  const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-  const room = sanitizeRoom(urlObj);
-  if (!room) { socket.destroy(); return; }
-
-  // Viewer WebSocket: /ws/watch?room=CODE
-  if (urlObj.pathname.startsWith('/ws/watch')) {
-    if (!acceptWebSocket(req, socket)) { socket.destroy(); return; }
-    if (!wsViewers.has(room)) wsViewers.set(room, new Set());
-    wsViewers.get(room).add(socket);
-
-    const last = lastFrames.get(room);
-    if (last) {
-      try { socket.write(encodeWsFrame(0x2, last)); } catch {}
-    }
-
-    const pingIv = setInterval(() => {
-      if (socket.destroyed || !socket.writable) { clearInterval(pingIv); return; }
-      try { socket.write(encodeWsFrame(0x9, Buffer.alloc(0))); } catch { clearInterval(pingIv); }
-    }, 20_000);
-
-    const cleanup = () => {
-      clearInterval(pingIv);
-      const set = wsViewers.get(room);
-      if (set) { set.delete(socket); if (set.size === 0) wsViewers.delete(room); }
-    };
-    socket.on('close', cleanup);
-    socket.on('error', cleanup);
-    socket.resume();
-    return;
-  }
-
-  // Publisher WebSocket: /ws/publish?room=CODE
-  if (!urlObj.pathname.startsWith('/ws/publish')) { socket.destroy(); return; }
-  if (!acceptWebSocket(req, socket)) { socket.destroy(); return; }
-
-  activeRooms.set(room, Date.now());
+function attachWsReader(socket, onMessage, onClose) {
   let buf = Buffer.alloc(0);
   let fragBuf = [];
   let fragOpcode = 0;
@@ -274,6 +360,7 @@ server.on('upgrade', (req, socket) => {
         try { socket.write(encodeWsFrame(0xA, payload)); } catch {}
         continue;
       }
+      if (opcode === 0xA) continue;
 
       if (!fin) {
         if (opcode !== 0x0) { fragOpcode = opcode; fragBuf = []; }
@@ -291,14 +378,93 @@ server.on('upgrade', (req, socket) => {
         fragOpcode = 0;
       }
 
-      if (effOpcode === 0x2 && fullPayload.length > 0) {
-        broadcastFrame(room, fullPayload);
-      }
+      onMessage(effOpcode, fullPayload);
     }
   });
 
-  socket.on('close', () => { activeRooms.delete(room); });
-  socket.on('error', () => { activeRooms.delete(room); });
+  socket.on('close', onClose);
+  socket.on('error', onClose);
+}
+
+function isVoicePacket(buf) {
+  return buf.length >= 4 && buf[0] === 0x55 && buf[1] === 0x41; // "UA"
+}
+
+server.on('upgrade', (req, socket) => {
+  const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const room = sanitizeRoom(urlObj);
+  if (!room) { socket.destroy(); return; }
+
+  // Viewer WebSocket: /ws/watch?room=CODE
+  if (urlObj.pathname.startsWith('/ws/watch')) {
+    if (!acceptWebSocket(req, socket)) { socket.destroy(); return; }
+    if (!wsViewers.has(room)) wsViewers.set(room, new Set());
+    const vset = wsViewers.get(room);
+    vset.add(socket);
+
+    // Send instant cached frame + current comm state + recent chat history
+    const last = lastFrames.get(room);
+    if (last) safeWrite(socket, vset, encodeWsFrame(0x2, last));
+    const commOn = commEnabled.has(room) ? commEnabled.get(room) : true;
+    safeWrite(socket, vset, encodeWsFrame(0x1, Buffer.from(JSON.stringify({ type: 'comm_state', enabled: commOn }), 'utf8')));
+    const hist = chatHistory.get(room);
+    if (hist && hist.length > 0) {
+      safeWrite(socket, vset, encodeWsFrame(0x1, Buffer.from(JSON.stringify({ type: 'chat_history', items: hist }), 'utf8')));
+    }
+    sendViewerCount(room);
+
+    const pingIv = setInterval(() => {
+      if (socket.destroyed || !socket.writable) { clearInterval(pingIv); return; }
+      try { socket.write(encodeWsFrame(0x9, Buffer.alloc(0))); } catch { clearInterval(pingIv); }
+    }, 20_000);
+
+    const cleanup = () => {
+      clearInterval(pingIv);
+      const set = wsViewers.get(room);
+      if (set) { set.delete(socket); if (set.size === 0) wsViewers.delete(room); }
+      sendViewerCount(room);
+    };
+
+    attachWsReader(socket, (opcode, payload) => {
+      if (opcode === 0x2 && isVoicePacket(payload)) {
+        broadcastVoice(room, payload, socket, false);
+      } else if (opcode === 0x1 && payload.length > 0) {
+        handleTextMessage(room, payload.toString('utf8'), socket, false);
+      }
+    }, cleanup);
+    socket.resume();
+    return;
+  }
+
+  // Publisher WebSocket: /ws/publish?room=CODE
+  if (!urlObj.pathname.startsWith('/ws/publish')) { socket.destroy(); return; }
+  if (!acceptWebSocket(req, socket)) { socket.destroy(); return; }
+
+  activeRooms.set(room, Date.now());
+  if (!wsPublishers.has(room)) wsPublishers.set(room, new Set());
+  wsPublishers.get(room).add(socket);
+  if (!commEnabled.has(room)) commEnabled.set(room, true);
+  sendViewerCount(room);
+
+  const cleanup = () => {
+    const pset = wsPublishers.get(room);
+    if (pset) {
+      pset.delete(socket);
+      if (pset.size === 0) {
+        wsPublishers.delete(room);
+        activeRooms.delete(room);
+      }
+    }
+  };
+
+  attachWsReader(socket, (opcode, payload) => {
+    if (opcode === 0x2 && payload.length > 0) {
+      if (isVoicePacket(payload)) broadcastVoice(room, payload, socket, true);
+      else broadcastFrame(room, payload);
+    } else if (opcode === 0x1 && payload.length > 0) {
+      handleTextMessage(room, payload.toString('utf8'), socket, true);
+    }
+  }, cleanup);
 });
 
 setInterval(() => {
@@ -307,10 +473,12 @@ setInterval(() => {
     if (ts < cutoff) {
       activeRooms.delete(room);
       lastFrames.delete(room);
+      chatHistory.delete(room);
+      commEnabled.delete(room);
     }
   }
 }, 60_000).unref();
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`UniversalCast Relay running on :${PORT} — © 2026 Pankaj (pankaj26-cmd)`);
+  console.log(`UniversalCast Relay v1.5.0 running on :${PORT} — © 2026 Pankaj (pankaj26-cmd)`);
 });

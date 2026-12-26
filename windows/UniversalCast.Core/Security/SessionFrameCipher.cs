@@ -34,6 +34,7 @@ public sealed class SessionFrameCipher : IDisposable
     public const byte FlagJpegVideo = 1;
     public const byte FlagOpusAudio = 2;
     public const byte FlagPcmAudio = 3; // Raw 16-bit LE PCM (Width=sampleRate, Height=channels)
+    public const byte FlagVoiceAudio = 4; // Two-way voice mic PCM16 LE (Width=sampleRate, Height=channels)
 
     private readonly byte[] _key;
     private readonly AesGcm _aesGcm;

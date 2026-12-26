@@ -31,6 +31,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private readonly UpdateChecker _updateChecker;
     private readonly WindowsAudioPlayer _audioPlayer = new();
     private WindowsAudioCapture? _audioCapture;
+    private WindowsAudioCapture? _voiceCapture;
     private readonly DispatcherTimer _uiTimer;
     private DateTimeOffset _lastUpdateCheckUtc = DateTimeOffset.MinValue;
     private string _updateReleaseUrl = string.Empty;
@@ -139,7 +140,37 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private bool _settingsAllowMediaControl;
     [ObservableProperty] private bool _settingsAllowRemoteControl;
     [ObservableProperty] private bool _settingsAllowRemoteFileAccess;
+    [ObservableProperty] private bool _settingsAllowMutualComm;
     [ObservableProperty] private bool _settingsPreserveNativeRes = true;
+
+    // Two-Way Voice Mic Talkback & Live Chat (every Cast, Receive & Fullscreen view)
+    [ObservableProperty] private bool _isTalkMicOn;
+    [ObservableProperty] private string _talkMicButtonText = "🔇 Talk Off";
+    [ObservableProperty] private bool _isChatOpen;
+    [ObservableProperty] private string _chatDraftText = string.Empty;
+    [ObservableProperty] private int _unreadChatCount;
+    [ObservableProperty] private string _chatButtonText = "💬 Chat";
+    public ObservableCollection<ChatEntry> ChatMessages { get; } = [];
+
+    // First-Time After Update & Replayable Guided Tour
+    [ObservableProperty] private bool _isGuidedTourOpen;
+    [ObservableProperty] private int _tourStepIndex;
+    [ObservableProperty] private string _tourStepTitle = string.Empty;
+    [ObservableProperty] private string _tourStepBody = string.Empty;
+    [ObservableProperty] private string _tourProgressLabel = string.Empty;
+    [ObservableProperty] private bool _canTourGoBack;
+    [ObservableProperty] private bool _canTourGoNext;
+    [ObservableProperty] private bool _isTourLastStep;
+
+    private static readonly (string Title, string Body)[] GuidedTourSteps =
+    [
+        ($"Welcome to UniversalCast v{UpdateChecker.CurrentAppVersion}!", "This quick tour shows what's new: sharper instant HD streaming, two-way voice mic talkback, live chat everywhere, and reliable mobile-to-mobile casting."),
+        ("Cast Tab — Share to Any Device", "Select a discovered PC/phone, scan a QR, or enter an IP:Port. You can also share a browser link so friends without the app can view or cast."),
+        ("Receive Tab — QR, Code & Fullscreen", "Share your QR or 8-char Invite Code. Use Full Screen (F11), media/volume controls, and browse/download files from the sender."),
+        ("Two-Way Voice Mic & Live Chat", "Turn ON 'Allow Two-Way Voice Mic & Live Chat' in Settings (or click Enable Comm in Chat). Then tap Talk Mic and Chat on Cast, Receive, and Fullscreen!"),
+        ("Settings, Themes & In-App Updates", "Switch between Spatial Glass, Daylight Crisp, and Stage Focus themes, keep native 1:1 resolution, and install updates right inside the app."),
+        ("You're All Set!", "You can replay this Guided Tour anytime from Settings & Trust → Help & Guided Tour. © 2026 Pankaj (pankaj26-cmd).")
+    ];
 
     // Remote File Browser (on Receiver)
     [ObservableProperty] private bool _isRemoteFilesOpen;
@@ -242,9 +273,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         _signalingServer.VideoFrameReceived += (_, frame) =>
         {
-            if (frame.Flags == SessionFrameCipher.FlagPcmAudio)
+            if (frame.Flags == SessionFrameCipher.FlagPcmAudio || frame.Flags == SessionFrameCipher.FlagVoiceAudio)
             {
-                if (!IsReceiverAudioMuted)
+                var allowed = frame.Flags != SessionFrameCipher.FlagVoiceAudio || _store.LoadSettings().AllowMutualComm;
+                if (allowed && !IsReceiverAudioMuted)
                     _audioPlayer.PlayPcm16(frame.Payload, frame.Width, frame.Height);
                 return;
             }
@@ -366,6 +398,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _signalingServer.RemoteFileTransferStarted += (_, st) => HandleIncomingTransferStart(st);
         _signalingServer.RemoteFileTransferChunkReceived += (_, ck) => HandleIncomingTransferChunk(ck);
         _signalingServer.RemoteFileTransferErrorReceived += (_, err) => HandleIncomingTransferError(err);
+        _signalingServer.ChatMessageReceived += (_, entry) =>
+        {
+            if (_store.LoadSettings().AllowMutualComm)
+                Dispatcher.UIThread.Post(() => AppendChatMessage(entry));
+        };
 
         _signalingServer.SecurityAlert += err =>
         {
@@ -454,6 +491,148 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _audioPlayer.IsMuted = IsReceiverAudioMuted;
         ReceiverAudioButtonText = IsReceiverAudioMuted ? "🔇 Audio Muted" : "🔊 Audio ON";
         StatusMessage = IsReceiverAudioMuted ? "Receiver audio muted." : "Receiver audio enabled.";
+    }
+
+    private void AppendChatMessage(ChatEntry entry)
+    {
+        ChatMessages.Add(entry);
+        while (ChatMessages.Count > 100) ChatMessages.RemoveAt(0);
+        if (!entry.IsMine && !IsChatOpen)
+        {
+            UnreadChatCount++;
+            ChatButtonText = $"💬 Chat ({UnreadChatCount})";
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleChat()
+    {
+        IsChatOpen = !IsChatOpen;
+        if (IsChatOpen)
+        {
+            UnreadChatCount = 0;
+            ChatButtonText = "💬 Chat";
+        }
+    }
+
+    [RelayCommand]
+    private void CloseChat() => IsChatOpen = false;
+
+    [RelayCommand]
+    private void EnableMutualCommQuick()
+    {
+        SettingsAllowMutualComm = true;
+        SaveSettings();
+        StatusMessage = "Two-way voice mic & live chat enabled!";
+    }
+
+    [RelayCommand]
+    private async Task SendChatAsync()
+    {
+        var txt = (ChatDraftText ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(txt)) return;
+        if (!_store.LoadSettings().AllowMutualComm)
+        {
+            StatusMessage = "Enable 'Allow Two-Way Voice Mic & Live Chat' in Settings first.";
+            return;
+        }
+        ChatDraftText = string.Empty;
+        var entry = new ChatEntry(DeviceName, _activeClient is not null ? "sender" : "receiver", txt, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), true);
+        AppendChatMessage(entry);
+        if (_activeClient is not null && _activeClient.IsConnected)
+            await _activeClient.SendChatMessageAsync(DeviceName, txt, "sender");
+        if (_activeRxPeer is not null && _activeRxPeer.Socket.State == System.Net.WebSockets.WebSocketState.Open)
+            await _signalingServer.SendChatMessageAsync(_activeRxPeer, DeviceName, txt, "receiver");
+    }
+
+    [RelayCommand]
+    private void ToggleTalkMic()
+    {
+        if (IsTalkMicOn)
+        {
+            _voiceCapture?.Dispose();
+            _voiceCapture = null;
+            IsTalkMicOn = false;
+            TalkMicButtonText = "🔇 Talk Off";
+            StatusMessage = "Talk Mic muted.";
+            return;
+        }
+        if (!_store.LoadSettings().AllowMutualComm)
+        {
+            StatusMessage = "Enable 'Allow Two-Way Voice Mic & Live Chat' in Settings first.";
+            return;
+        }
+        _voiceCapture?.Dispose();
+        _voiceCapture = new WindowsAudioCapture();
+        _voiceCapture.AudioChunkCaptured += pcm =>
+        {
+            if (!IsTalkMicOn) return;
+            if (_activeClient is not null && _activeClient.IsConnected)
+                _ = _activeClient.SendEncryptedVoiceFrameAsync(pcm, WindowsAudioCapture.SampleRate, WindowsAudioCapture.Channels);
+            if (_activeRxPeer is not null && _activeRxPeer.Socket.State == System.Net.WebSockets.WebSocketState.Open)
+                _ = _signalingServer.SendEncryptedVoiceFrameAsync(_activeRxPeer, pcm, WindowsAudioCapture.SampleRate, WindowsAudioCapture.Channels);
+        };
+        if (_voiceCapture.Start())
+        {
+            IsTalkMicOn = true;
+            TalkMicButtonText = "🎤 Talk ON";
+            StatusMessage = "Talk Mic ON — speaking live!";
+            _logger.Info("Voice", "Two-way talkback mic started.");
+        }
+        else
+        {
+            _voiceCapture.Dispose();
+            _voiceCapture = null;
+            StatusMessage = "Could not open microphone device.";
+        }
+    }
+
+    private void SyncTourStep()
+    {
+        var idx = Math.Clamp(TourStepIndex, 0, GuidedTourSteps.Length - 1);
+        TourStepIndex = idx;
+        TourStepTitle = GuidedTourSteps[idx].Title;
+        TourStepBody = GuidedTourSteps[idx].Body;
+        TourProgressLabel = $"Step {idx + 1} of {GuidedTourSteps.Length}";
+        CanTourGoBack = idx > 0;
+        CanTourGoNext = idx < GuidedTourSteps.Length - 1;
+        IsTourLastStep = idx == GuidedTourSteps.Length - 1;
+    }
+
+    [RelayCommand]
+    private void OpenGuidedTour()
+    {
+        TourStepIndex = 0;
+        SyncTourStep();
+        IsGuidedTourOpen = true;
+    }
+
+    [RelayCommand]
+    private void TourNext()
+    {
+        if (TourStepIndex < GuidedTourSteps.Length - 1)
+        {
+            TourStepIndex++;
+            SyncTourStep();
+        }
+    }
+
+    [RelayCommand]
+    private void TourBack()
+    {
+        if (TourStepIndex > 0)
+        {
+            TourStepIndex--;
+            SyncTourStep();
+        }
+    }
+
+    [RelayCommand]
+    private void FinishGuidedTour()
+    {
+        IsGuidedTourOpen = false;
+        var current = _store.LoadSettings();
+        _store.SaveSettings(current with { LastSeenTourVersion = UpdateChecker.CurrentAppVersion });
     }
 
     [RelayCommand]
@@ -799,11 +978,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 Dispatcher.UIThread.Post(() => SplashOpacity = op);
                 await Task.Delay(30);
             }
-            Dispatcher.UIThread.Post(() => IsSplashVisible = false);
+            Dispatcher.UIThread.Post(() =>
+            {
+                IsSplashVisible = false;
+                if (_store.LoadSettings().LastSeenTourVersion != UpdateChecker.CurrentAppVersion)
+                    OpenGuidedTour();
+            });
         }
         catch
         {
-            Dispatcher.UIThread.Post(() => IsSplashVisible = false);
+            Dispatcher.UIThread.Post(() =>
+            {
+                IsSplashVisible = false;
+                if (_store.LoadSettings().LastSeenTourVersion != UpdateChecker.CurrentAppVersion)
+                    OpenGuidedTour();
+            });
         }
     }
 
@@ -1230,6 +1419,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             _activeClient.RemoteFileTransferStarted += HandleIncomingTransferStart;
             _activeClient.RemoteFileTransferChunkReceived += HandleIncomingTransferChunk;
             _activeClient.RemoteFileTransferErrorReceived += HandleIncomingTransferError;
+            _activeClient.VideoFrameReceived += frame =>
+            {
+                if ((frame.Flags == SessionFrameCipher.FlagPcmAudio || frame.Flags == SessionFrameCipher.FlagVoiceAudio) &&
+                    !IsSenderMicMuted &&
+                    (frame.Flags != SessionFrameCipher.FlagVoiceAudio || _store.LoadSettings().AllowMutualComm))
+                {
+                    _audioPlayer.PlayPcm16(frame.Payload, frame.Width, frame.Height);
+                }
+            };
+            _activeClient.ChatMessageReceived += entry =>
+            {
+                if (_store.LoadSettings().AllowMutualComm)
+                    Dispatcher.UIThread.Post(() => AppendChatMessage(entry));
+            };
             _activeClient.SessionStopped += reason => Dispatcher.UIThread.Post(() =>
             {
                 IsCasting = false;
@@ -1551,6 +1754,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             AllowRemoteMediaControl = SettingsAllowMediaControl,
             AllowRemoteDeviceControl = SettingsAllowRemoteControl,
             AllowRemoteFileAccess = SettingsAllowRemoteFileAccess,
+            AllowMutualComm = SettingsAllowMutualComm,
+            LastSeenTourVersion = _store.LoadSettings().LastSeenTourVersion,
             PreserveNativeResolution = SettingsPreserveNativeRes
         };
 
@@ -1608,6 +1813,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         SettingsAllowMediaControl = s.AllowRemoteMediaControl;
         SettingsAllowRemoteControl = s.AllowRemoteDeviceControl;
         SettingsAllowRemoteFileAccess = s.AllowRemoteFileAccess;
+        SettingsAllowMutualComm = s.AllowMutualComm;
         SettingsPreserveNativeRes = s.PreserveNativeResolution;
         SettingsSelectedTheme = s.SelectedTheme;
         ApplyThemePalette(s.SelectedTheme);
@@ -1682,6 +1888,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     {
         _audioCapture?.Dispose();
         _audioCapture = null;
+        _voiceCapture?.Dispose();
+        _voiceCapture = null;
+        IsTalkMicOn = false;
+        TalkMicButtonText = "🔇 Talk Off";
         if (_streamLoopCts is not null)
         {
             await _streamLoopCts.CancelAsync();

@@ -102,6 +102,7 @@ class SessionFrameCipher(key32Bytes: ByteArray) {
         const val FLAG_JPEG_VIDEO: Byte = 1
         const val FLAG_OPUS_AUDIO: Byte = 2
         const val FLAG_PCM_AUDIO: Byte = 3 // Raw 16-bit LE PCM (width=sampleRate, height=channels)
+        const val FLAG_VOICE_AUDIO: Byte = 4 // Two-way voice mic PCM16 LE (width=sampleRate, height=channels)
 
         fun createEphemeralKeyPair(): Pair<KeyPair, String> {
             val kpg = KeyPairGenerator.getInstance("EC")

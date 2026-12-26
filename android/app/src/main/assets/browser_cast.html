@@ -20,8 +20,8 @@
     }
     .card {
       width: 100%;
-      max-width: 520px;
-      background: rgba(25, 21, 64, 0.88);
+      max-width: 540px;
+      background: rgba(25, 21, 64, 0.90);
       border: 1px solid rgba(129, 140, 248, 0.35);
       border-radius: 22px;
       padding: 24px;
@@ -34,7 +34,7 @@
     label { display: block; font-size: 12px; color: #cbd5e1; margin: 12px 0 5px; font-weight: 600; }
     input, select {
       width: 100%;
-      padding: 11px 13px;
+      padding: 10px 13px;
       border-radius: 12px;
       border: 1px solid rgba(148, 163, 184, 0.35);
       background: rgba(10, 15, 28, 0.65);
@@ -43,23 +43,26 @@
       outline: none;
     }
     input:focus, select:focus { border-color: #2dd4bf; }
-    .row { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+    .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
     button {
       flex: 1;
-      min-width: 130px;
-      padding: 12px 16px;
+      min-width: 110px;
+      padding: 10px 14px;
       border-radius: 12px;
-      border: none;
-      font-size: 14px;
+      border: 1px solid rgba(255,255,255,0.18);
+      background: rgba(255,255,255,0.1);
+      color: #f8fafc;
+      font-size: 13px;
       font-weight: 700;
       cursor: pointer;
     }
-    .btn-primary { background: linear-gradient(135deg, #4f46e5, #0d9488); color: #fff; }
-    .btn-stop { background: #dc2626; color: #fff; }
+    .btn-primary { background: linear-gradient(135deg, #4f46e5, #0d9488); border: none; color: #fff; }
+    .btn-active { background: rgba(13, 148, 136, 0.42); border-color: #2dd4bf; color: #ccfbf1; }
+    .btn-stop { background: #dc2626; border: none; color: #fff; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     .status {
-      margin-top: 14px;
-      padding: 11px 13px;
+      margin-top: 12px;
+      padding: 10px 13px;
       border-radius: 12px;
       background: rgba(15, 23, 42, 0.72);
       border: 1px solid rgba(148, 163, 184, 0.25);
@@ -67,6 +70,33 @@
       line-height: 1.45;
       color: #e2e8f0;
     }
+    .chat-box {
+      margin-top: 12px;
+      padding: 10px;
+      border-radius: 14px;
+      background: rgba(10, 15, 28, 0.68);
+      border: 1px solid rgba(99, 102, 241, 0.35);
+      display: none;
+    }
+    .chat-box.open { display: block; }
+    .chat-list {
+      max-height: 150px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .bubble {
+      padding: 6px 9px;
+      border-radius: 10px;
+      font-size: 12px;
+      background: rgba(30, 41, 59, 0.85);
+      align-self: flex-start;
+      max-width: 90%;
+      word-break: break-word;
+    }
+    .bubble.mine { background: rgba(79, 70, 229, 0.42); align-self: flex-end; }
     .warn {
       margin-top: 12px;
       padding: 10px 12px;
@@ -98,7 +128,7 @@
       </div>
       <div>
         <h1>UniversalCast Web Sender</h1>
-        <div class="sub">No app install needed · End-to-end encrypted (AES-256-GCM)</div>
+        <div class="sub">Instant HD · Two-way Mic &amp; Chat · AES-256-GCM Encrypted</div>
       </div>
     </div>
 
@@ -111,7 +141,7 @@
     <label for="quality">Picture Quality</label>
     <select id="quality">
       <option value="native">Full Sharp Native Resolution (Best)</option>
-      <option value="1280">Balanced HD (1280px wide)</option>
+      <option value="1280" selected>Instant Crisp HD (1280px wide)</option>
     </select>
 
     <div id="httpWarn" class="warn"></div>
@@ -120,12 +150,24 @@
       <button id="btnStart" class="btn-primary">Share My Screen</button>
       <button id="btnStop" class="btn-stop" disabled>Stop Casting</button>
     </div>
+    <div class="row">
+      <button id="btnMic" disabled>🔇 Mic Muted</button>
+      <button id="btnChat" disabled>💬 Live Chat</button>
+    </div>
 
     <video id="preview" autoplay muted playsinline></video>
     <div id="status" class="status">Ready. Click <strong>Share My Screen</strong> to connect to the receiver.</div>
+
+    <div id="chatBox" class="chat-box">
+      <div class="chat-list" id="chatList"></div>
+      <form class="row" id="chatForm" style="margin-top:0;">
+        <input id="chatInput" placeholder="Type a message..." maxlength="500" style="flex:1;" autocomplete="off" />
+        <button type="submit" class="btn-primary" style="flex:0 0 auto;min-width:74px;">Send</button>
+      </form>
+    </div>
+
     <div class="row" style="margin-top:12px;">
-      <a href="https://github.com/pankaj26-cmd/UniversalCast/releases/download/v1.1.0/UniversalCast-v1.1.0-win-x64.exe" target="_blank" rel="noopener noreferrer" style="flex:1;min-width:130px;padding:9px 12px;border-radius:10px;background:rgba(79,70,229,0.28);border:1px solid #6366f1;color:#e0e7ff;font-size:12px;font-weight:700;text-align:center;text-decoration:none;">Download PC (.exe)</a>
-      <a href="https://github.com/pankaj26-cmd/UniversalCast/releases/download/v1.1.0/UniversalCast-v1.1.0-android-release.apk" target="_blank" rel="noopener noreferrer" style="flex:1;min-width:130px;padding:9px 12px;border-radius:10px;background:rgba(13,148,136,0.28);border:1px solid #2dd4bf;color:#ccfbf1;font-size:12px;font-weight:700;text-align:center;text-decoration:none;">Download Android (.apk)</a>
+      <a href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" rel="noopener noreferrer" style="flex:1;min-width:130px;padding:9px 12px;border-radius:10px;background:rgba(79,70,229,0.28);border:1px solid #6366f1;color:#e0e7ff;font-size:12px;font-weight:700;text-align:center;text-decoration:none;">Download PC (.exe) / Android (.apk)</a>
     </div>
     <div class="foot">Owner: <strong>Pankaj (@pankaj26-cmd)</strong> · © 2026 Pankaj (pankaj26-cmd) · UniversalCast · MIT Open Source · <a href="https://github.com/pankaj26-cmd/UniversalCast" target="_blank" rel="noopener noreferrer" style="color:#5eead4;">GitHub</a></div>
   </div>
@@ -135,6 +177,12 @@
     const warnEl = document.getElementById('httpWarn');
     const btnStart = document.getElementById('btnStart');
     const btnStop = document.getElementById('btnStop');
+    const btnMic = document.getElementById('btnMic');
+    const btnChat = document.getElementById('btnChat');
+    const chatBox = document.getElementById('chatBox');
+    const chatList = document.getElementById('chatList');
+    const chatForm = document.getElementById('chatForm');
+    const chatInput = document.getElementById('chatInput');
     const previewEl = document.getElementById('preview');
     const inviteEl = document.getElementById('inviteCode');
     const nameEl = document.getElementById('displayName');
@@ -144,13 +192,20 @@
     if (params.get('code')) inviteEl.value = params.get('code').toUpperCase();
 
     function setStatus(msg) { statusEl.innerHTML = msg; }
+    function addChat(from, text, mine) {
+      const d = document.createElement('div');
+      d.className = 'bubble' + (mine ? ' mine' : '');
+      d.textContent = `${mine ? 'You' : from}: ${text}`;
+      chatList.appendChild(d);
+      chatList.scrollTop = chatList.scrollHeight;
+    }
 
     const isSecure = window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
     if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia || !window.crypto || !window.crypto.subtle) {
       warnEl.style.display = 'block';
       warnEl.innerHTML = !isSecure
-        ? '<strong>Browser notice:</strong> Modern browsers only allow screen capture on <code>https://</code> or <code>localhost</code>. Ask the receiver to share an HTTPS tunnel link, OR in Chrome/Edge open <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code>, add <code>' + location.origin + '</code>, and relaunch.'
-        : '<strong>Browser notice:</strong> This browser does not support screen capture (<code>getDisplayMedia</code>). Please use desktop Chrome, Edge, or Firefox.';
+        ? '<strong>Browser notice:</strong> Screen capture &amp; mic require <code>https://</code> or <code>localhost</code>. Open via an HTTPS link or enable <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code>.'
+        : '<strong>Browser notice:</strong> This browser does not support screen capture (<code>getDisplayMedia</code>). Use desktop Chrome, Edge, or Firefox.';
     }
 
     function bufToB64(buf) {
@@ -187,6 +242,7 @@
     }
 
     let ws = null, stream = null, timer = null, aesKey = null, frameId = 0;
+    let micOn = false, audioCtx = null, micStream = null, micProc = null, micSrc = null, nextPlayTime = 0;
 
     async function deriveSessionKey(localEcdhPriv, remoteSpkiB64, challenge) {
       const remoteKey = await crypto.subtle.importKey('spki', b64ToBuf(remoteSpkiB64), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
@@ -197,10 +253,10 @@
       const combined = new Uint8Array(prefix.length + shared.length + ch.length);
       combined.set(prefix, 0); combined.set(shared, prefix.length); combined.set(ch, prefix.length + shared.length);
       const digest = await crypto.subtle.digest('SHA-256', combined);
-      return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt']);
+      return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
     }
 
-    async function sendFrame(jpegBytes, width, height) {
+    async function sendEncrypted(bytes, width, height, flag) {
       if (!ws || ws.readyState !== 1 || !aesKey) return;
       frameId = (frameId + 1) >>> 0;
       const header = new Uint8Array(11);
@@ -209,16 +265,44 @@
       dv.setUint32(2, frameId, true);
       dv.setUint16(6, Math.min(65535, width), true);
       dv.setUint16(8, Math.min(65535, height), true);
-      header[10] = 1;
+      header[10] = flag;
       const nonce = crypto.getRandomValues(new Uint8Array(12));
-      const ctAndTag = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: header, tagLength: 128 }, aesKey, jpegBytes));
+      const ctAndTag = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: header, tagLength: 128 }, aesKey, bytes));
       const ctLen = ctAndTag.length - 16;
       const packet = new Uint8Array(39 + ctLen);
       packet.set(header, 0);
       packet.set(nonce, 11);
-      packet.set(ctAndTag.subarray(ctLen), 23); // 16-byte tag
-      packet.set(ctAndTag.subarray(0, ctLen), 39); // ciphertext
+      packet.set(ctAndTag.subarray(ctLen), 23);
+      packet.set(ctAndTag.subarray(0, ctLen), 39);
       ws.send(packet.buffer);
+    }
+
+    async function decryptAndPlayAudio(buf) {
+      if (!aesKey || buf.byteLength < 41) return;
+      const u8 = new Uint8Array(buf);
+      if (u8[0] !== 0x55 || u8[1] !== 0x45 || (u8[10] !== 3 && u8[10] !== 4)) return;
+      try {
+        const header = u8.subarray(0, 11);
+        const nonce = u8.subarray(11, 23);
+        const tag = u8.subarray(23, 39);
+        const ct = u8.subarray(39);
+        const combined = new Uint8Array(ct.length + tag.length);
+        combined.set(ct, 0); combined.set(tag, ct.length);
+        const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce, additionalData: header, tagLength: 128 }, aesKey, combined));
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!audioCtx && AC) audioCtx = new AC({ sampleRate: 16000 });
+        if (!audioCtx) return;
+        const samples = Math.floor(plain.length / 2);
+        const ab = audioCtx.createBuffer(1, samples, 16000);
+        const ch = ab.getChannelData(0);
+        const dv = new DataView(plain.buffer, plain.byteOffset, samples * 2);
+        for (let i = 0; i < samples; i++) ch[i] = dv.getInt16(i * 2, true) / 32768.0;
+        const src = audioCtx.createBufferSource();
+        src.buffer = ab; src.connect(audioCtx.destination);
+        const now = audioCtx.currentTime;
+        if (nextPlayTime < now || nextPlayTime > now + 0.35) nextPlayTime = now + 0.03;
+        src.start(nextPlayTime); nextPlayTime += ab.duration;
+      } catch {}
     }
 
     function sendMsg(type, payload) {
@@ -227,13 +311,64 @@
       ws.send(JSON.stringify({ v: 1, type, id: Math.random().toString(16).slice(2), ts: Date.now(), nonce, payload }));
     }
 
+    function stopMic() {
+      micOn = false;
+      try { micProc?.disconnect(); } catch {}
+      try { micSrc?.disconnect(); } catch {}
+      try { micStream?.getTracks().forEach(t => t.stop()); } catch {}
+      micProc = null; micSrc = null; micStream = null;
+      btnMic.textContent = '🔇 Mic Muted';
+      btnMic.classList.remove('btn-active');
+    }
+
+    btnMic.onclick = async () => {
+      if (micOn) { stopMic(); return; }
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!audioCtx && AC) audioCtx = new AC({ sampleRate: 16000 });
+        if (audioCtx?.state === 'suspended') await audioCtx.resume();
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        micSrc = audioCtx.createMediaStreamSource(micStream);
+        micProc = audioCtx.createScriptProcessor(2048, 1, 1);
+        micProc.onaudioprocess = (ev) => {
+          if (!micOn || !ws || ws.readyState !== 1) return;
+          const inp = ev.inputBuffer.getChannelData(0);
+          const ratio = audioCtx.sampleRate / 16000;
+          const n = Math.floor(inp.length / ratio);
+          const pcm = new Uint8Array(n * 2);
+          const dv = new DataView(pcm.buffer);
+          for (let i = 0; i < n; i++) {
+            const s = Math.max(-1, Math.min(1, inp[Math.floor(i * ratio)] || 0));
+            dv.setInt16(i * 2, s < 0 ? s * 32768 : s * 32767, true);
+          }
+          sendEncrypted(pcm, 16000, 1, 4); // FlagVoiceAudio = 4
+        };
+        micSrc.connect(micProc); micProc.connect(audioCtx.destination);
+        micOn = true;
+        btnMic.textContent = '🎤 Mic ON';
+        btnMic.classList.add('btn-active');
+      } catch (e) { setStatus('Mic error: ' + e.message); }
+    };
+
+    btnChat.onclick = () => chatBox.classList.toggle('open');
+    chatForm.onsubmit = (e) => {
+      e.preventDefault();
+      const text = chatInput.value.trim();
+      if (!text) return;
+      const from = (nameEl.value || 'Browser Sender').trim();
+      sendMsg('chat_message', { sender: from, role: 'sender', text, ts: Date.now() });
+      addChat(from, text, true);
+      chatInput.value = '';
+    };
+
     async function stopAll(msg) {
+      stopMic();
       if (timer) { clearInterval(timer); timer = null; }
       if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
       if (ws) { try { sendMsg('session_stop', { reason: 'Stopped by browser sender' }); ws.close(); } catch {} ws = null; }
       aesKey = null;
       previewEl.style.display = 'none';
-      btnStart.disabled = false; btnStop.disabled = true;
+      btnStart.disabled = false; btnStop.disabled = true; btnMic.disabled = true; btnChat.disabled = true;
       if (msg) setStatus(msg);
     }
 
@@ -247,7 +382,7 @@
       btnStart.disabled = true;
       try {
         setStatus('Pick the screen, window, or tab you want to share...');
-        stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 20 } }, audio: false });
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 18, max: 24 } }, audio: false });
         previewEl.srcObject = stream;
         previewEl.style.display = 'block';
         stream.getVideoTracks()[0].onended = () => stopAll('Screen share ended.');
@@ -276,6 +411,7 @@
         };
 
         ws.onmessage = async (ev) => {
+          if (ev.data instanceof ArrayBuffer) { decryptAndPlayAudio(ev.data); return; }
           if (typeof ev.data !== 'string') return;
           const msg = JSON.parse(ev.data);
           if (msg.type === 'pair_challenge') {
@@ -295,14 +431,14 @@
             setStatus('Approved! Starting live encrypted stream...');
             const track = stream.getVideoTracks()[0];
             const s = track.getSettings();
-            sendMsg('session_start', { Width: s.width || 1280, Height: s.height || 720, TargetFps: 15, AudioEnabled: false, VideoCodec: 'JPEG-AESGCM' });
+            sendMsg('session_start', { Width: s.width || 1280, Height: s.height || 720, TargetFps: 18, AudioEnabled: true, VideoCodec: 'JPEG-AESGCM' });
           } else if (msg.type === 'session_ready') {
-            btnStop.disabled = false;
+            btnStop.disabled = false; btnMic.disabled = false; btnChat.disabled = false;
             const canvas = document.createElement('canvas');
             const ctx = canvas.getContext('2d');
             let sent = 0, busy = false;
             timer = setInterval(() => {
-              if (busy || !previewEl.videoWidth || !ws || ws.readyState !== 1) return;
+              if (busy || !previewEl.videoWidth || !ws || ws.readyState !== 1 || ws.bufferedAmount > 256 * 1024) return;
               busy = true;
               const maxW = qualityEl.value === '1280' ? 1280 : previewEl.videoWidth;
               const scale = Math.min(1, maxW / previewEl.videoWidth);
@@ -312,13 +448,18 @@
               canvas.toBlob(async (blob) => {
                 try {
                   if (blob) {
-                    await sendFrame(await blob.arrayBuffer(), canvas.width, canvas.height);
+                    await sendEncrypted(await blob.arrayBuffer(), canvas.width, canvas.height, 1);
                     sent++;
                     setStatus(`<strong>LIVE!</strong> Casting ${canvas.width}×${canvas.height} · Frame #${sent} (AES-256-GCM)`);
                   }
                 } finally { busy = false; }
-              }, 'image/jpeg', 0.80);
-            }, 90);
+              }, 'image/jpeg', 0.78);
+            }, 65);
+          } else if (msg.type === 'chat_message') {
+            if (msg.payload?.text) {
+              addChat(msg.payload.sender || 'Receiver', msg.payload.text, false);
+              chatBox.classList.add('open');
+            }
           } else if (msg.type === 'error') {
             setStatus('Receiver message: ' + (msg.payload.message || msg.payload.title || 'Error'));
           } else if (msg.type === 'session_stop') {
