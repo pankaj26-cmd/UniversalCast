@@ -8,6 +8,7 @@
 
 - [Original Requirements](UniversalCast_Project_Requirements.txt)
 - [Original Requirements README](UniversalCast%20README.md)
+- [How to Use (Super Simple Guide)](docs/HOW_TO_USE.md)
 - [Interactive v0.4.0 Simulated Preview](docs/preview/universalcast_live_simulator.html)
 - [Installation Guide (Windows & Android)](docs/INSTALL.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)
