@@ -85,11 +85,13 @@ export class RoomHub {
     this.lastOffer = null;
     this.lastAnswer = null;
     this.lastVideoFrame = null;
+    this.senderIce = [];
     this.chatHistory = [];
     this.maxChatHistory = 60;
     this.ctx.blockConcurrencyWhile(async () => {
       this.chatHistory = (await this.ctx.storage.get('chatHistory')) || [];
       this.lastOffer = (await this.ctx.storage.get('lastOffer')) || null;
+      this.senderIce = (await this.ctx.storage.get('senderIce')) || [];
       this.lastSenderName = (await this.ctx.storage.get('lastSenderName')) || 'Sender';
     });
   }
@@ -136,6 +138,9 @@ export class RoomHub {
         }
         if (this.lastOffer) {
           server.send(JSON.stringify({ type: 'offer', data: this.lastOffer }));
+          for (const c of this.senderIce) {
+            server.send(JSON.stringify({ type: 'ice', data: c }));
+          }
         }
         this.broadcastToRoles(['sig_sender'], JSON.stringify({ type: 'viewer_joined', clientId }));
       } else if (role === 'sig_sender') {
@@ -251,11 +256,13 @@ export class RoomHub {
       return;
     }
 
-    // WebRTC SDP / ICE signaling (Browser <-> Browser)
+    // WebRTC SDP / ICE signaling (Browser <-> Browser & Android -> Browser)
     if (type === 'offer') {
       this.lastOffer = json.data || null;
       this.lastAnswer = null;
+      this.senderIce = [];
       await this.ctx.storage.put('lastOffer', this.lastOffer).catch(() => {});
+      await this.ctx.storage.put('senderIce', []).catch(() => {});
       this.broadcastToRoles(['sig_viewer', 'watch'], JSON.stringify({ type: 'offer', data: this.lastOffer }), ws);
       return;
     }
@@ -265,9 +272,12 @@ export class RoomHub {
       return;
     }
     if (type === 'ice') {
-      const targetRoles = (role === 'sig_viewer' || role === 'watch')
-        ? ['sig_sender', 'publish']
-        : ['sig_viewer', 'watch'];
+      const isFromViewer = role === 'sig_viewer' || role === 'watch';
+      if (!isFromViewer && json.data && this.senderIce.length < 50) {
+        this.senderIce.push(json.data);
+        await this.ctx.storage.put('senderIce', this.senderIce).catch(() => {});
+      }
+      const targetRoles = isFromViewer ? ['sig_sender', 'publish'] : ['sig_viewer', 'watch'];
       this.broadcastToRoles(targetRoles, JSON.stringify({ type: 'ice', data: json.data }), ws);
       return;
     }

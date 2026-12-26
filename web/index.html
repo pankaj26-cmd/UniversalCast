@@ -30,13 +30,17 @@
     .pill { font-size: 11.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); color: var(--hi); }
     main {
       flex: 1; max-width: 1280px; width: 100%; margin: 0 auto; padding: 14px;
-      display: grid; grid-template-columns: 1fr; gap: 14px;
+      display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px;
     }
-    @media (min-width: 960px) { main { grid-template-columns: minmax(0, 2.2fr) minmax(300px, 1fr); } }
+    @media (min-width: 1080px) { main { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); } }
+    main > div, .card { min-width: 0; max-width: 100%; overflow: hidden; }
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 16px;
       padding: 16px; display: flex; flex-direction: column; gap: 12px;
     }
+    .chat-form { display: flex; gap: 8px; width: 100%; min-width: 0; }
+    .chat-form input { flex: 1 1 auto; min-width: 0; width: auto; }
+    .chat-form button { flex: 0 0 auto; }
     h2 { font-size: 16px; }
     .muted { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
     input, textarea, select {
@@ -170,8 +174,8 @@
         <div class="wrap">
           <button id="btnVn" class="primary" onclick="toggleVoiceNote()" style="flex:1;">🎙 Record Voice Note</button>
         </div>
-        <form onsubmit="sendChat(event)" class="wrap">
-          <input id="chatInput" placeholder="Type a message..." style="flex:1;" autocomplete="off" />
+        <form onsubmit="sendChat(event)" class="chat-form">
+          <input id="chatInput" placeholder="Type a message..." autocomplete="off" />
           <button type="submit" class="primary">Send</button>
         </form>
       </section>
@@ -226,7 +230,7 @@
     let role = 'viewer', micOn = false, speakerMuted = false, webrtcVideoActive = false;
     let viewerCount = 0, rxFrameCount = 0, fpsWindowTs = Date.now(), drawBusy = false, pendingBlob = null;
     let mediaRec = null, vnChunks = [], rxFileMeta = null, rxFileParts = [], rxBytes = 0;
-    let pendingIce = [], lastOfferSdp = '', statsTimer = null;
+    let pendingIce = [], lastOfferSdp = '', statsTimer = null, rxIceCount = 0;
 
     const getCode = () => codeEl.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
     const setStatus = m => { statusEl.textContent = m; };
@@ -397,6 +401,7 @@
           setStatus('Viewer connected — negotiating P2P...');
         }).catch(() => {});
       } else if (t === 'ice' && pc && msg.data) {
+        rxIceCount++;
         if (pc.currentRemoteDescription) {
           pc.addIceCandidate(msg.data).catch(() => {});
         } else {
@@ -529,6 +534,7 @@
       stopMediaOnly();
       pendingIce = [];
       lastOfferSdp = '';
+      rxIceCount = 0;
       pc = new RTCPeerConnection({ iceServers: ICE });
       pc.onicecandidate = e => { if (e.candidate) sendSig({ type: 'ice', data: e.candidate }); };
       pc.ontrack = e => {
@@ -550,6 +556,10 @@
         setStatus('LIVE — Direct WebRTC P2P encrypted (30 FPS HD)!');
       };
       pc.ondatachannel = e => setupDc(e.channel);
+      pc.oniceconnectionstatechange = () => {
+        if (!pc) return;
+        statsEl.textContent = `Mode: WebRTC P2P (ICE: ${pc.iceConnectionState}, ${rxIceCount} cand) · ${videoEl.videoWidth || 0}×${videoEl.videoHeight || 0} · Viewers: ${viewerCount}`;
+      };
       pc.onconnectionstatechange = () => {
         if (!pc) return;
         const st = pc.connectionState;
@@ -785,9 +795,12 @@
       setStatus('Stopped.');
     }
 
-    // Connect live room WebSocket immediately on load!
-    connectSignalWs();
-    if (params.get('room') || params.get('code') || params.get('t')) setTimeout(startViewer, 200);
+    // Auto-start viewer directly when ?room=CODE is present (avoids double sigWs connect race!)
+    if (params.get('room') || params.get('code') || params.get('t')) {
+      startViewer();
+    } else {
+      connectSignalWs();
+    }
   </script>
 </body>
 </html>
