@@ -15,7 +15,7 @@ data class AndroidAppSettings(
     val defaultWidth: Int = 1920,
     val defaultHeight: Int = 1080,
     val defaultFps: Int = 30,
-    val audioEnabled: Boolean = false,
+    val audioEnabled: Boolean = true,
     val pairingTimeoutSeconds: Int = 120,
     val requireApprovalForUnknown: Boolean = true,
     val autoAcceptTrusted: Boolean = false,
@@ -27,6 +27,11 @@ data class AndroidAppSettings(
     val allowRemoteFileAccess: Boolean = false,
     val allowMutualComm: Boolean = true,
     val lastSeenTourVersion: String = "",
+    val updateNotificationsEnabled: Boolean = true,
+    val updateRemindIntervalHours: Int = 24,
+    val updateRemindAtEpochMs: Long = 0L,
+    val updateSnoozeVersion: String = "",
+    val updateLastNotifiedVersion: String = "",
     val hubServerModeEnabled: Boolean = false,
     val remoteRelayUrl: String = "",
     val publicShareBaseUrl: String = DEFAULT_PUBLIC_RELAY_URL
@@ -67,7 +72,7 @@ class SettingsRepository(context: Context) {
         defaultWidth = prefs.getInt("width", 1280),
         defaultHeight = prefs.getInt("height", 720),
         defaultFps = prefs.getInt("fps", 30),
-        audioEnabled = prefs.getBoolean("audio_enabled", false),
+        audioEnabled = prefs.getBoolean("audio_enabled", true),
         pairingTimeoutSeconds = prefs.getInt("pairing_timeout", 120).coerceIn(30, 600),
         requireApprovalForUnknown = prefs.getBoolean("require_approval", true),
         autoAcceptTrusted = prefs.getBoolean("auto_accept_trusted", false),
@@ -79,6 +84,11 @@ class SettingsRepository(context: Context) {
         allowRemoteFileAccess = prefs.getBoolean("allow_remote_files", false),
         allowMutualComm = prefs.getBoolean("allow_mutual_comm_v2", true),
         lastSeenTourVersion = prefs.getString("last_seen_tour_version", "") ?: "",
+        updateNotificationsEnabled = prefs.getBoolean("update_notif_enabled", true),
+        updateRemindIntervalHours = prefs.getInt("update_remind_hours", 24).takeIf { it in listOf(6, 12, 24, 72) } ?: 24,
+        updateRemindAtEpochMs = prefs.getLong("update_remind_at_ms", 0L),
+        updateSnoozeVersion = prefs.getString("update_snooze_ver", "") ?: "",
+        updateLastNotifiedVersion = prefs.getString("update_last_notified_ver", "") ?: "",
         hubServerModeEnabled = prefs.getBoolean("hub_server_mode", false),
         remoteRelayUrl = prefs.getString("remote_relay_url", "") ?: "",
         publicShareBaseUrl = migratedPubUrl
@@ -110,6 +120,11 @@ class SettingsRepository(context: Context) {
             .putBoolean("allow_remote_files", settings.allowRemoteFileAccess)
             .putBoolean("allow_mutual_comm_v2", settings.allowMutualComm)
             .putString("last_seen_tour_version", settings.lastSeenTourVersion)
+            .putBoolean("update_notif_enabled", settings.updateNotificationsEnabled)
+            .putInt("update_remind_hours", settings.updateRemindIntervalHours.takeIf { it in listOf(6, 12, 24, 72) } ?: 24)
+            .putLong("update_remind_at_ms", settings.updateRemindAtEpochMs)
+            .putString("update_snooze_ver", settings.updateSnoozeVersion)
+            .putString("update_last_notified_ver", settings.updateLastNotifiedVersion)
             .putBoolean("hub_server_mode", settings.hubServerModeEnabled)
             .putString("remote_relay_url", settings.remoteRelayUrl.trim())
             .putString("public_share_url", settings.publicShareBaseUrl.trim())

@@ -82,6 +82,7 @@ export class RoomHub {
     this.env = env;
     this.lastCommEnabled = true;
     this.lastSenderName = 'Sender';
+    this.lastAudioState = { state: 'unknown', detail: '' };
     this.lastOffer = null;
     this.lastAnswer = null;
     this.lastVideoFrame = null;
@@ -122,6 +123,9 @@ export class RoomHub {
           server.send(JSON.stringify({ type: 'chat_history', items: this.chatHistory }));
         }
         server.send(JSON.stringify({ type: 'comm_state', enabled: this.lastCommEnabled, senderName: this.lastSenderName }));
+        if (this.lastAudioState && this.lastAudioState.state !== 'unknown') {
+          server.send(JSON.stringify({ type: 'audio_state', ...this.lastAudioState }));
+        }
         const hasPub = this.getSocketsByRole('publish').length > 0;
         if (this.lastVideoFrame) {
           server.send(this.lastVideoFrame);
@@ -135,6 +139,9 @@ export class RoomHub {
       } else if (role === 'sig_viewer') {
         if (this.chatHistory.length > 0) {
           server.send(JSON.stringify({ type: 'chat_history', items: this.chatHistory }));
+        }
+        if (this.lastAudioState && this.lastAudioState.state !== 'unknown') {
+          server.send(JSON.stringify({ type: 'audio_state', ...this.lastAudioState }));
         }
         if (this.lastOffer) {
           server.send(JSON.stringify({ type: 'offer', data: this.lastOffer }));
@@ -247,12 +254,26 @@ export class RoomHub {
       this.lastCommEnabled = Boolean(json.enabled);
       this.lastSenderName = String(json.senderName || 'Sender').slice(0, 64);
       await this.ctx.storage.put('lastSenderName', this.lastSenderName).catch(() => {});
-      this.broadcastToRoles(['watch'], JSON.stringify({ type: 'comm_state', enabled: this.lastCommEnabled, senderName: this.lastSenderName }));
+      this.broadcastToRoles(['watch', 'sig_viewer'], JSON.stringify({ type: 'comm_state', enabled: this.lastCommEnabled, senderName: this.lastSenderName }));
       return;
     }
 
-    if (type === 'quality' && role === 'watch') {
-      this.broadcastToRoles(['publish'], JSON.stringify({ type: 'quality', mode: String(json.mode || 'hd') }));
+    if (type === 'audio_state' && (role === 'publish' || role === 'sig_sender')) {
+      this.lastAudioState = {
+        state: String(json.state || 'unknown').slice(0, 32),
+        detail: String(json.detail || '').slice(0, 200)
+      };
+      this.broadcastToRoles(['watch', 'sig_viewer'], JSON.stringify({ type: 'audio_state', ...this.lastAudioState }));
+      return;
+    }
+
+    if (type === 'quality' && (role === 'watch' || role === 'sig_viewer')) {
+      this.broadcastToRoles(['publish', 'sig_sender'], JSON.stringify({ type: 'quality', mode: String(json.mode || 'hd') }));
+      return;
+    }
+
+    if (type === 'audio_mode' && (role === 'watch' || role === 'sig_viewer')) {
+      this.broadcastToRoles(['publish', 'sig_sender'], JSON.stringify({ type: 'audio_mode', mode: String(json.mode || 'both') }));
       return;
     }
 
@@ -324,7 +345,8 @@ export class RoomHub {
     const meta = ws.deserializeAttachment() || {};
     if (meta.role === 'publish') {
       this.lastVideoFrame = null;
-      this.broadcastToRoles(['watch'], JSON.stringify({ type: 'system', text: 'Sender stopped casting.' }));
+      this.lastAudioState = { state: 'unknown', detail: '' };
+      this.broadcastToRoles(['watch', 'sig_viewer'], JSON.stringify({ type: 'sender_stopped', text: 'Sender stopped casting.' }));
     } else if (meta.role === 'watch') {
       this.broadcastViewerCount();
     } else if (meta.role === 'sig_sender') {

@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class ScreenCaptureService : Service() {
     private var mediaProjection: MediaProjection? = null
+    @Volatile private var activeProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var workerThread: HandlerThread? = null
@@ -50,6 +51,13 @@ class ScreenCaptureService : Service() {
         if (intent?.action == ACTION_STOP) {
             cleanup()
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_START_AUDIO) {
+            val proj = activeProjection ?: mediaProjection
+            if (proj != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !audioRunning.get()) {
+                startAudioPlaybackCapture(proj)
+            }
             return START_NOT_STICKY
         }
 
@@ -86,8 +94,13 @@ class ScreenCaptureService : Service() {
                     onStoppedBySystem = { onStoppedBySystem?.invoke(); cleanup(); stopSelf() },
                     onRelayFallbackFrame = { jpeg, w, h -> frameListener?.invoke(jpeg, w, h) },
                     onProjectionReady = { proj ->
+                        activeProjection = proj
                         if (captureAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             startAudioPlaybackCapture(proj)
+                        } else if (!captureAudio) {
+                            onAudioStateChanged?.invoke("disabled_by_sender", "Send Phone Audio is OFF on sender.")
+                        } else {
+                            onAudioStateChanged?.invoke("unsupported", "Requires Android 10+ for phone audio capture.")
                         }
                     }
                 )
@@ -204,57 +217,120 @@ class ScreenCaptureService : Service() {
 
         if (captureAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startAudioPlaybackCapture(proj)
+        } else if (!captureAudio) {
+            onAudioStateChanged?.invoke("disabled_by_sender", "Send Phone Audio is OFF on sender.")
+        } else {
+            onAudioStateChanged?.invoke("unsupported", "Requires Android 10+ for phone audio capture.")
         }
     }
 
     private fun startAudioPlaybackCapture(proj: MediaProjection) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            onAudioStateChanged?.invoke("unsupported", "Requires Android 10+ for phone audio capture.")
+            return
+        }
+        if (audioRunning.get()) return
         try {
             val config = AudioPlaybackCaptureConfiguration.Builder(proj)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 .build()
-            val sampleRate = 16000
-            val minBuf = AudioRecord.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(3200 * 2)
-            val rec = AudioRecord.Builder()
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+            // Many OEM phones (Nothing, Motorola, Samsung) return silence or fail init at 16 kHz for
+            // AudioPlaybackCapture — try 48 kHz first and downsample 3:1 cleanly to 16 kHz PCM16 mono!
+            var captureRate = 48000
+            var rec: AudioRecord? = null
+            for (candidateRate in intArrayOf(48000, 16000)) {
+                val minBuf = AudioRecord.getMinBufferSize(
+                    candidateRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(candidateRate / 5 * 2)
+                val attempt = try {
+                    AudioRecord.Builder()
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(candidateRate)
+                                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(minBuf)
+                        .setAudioPlaybackCaptureConfig(config)
                         .build()
-                )
-                .setBufferSizeInBytes(minBuf)
-                .setAudioPlaybackCaptureConfig(config)
-                .build()
-            if (rec.state != AudioRecord.STATE_INITIALIZED) {
-                rec.release()
+                } catch (_: Exception) { null }
+                if (attempt != null && attempt.state == AudioRecord.STATE_INITIALIZED) {
+                    rec = attempt
+                    captureRate = candidateRate
+                    break
+                } else {
+                    try { attempt?.release() } catch (_: Exception) {}
+                }
+            }
+            if (rec == null) {
+                onAudioStateChanged?.invoke("error", "AudioRecord could not initialize for playback capture.")
+                onCaptureError?.invoke("Phone audio capture could not initialize on this device.")
                 return
             }
+            val factor = captureRate / 16000
             audioRecord = rec
             audioRunning.set(true)
             rec.startRecording()
+            onAudioStateChanged?.invoke("active", "Capturing phone audio (${captureRate / 1000} kHz -> 16 kHz PCM)")
+            onStatusChanged?.invoke("Phone audio capture ACTIVE (${captureRate / 1000} kHz system/media audio)")
             Thread({
-                val buf = ByteArray(3200) // ~100 ms @ 16 kHz PCM16 mono
+                val shortsPerOut = 1600 // 100 ms @ 16 kHz
+                val rawBuf = ShortArray(shortsPerOut * factor)
+                val outBytes = ByteArray(shortsPerOut * 2)
+                var lastNonSilentMs = System.currentTimeMillis()
+                var sentSilentHint = false
+                var loggedActive = false
                 while (audioRunning.get()) {
-                    val read = try { rec.read(buf, 0, buf.size) } catch (_: Exception) { -1 }
+                    val read = try { rec.read(rawBuf, 0, rawBuf.size) } catch (_: Exception) { -1 }
                     if (read > 0) {
-                        audioListener?.invoke(buf.copyOf(read), sampleRate, 1)
+                        val outCount = read / factor
+                        var peak = 0
+                        for (i in 0 until outCount) {
+                            val s = if (factor == 1) {
+                                rawBuf[i].toInt()
+                            } else {
+                                var acc = 0
+                                val base = i * factor
+                                for (k in 0 until factor) acc += rawBuf[base + k].toInt()
+                                (acc / factor).coerceIn(-32768, 32767)
+                            }
+                            val absS = if (s < 0) -s else s
+                            if (absS > peak) peak = absS
+                            outBytes[i * 2] = (s and 0xFF).toByte()
+                            outBytes[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
+                        }
+                        if (outCount > 0) {
+                            if (peak > 12) {
+                                lastNonSilentMs = System.currentTimeMillis()
+                                if (sentSilentHint || !loggedActive) {
+                                    sentSilentHint = false
+                                    loggedActive = true
+                                    onAudioStateChanged?.invoke("active", "Live phone audio streaming")
+                                }
+                            } else if (!sentSilentHint && (System.currentTimeMillis() - lastNonSilentMs) > 4000L) {
+                                sentSilentHint = true
+                                onAudioStateChanged?.invoke("silent_hint", "Waiting for playable audio (DRM apps may block capture)")
+                            }
+                            audioListener?.invoke(outBytes.copyOf(outCount * 2), 16000, 1)
+                        }
                     } else if (read < 0) {
+                        onAudioStateChanged?.invoke("error", "AudioRecord read stopped ($read)")
                         break
                     }
                 }
             }, "uc-audio-cap").apply { isDaemon = true; start() }
-            onStatusChanged?.invoke("Phone audio capture ACTIVE (system/media audio)")
         } catch (_: SecurityException) {
+            onAudioStateChanged?.invoke("permission_missing", "Allow Microphone permission on sender phone.")
             onCaptureError?.invoke("Phone audio needs Microphone permission — grant it and restart cast.")
         } catch (e: Exception) {
-            onCaptureError?.invoke("Phone audio capture unavailable: ${e.message ?: e.javaClass.simpleName}")
+            val msg = e.message ?: e.javaClass.simpleName
+            onAudioStateChanged?.invoke("error", msg)
+            onCaptureError?.invoke("Phone audio capture unavailable: $msg")
         }
     }
 
@@ -272,6 +348,7 @@ class ScreenCaptureService : Service() {
         imageReader = null
         try { mediaProjection?.stop() } catch (_: Exception) {}
         mediaProjection = null
+        activeProjection = null
         try { workerThread?.quitSafely() } catch (_: Exception) {}
         workerThread = null
     }
@@ -293,6 +370,7 @@ class ScreenCaptureService : Service() {
         const val CHANNEL_ID = "universalcast_capture"
         const val NOTIFICATION_ID = 4821
         const val ACTION_STOP = "org.universalcast.app.STOP_CAPTURE"
+        const val ACTION_START_AUDIO = "org.universalcast.app.START_AUDIO"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_NATIVE_RES = "native_res"
@@ -307,5 +385,6 @@ class ScreenCaptureService : Service() {
         @Volatile var onStoppedBySystem: (() -> Unit)? = null
         @Volatile var onCaptureError: ((String) -> Unit)? = null
         @Volatile var onStatusChanged: ((String) -> Unit)? = null
+        @Volatile var onAudioStateChanged: ((String, String) -> Unit)? = null
     }
 }

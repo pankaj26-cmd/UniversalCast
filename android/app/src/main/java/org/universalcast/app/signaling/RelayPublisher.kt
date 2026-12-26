@@ -57,6 +57,8 @@ class RelayPublisher(
     @Volatile private var qualityMode: String = "hd"
     @Volatile private var lastCommEnabled: Boolean = false
     @Volatile private var lastSenderName: String = "Sender"
+    @Volatile private var lastAudioState: String = "unknown"
+    @Volatile private var lastAudioDetail: String = ""
     private val encoding = AtomicBoolean(false)
     private val seenMsgIds = mutableSetOf<String>()
 
@@ -86,6 +88,9 @@ class RelayPublisher(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 connected = true
                 sendCommState(lastCommEnabled, lastSenderName)
+                if (lastAudioState != "unknown") {
+                    sendAudioState(lastAudioState, lastAudioDetail)
+                }
                 onStatus("Relay LIVE (HD instant + voice/chat ready)!")
             }
 
@@ -244,6 +249,18 @@ class RelayPublisher(
         sock.send(msg.toString())
     }
 
+    fun sendAudioState(state: String, detail: String = "") {
+        lastAudioState = state
+        lastAudioDetail = detail
+        val sock = ws ?: return
+        if (!connected || httpMode) return
+        val msg = JSONObject()
+            .put("type", "audio_state")
+            .put("state", state)
+            .put("detail", detail)
+        sock.send(msg.toString())
+    }
+
     fun sendChat(from: String, text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.isBlank()) return false
@@ -306,7 +323,7 @@ class RelayPublisher(
         if (httpMode) return false // Live PCM stream uses WebSocket mode; use Voice Notes on HTTP mode
         val sock = ws ?: return false
         if (!connected || pcmBytes.isEmpty()) return false
-        if (sock.queueSize() > 160 * 1024L) return false
+        if (sock.queueSize() > 224 * 1024L) return false
         val pkt = ByteArray(3 + pcmBytes.size)
         pkt[0] = 0x55
         pkt[1] = 0x41

@@ -114,7 +114,23 @@ class WebRtcScreenPublisher(
             capturer = screenCap
             screenCap.initialize(helper, context.applicationContext, src.capturerObserver)
             screenCap.startCapture(capW, capH, 30)
-            screenCap.mediaProjection?.let { proj -> onProjectionReady?.invoke(proj) }
+            val immediateProj = screenCap.mediaProjection
+            if (immediateProj != null) {
+                onProjectionReady?.invoke(immediateProj)
+            } else if (onProjectionReady != null) {
+                // ScreenCapturerAndroid may initialize mediaProjection asynchronously on its capture thread.
+                Thread({
+                    for (attempt in 0 until 30) {
+                        if (stopped.get()) break
+                        val p = screenCap.mediaProjection
+                        if (p != null) {
+                            onProjectionReady.invoke(p)
+                            break
+                        }
+                        try { Thread.sleep(100L) } catch (_: Exception) { break }
+                    }
+                }, "uc-rtc-proj-wait").apply { isDaemon = true; start() }
+            }
 
             val track = pcf.createVideoTrack("uc-screen-v0", src)
             track.setEnabled(true)

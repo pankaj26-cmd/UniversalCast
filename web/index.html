@@ -24,13 +24,21 @@
     }
     header {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 10px; padding: 12px 16px; background: var(--card); border-bottom: 1px solid var(--border);
-      max-width: 100%; overflow-x: hidden;
+      gap: 8px; padding: 10px 14px; background: var(--card); border-bottom: 1px solid var(--border);
+      width: 100%; max-width: 100%; overflow: hidden;
     }
-    .brand { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 800; font-size: 15.5px; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); }
-    .wrap { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 100%; }
-    .pill { font-size: 11.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); color: var(--hi); }
+    .brand { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-weight: 800; font-size: 14.5px; min-width: 0; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex-shrink: 0; transition: background 0.2s; }
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); animation: ucPulse 1.1s infinite; }
+    .dot.err { background: #ef4444; }
+    @keyframes ucPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+    @keyframes ucSpin { to { transform: rotate(360deg); } }
+    .wrap { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; max-width: 100%; min-width: 0; }
+    .pill { font-size: 11px; font-weight: 600; padding: 4px 9px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); color: var(--hi); white-space: nowrap; }
+    .pill.ok { color: var(--ok); border-color: rgba(74,222,128,0.45); }
+    .pill.warn { color: var(--warn); border-color: rgba(251,191,36,0.45); }
+    .pill.err { color: #f87171; border-color: rgba(248,113,113,0.45); }
     main {
       flex: 1; max-width: 1280px; width: 100%; margin: 0 auto; padding: 14px;
       display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px;
@@ -63,7 +71,28 @@
     }
     video, canvas { width: 100%; height: auto; max-height: 76vh; object-fit: contain; display: block; }
     #liveCanvas { display: none; }
-    .stage-hint { position: absolute; color: #94a3b8; font-size: 13px; text-align: center; padding: 16px; pointer-events: none; }
+    .stage-hint { position: absolute; color: #94a3b8; font-size: 13px; text-align: center; padding: 16px; pointer-events: none; z-index: 2; }
+    .conn-overlay {
+      position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
+      gap: 10px; background: rgba(10, 12, 30, 0.80); backdrop-filter: blur(4px); z-index: 4; padding: 18px; text-align: center;
+    }
+    .conn-overlay.show { display: flex; }
+    .spinner {
+      width: 28px; height: 28px; border-radius: 50%;
+      border: 3px solid rgba(148,163,184,0.3); border-top-color: var(--hi);
+      animation: ucSpin 0.85s linear infinite;
+    }
+    .audio-bar {
+      display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+      padding: 8px 12px; border-radius: 10px; font-size: 12px; border: 1px solid var(--border); background: var(--panel);
+    }
+    .audio-bar.show { display: flex; }
+    .audio-bar.ok { border-color: rgba(74,222,128,0.45); color: var(--ok); }
+    .audio-bar.warn { border-color: rgba(251,191,36,0.45); color: var(--warn); }
+    .audio-bar.err { border-color: rgba(248,113,113,0.45); color: #f87171; }
+    .toast-note {
+      font-size: 11.5px; color: var(--hi); min-height: 16px;
+    }
     .chat-list {
       max-height: 270px; min-height: 140px; overflow-y: auto;
       display: flex; flex-direction: column; gap: 7px; padding: 4px 0;
@@ -119,12 +148,12 @@
           <button onclick="reconnectRoom()">Switch Room</button>
         </div>
         <div class="wrap">
-          <select id="qualitySel" onchange="sendQuality()" style="flex:1;min-width:150px;">
+          <select id="qualitySel" onchange="onQualityChanged()" style="flex:1;min-width:150px;">
             <option value="ultra">Ultra HD (1600p Crisp Text)</option>
             <option value="hd" selected>Balanced HD (1280p Instant)</option>
             <option value="fast">Fast Mode (854p Low Bandwidth)</option>
           </select>
-          <select id="audioSel" style="flex:1;min-width:150px;">
+          <select id="audioSel" onchange="onAudioModeChanged()" style="flex:1;min-width:150px;">
             <option value="both" selected>Audio: System + Mic</option>
             <option value="system">Audio: System Only</option>
             <option value="mic">Audio: Mic Only</option>
@@ -138,15 +167,26 @@
           <button id="btnMic" onclick="toggleMic()">🔇 Mic Off</button>
           <button id="btnMute" onclick="toggleSpeaker()">🔊 Speaker ON</button>
           <button onclick="toggleFull()">⛶ Fullscreen</button>
+          <button id="btnRetryTop" onclick="retryConnection()" style="display:none;border-color:var(--warn);color:var(--warn);">↻ Retry</button>
           <button class="danger" onclick="hangup()">Stop</button>
         </div>
         <div id="status" class="muted" style="color:var(--hi);font-weight:600;">Connecting to Cloudflare Durable Object room...</div>
+        <div id="audioBar" class="audio-bar">
+          <span id="audioBarText">Audio ready</span>
+          <button id="audioUnlockBtn" onclick="enableBrowserAudio()" class="primary" style="display:none;padding:4px 10px;font-size:11.5px;">Enable Audio</button>
+        </div>
         <div class="stage" id="stage">
           <div class="stage-hint" id="stageHint">Waiting for sender to start streaming...</div>
+          <div class="conn-overlay" id="connOverlay">
+            <div class="spinner" id="connSpinner"></div>
+            <div id="connTitle" style="font-weight:700;font-size:14.5px;color:#f8fafc;">Reconnecting...</div>
+            <div id="connDetail" class="muted" style="max-width:340px;color:#cbd5e1;"></div>
+            <button id="connRetryBtn" class="primary" onclick="retryConnection()" style="display:none;">↻ Retry Connection</button>
+          </div>
           <video id="video" autoplay playsinline muted></video>
           <canvas id="liveCanvas"></canvas>
         </div>
-        <div id="statsLine" class="muted" style="font-size:11.5px;">Mode: Idle · Viewers: 0</div>
+        <div id="statsLine" class="muted" style="font-size:11.5px;">Connection: Connecting · Mode: Idle · Viewers: 0</div>
       </section>
 
       <section class="card">
@@ -196,7 +236,7 @@
   </main>
 
   <footer>
-    <span>© 2026 Pankaj (pankaj26-cmd) · UniversalCast v2.1.0 · Cloudflare DO + WebRTC P2P</span>
+    <span>© 2026 Pankaj (pankaj26-cmd) · UniversalCast v2.3.8 · Cloudflare DO + WebRTC P2P</span>
     <span><a href="https://github.com/pankaj26-cmd/UniversalCast" target="_blank" rel="noopener">GitHub</a> · <a href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" rel="noopener">Downloads</a> · <a href="/owner/reports">Owner Inbox</a></span>
   </footer>
 
@@ -221,6 +261,15 @@
     const chatStatusEl = document.getElementById('chatStatus');
     const fileStatus = document.getElementById('fileStatus');
     const fileProg = document.getElementById('fileProg');
+    const audioBar = document.getElementById('audioBar');
+    const audioBarText = document.getElementById('audioBarText');
+    const audioUnlockBtn = document.getElementById('audioUnlockBtn');
+    const connOverlay = document.getElementById('connOverlay');
+    const connSpinner = document.getElementById('connSpinner');
+    const connTitle = document.getElementById('connTitle');
+    const connDetail = document.getElementById('connDetail');
+    const connRetryBtn = document.getElementById('connRetryBtn');
+    const btnRetryTop = document.getElementById('btnRetryTop');
 
     const CLIENT_ID = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2));
     const seenMsgIds = new Set();
@@ -233,10 +282,152 @@
     let viewerCount = 0, rxFrameCount = 0, fpsWindowTs = Date.now(), drawBusy = false, pendingBlob = null;
     let mediaRec = null, vnChunks = [], rxFileMeta = null, rxFileParts = [], rxBytes = 0;
     let pendingIce = [], lastOfferSdp = '', statsTimer = null, rxIceCount = 0;
+    let manualStopped = false, lastVideoFrameTs = 0, lastAudioPktTs = 0, senderAudioState = 'unknown', senderAudioDetail = '';
+    let connState = 'connecting', reconnectAttempt = 0, reconnectStartedMs = 0, reconnectTimer = null, reconnectTickTimer = null;
+    let watchReconnectTimer = null, watchReconnectAttempt = 0;
+    let sigReconnectTimer = null, sigReconnectAttempt = 0;
+    const MAX_AUTO_RECONNECT = 5;
 
     const getCode = () => codeEl.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
     const setStatus = m => { statusEl.textContent = m; };
-    const setBadge = (txt, ok) => { badgeEl.textContent = txt; dotEl.style.background = ok ? 'var(--ok)' : 'var(--warn)'; };
+    const setBadge = (txt, mode) => {
+      badgeEl.textContent = txt;
+      const cls = mode === true || mode === 'ok' ? 'ok' : mode === 'err' ? 'err' : 'warn';
+      dotEl.className = 'dot ' + cls;
+      badgeEl.className = 'pill ' + cls;
+    };
+
+    function showConnOverlay(state, title, detail, showRetry) {
+      connState = state;
+      if (!connOverlay) return;
+      if (state === 'connected' || state === 'idle') {
+        connOverlay.classList.remove('show');
+        btnRetryTop.style.display = 'none';
+        if (reconnectTickTimer) { clearInterval(reconnectTickTimer); reconnectTickTimer = null; }
+        reconnectStartedMs = 0;
+        reconnectAttempt = 0;
+        return;
+      }
+      connOverlay.classList.add('show');
+      connSpinner.style.display = state === 'reconnecting' ? 'block' : 'none';
+      connTitle.textContent = title;
+      connDetail.textContent = detail;
+      connRetryBtn.style.display = showRetry ? 'inline-flex' : 'none';
+      btnRetryTop.style.display = showRetry ? 'inline-flex' : 'none';
+    }
+
+    function updateAudioBar() {
+      const aMode = document.getElementById('audioSel').value;
+      if (aMode === 'none' || speakerMuted) {
+        audioBar.className = 'audio-bar show warn';
+        audioBarText.textContent = aMode === 'none' ? 'Audio mode set to Off — change dropdown to hear sender audio.' : 'Browser speaker is muted — click Speaker ON to listen.';
+        audioUnlockBtn.style.display = 'none';
+        return;
+      }
+      if (aMode === 'mic') {
+        audioBar.className = 'audio-bar show';
+        audioBarText.textContent = micOn ? 'Microphone Only mode — live mic ON.' : 'Microphone Only mode — click Mic Off to talk.';
+        audioUnlockBtn.style.display = 'none';
+        return;
+      }
+      const needsUnlock = !audioCtx || audioCtx.state === 'suspended';
+      const recentPcm = (Date.now() - lastAudioPktTs) < 2500;
+      if (needsUnlock && (recentPcm || senderAudioState === 'active')) {
+        audioBar.className = 'audio-bar show warn';
+        audioBarText.textContent = 'Sender phone audio is ready — tap Enable Audio to unmute browser playback.';
+        audioUnlockBtn.style.display = 'inline-flex';
+        return;
+      }
+      audioUnlockBtn.style.display = 'none';
+      if (recentPcm && senderAudioState !== 'silent_hint') {
+        audioBar.className = 'audio-bar show ok';
+        audioBarText.textContent = '🔊 Sender Audio LIVE (16 kHz PCM synced with video)';
+      } else if (senderAudioState === 'disabled_by_sender') {
+        audioBar.className = 'audio-bar show warn';
+        audioBarText.textContent = '⚠ Sender has "Send Phone Audio" OFF — turn it ON on the sender phone to hear audio.';
+      } else if (senderAudioState === 'permission_missing') {
+        audioBar.className = 'audio-bar show err';
+        audioBarText.textContent = '⚠ Sender needs Microphone permission for phone audio capture.';
+      } else if (senderAudioState === 'error' || senderAudioState === 'unsupported') {
+        audioBar.className = 'audio-bar show err';
+        audioBarText.textContent = `⚠ Sender audio unavailable: ${senderAudioDetail || senderAudioState}`;
+      } else if (senderAudioState === 'silent_hint') {
+        audioBar.className = 'audio-bar show warn';
+        audioBarText.textContent = 'Audio capture is active, waiting for playable media (some DRM apps like Netflix block capture).';
+      } else if (senderAudioState === 'active') {
+        audioBar.className = 'audio-bar show ok';
+        audioBarText.textContent = '🔊 Sender audio capture ACTIVE — waiting for sound from sender.';
+      } else if (role === 'viewer' && (webrtcVideoActive || lastVideoFrameTs > 0)) {
+        audioBar.className = 'audio-bar show';
+        audioBarText.textContent = needsUnlock ? 'Tip: tap Enable Audio if browser blocks sound.' : 'Listening for sender audio...';
+        audioUnlockBtn.style.display = needsUnlock ? 'inline-flex' : 'none';
+      } else {
+        audioBar.className = 'audio-bar';
+      }
+    }
+
+    function enableBrowserAudio() {
+      unlockAudio();
+      speakerMuted = false;
+      videoEl.muted = webrtcVideoActive ? false : true;
+      nextAudioTime = 0;
+      document.getElementById('btnMute').textContent = '🔊 Speaker ON';
+      updateAudioBar();
+    }
+
+    function beginAutoReconnect(reason) {
+      if (manualStopped || role !== 'viewer') return;
+      if (!reconnectStartedMs) reconnectStartedMs = Date.now();
+      reconnectAttempt++;
+      if (reconnectAttempt > MAX_AUTO_RECONNECT) {
+        setBadge('Disconnected', 'err');
+        setStatus(`Disconnected (${reason}). Click Retry Connection to reconnect.`);
+        showConnOverlay(
+          'disconnected',
+          'Disconnected from stream',
+          `${reason}. Automatic reconnection stopped after ${MAX_AUTO_RECONNECT} attempts.`,
+          true
+        );
+        return;
+      }
+      const delaySec = Math.min(8, Math.pow(2, reconnectAttempt - 1));
+      const targetAt = Date.now() + delaySec * 1000;
+      setBadge(`Reconnecting (${reconnectAttempt}/${MAX_AUTO_RECONNECT})`, 'warn');
+      if (reconnectTickTimer) clearInterval(reconnectTickTimer);
+      const renderTick = () => {
+        const elapsed = Math.floor((Date.now() - reconnectStartedMs) / 1000);
+        const rem = Math.max(0, Math.ceil((targetAt - Date.now()) / 1000));
+        showConnOverlay(
+          'reconnecting',
+          `Reconnecting… (Attempt ${reconnectAttempt}/${MAX_AUTO_RECONNECT})`,
+          `${reason} · Elapsed ${elapsed}s · Next try in ~${rem}s`,
+          true
+        );
+        setStatus(`Reconnecting (${reconnectAttempt}/${MAX_AUTO_RECONNECT}, ${elapsed}s elapsed)…`);
+      };
+      renderTick();
+      reconnectTickTimer = setInterval(renderTick, 500);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(() => {
+        if (manualStopped || role !== 'viewer') return;
+        connectSignalWs(true);
+        connectWatchWs(true);
+      }, delaySec * 1000);
+    }
+
+    function retryConnection() {
+      manualStopped = false;
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      if (watchReconnectTimer) { clearTimeout(watchReconnectTimer); watchReconnectTimer = null; }
+      if (sigReconnectTimer) { clearTimeout(sigReconnectTimer); sigReconnectTimer = null; }
+      reconnectAttempt = 0;
+      reconnectStartedMs = Date.now();
+      watchReconnectAttempt = 0;
+      sigReconnectAttempt = 0;
+      setBadge('Reconnecting...', 'warn');
+      showConnOverlay('reconnecting', 'Reconnecting now…', `Joining room ${getCode()}...`, false);
+      startViewer(true);
+    }
     function addEmoji(e) { chatInput.value += e; chatInput.focus(); }
 
     function notify(title, body) {
@@ -323,17 +514,25 @@
     function unlockAudio() {
       try {
         if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().then(() => updateAudioBar()).catch(() => {});
+        }
       } catch {}
     }
     window.addEventListener('pointerdown', unlockAudio, { passive: true });
     window.addEventListener('keydown', unlockAudio, { passive: true });
 
     function playLivePcm16(pcmBytes) {
-      if (speakerMuted) return;
+      lastAudioPktTs = Date.now();
+      const aMode = document.getElementById('audioSel').value;
+      if (speakerMuted || aMode === 'none' || aMode === 'mic') return;
       try {
         if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+          updateAudioBar();
+          if (audioCtx.state === 'suspended') return;
+        }
         const samples = Math.floor(pcmBytes.byteLength / 2);
         if (samples < 1) return;
         const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, samples * 2);
@@ -347,6 +546,7 @@
         const t = nextAudioTime > now ? nextAudioTime : (now + 0.06);
         src.start(t); nextAudioTime = t + buf.duration;
         if (nextAudioTime - now > 0.65) nextAudioTime = now + 0.06; // Keep audio lip-sync tight!
+        updateAudioBar();
       } catch {}
     }
 
@@ -389,6 +589,15 @@
       } else if (t === 'viewer_count') {
         viewerCount = msg.count || 0;
         statsEl.textContent = statsEl.textContent.replace(/Viewers: \d+/, `Viewers: ${viewerCount}`);
+      } else if (t === 'audio_state') {
+        senderAudioState = String(msg.state || 'unknown');
+        senderAudioDetail = String(msg.detail || '');
+        updateAudioBar();
+      } else if (t === 'sender_stopped') {
+        webrtcVideoActive = false;
+        setBadge('Disconnected', 'err');
+        setStatus('Sender stopped casting.');
+        showConnOverlay('disconnected', 'Sender stopped casting', 'Ask the sender to restart screen casting, or tap Retry Connection to wait.', true);
       } else if (t === 'system' && msg.text) {
         if (!webrtcVideoActive) setStatus(msg.text);
       } else if (t === 'offer' && role === 'viewer' && pc && msg.data && msg.data.sdp) {
@@ -433,18 +642,70 @@
       if (watchWs && watchWs.readyState === WebSocket.OPEN) {
         watchWs.send(JSON.stringify({ type: 'quality', mode: m }));
       }
+      if (sigWs && sigWs.readyState === WebSocket.OPEN) {
+        sigWs.send(JSON.stringify({ type: 'quality', mode: m }));
+      }
+    }
+
+    // Non-destructive receiver setting handlers — NEVER close pc/watchWs/sigWs!
+    function onQualityChanged() {
+      const sel = document.getElementById('qualitySel');
+      const label = sel.options[sel.selectedIndex]?.text || sel.value;
+      sendQuality();
+      // Gently apply local bitrate preference if sender; on viewer relay applies seamlessly on next frame!
+      setStatus(`Setting updated: ${label} — active stream preserved.`);
+      updateAudioBar();
+    }
+
+    function onAudioModeChanged() {
+      const sel = document.getElementById('audioSel');
+      const mode = sel.value;
+      unlockAudio();
+      if (watchWs && watchWs.readyState === WebSocket.OPEN) {
+        watchWs.send(JSON.stringify({ type: 'audio_mode', mode }));
+      }
+      if (sigWs && sigWs.readyState === WebSocket.OPEN) {
+        sigWs.send(JSON.stringify({ type: 'audio_mode', mode }));
+      }
+      if (mode === 'none') {
+        speakerMuted = true;
+        videoEl.muted = true;
+        if (micOn) toggleMic();
+        document.getElementById('btnMute').textContent = '🔇 Speaker Muted';
+      } else if (mode === 'mic') {
+        speakerMuted = true;
+        videoEl.muted = true;
+        document.getElementById('btnMute').textContent = '🔇 Speaker Muted';
+      } else {
+        speakerMuted = false;
+        nextAudioTime = 0;
+        document.getElementById('btnMute').textContent = '🔊 Speaker ON';
+        if (mode === 'system' && micOn) toggleMic();
+      }
+      setStatus(`Audio mode: ${sel.options[sel.selectedIndex]?.text || mode} — stream stays live.`);
+      updateAudioBar();
     }
 
     // Persistent single-room Cloudflare Durable Object WebSocket for instant chat + WebRTC signaling!
-    function connectSignalWs() {
-      if (sigWs) { try { sigWs.close(); } catch {} sigWs = null; }
+    function connectSignalWs(isRetry = false) {
+      if (sigReconnectTimer) { clearTimeout(sigReconnectTimer); sigReconnectTimer = null; }
+      if (sigWs) {
+        const prev = sigWs; sigWs = null;
+        prev.onclose = null;
+        try { prev.close(); } catch {}
+      }
       const code = getCode();
       if (!code) return;
       const ws = new WebSocket(`${RELAY_BASE}/ws/signal?room=${encodeURIComponent(code)}&role=${role}&clientId=${encodeURIComponent(CLIENT_ID)}`);
       sigWs = ws;
       ws.onopen = () => {
-        setBadge(`Live Room ${code}`, true);
+        sigReconnectAttempt = 0;
+        setBadge(`Connected · ${code}`, 'ok');
         chatStatusEl.textContent = `Connected to Cloudflare DO room ${code} (instant WebSocket)`;
+        if (role === 'viewer') sendQuality();
+        if (isRetry && !webrtcVideoActive && (Date.now() - lastVideoFrameTs) > 3000) {
+          setStatus(`Connected to room ${code} — waiting for sender stream...`);
+        }
       };
       ws.onmessage = ev => {
         if (typeof ev.data === 'string') {
@@ -452,12 +713,18 @@
         }
       };
       ws.onclose = () => {
-        if (sigWs === ws) {
-          setBadge('Reconnecting...', false);
-          setTimeout(() => { if (sigWs === ws) connectSignalWs(); }, 2000);
+        if (sigWs !== ws || manualStopped) return;
+        sigReconnectAttempt++;
+        if (role === 'viewer') {
+          beginAutoReconnect('Signaling connection lost');
+        } else {
+          setBadge('Reconnecting...', 'warn');
+          sigReconnectTimer = setTimeout(() => { if (sigWs === ws && !manualStopped) connectSignalWs(true); }, Math.min(8000, sigReconnectAttempt * 1500));
         }
       };
-      ws.onerror = () => setBadge('Relay error', false);
+      ws.onerror = () => {
+        if (sigWs === ws && !manualStopped) setBadge('Reconnecting...', 'warn');
+      };
     }
 
     async function drawFrameBlob(blob) {
@@ -477,29 +744,43 @@
           stageHint.style.display = 'none';
 
           rxFrameCount++;
+          lastVideoFrameTs = Date.now();
+          showConnOverlay('connected', '', '', false);
+          setBadge(`Connected · ${getCode()}`, 'ok');
           const now = Date.now();
           if (now - fpsWindowTs >= 1000) {
             const fps = (rxFrameCount * 1000 / (now - fpsWindowTs)).toFixed(1);
             rxFrameCount = 0; fpsWindowTs = now;
-            statsEl.textContent = `Mode: Live Relay · ${canvasEl.width}×${canvasEl.height} · ${fps} FPS · Viewers: ${viewerCount}`;
+            statsEl.textContent = `Connection: Connected · Mode: Live Relay · ${canvasEl.width}×${canvasEl.height} · ${fps} FPS · Viewers: ${viewerCount}`;
           }
           setStatus(`LIVE from room ${getCode()}!`);
+          updateAudioBar();
         }
       } catch {} finally { drawBusy = false; }
     }
 
-    function connectWatchWs() {
-      if (watchWs) { try { watchWs.close(); } catch {} watchWs = null; }
+    function connectWatchWs(isRetry = false) {
+      if (watchReconnectTimer) { clearTimeout(watchReconnectTimer); watchReconnectTimer = null; }
+      if (watchWs) {
+        const prev = watchWs; watchWs = null;
+        prev.onclose = null;
+        try { prev.close(); } catch {}
+      }
       const code = getCode();
+      if (!code) return;
       const ws = new WebSocket(`${RELAY_BASE}/ws/watch?room=${encodeURIComponent(code)}&clientId=${encodeURIComponent(CLIENT_ID)}`);
       ws.binaryType = 'arraybuffer';
       watchWs = ws;
-      ws.onopen = () => sendQuality();
+      ws.onopen = () => {
+        watchReconnectAttempt = 0;
+        sendQuality();
+        setBadge(`Connected · ${code}`, 'ok');
+        if (isRetry && webrtcVideoActive) showConnOverlay('connected', '', '', false);
+      };
       ws.onmessage = ev => {
         if (typeof ev.data === 'string') {
           try {
             const msg = JSON.parse(ev.data);
-            // Avoid duplicating chat already received on sigWs (seenMsgIds handles it!)
             handleRelayJson(msg);
           } catch {}
         } else {
@@ -509,6 +790,23 @@
           } else if (bytes.length > 0) {
             drawFrameBlob(new Blob([bytes], { type: 'image/jpeg' }));
           }
+        }
+      };
+      ws.onclose = () => {
+        if (watchWs !== ws || manualStopped || role !== 'viewer') return;
+        watchReconnectAttempt++;
+        if (!webrtcVideoActive) {
+          beginAutoReconnect('Live relay stream dropped');
+        } else {
+          // WebRTC video is still live; silently reconnect watchWs for relay audio/backup
+          watchReconnectTimer = setTimeout(() => {
+            if (watchWs === ws && !manualStopped && role === 'viewer') connectWatchWs(true);
+          }, Math.min(8000, watchReconnectAttempt * 1500));
+        }
+      };
+      ws.onerror = () => {
+        if (watchWs === ws && !manualStopped && !webrtcVideoActive) {
+          setBadge('Reconnecting...', 'warn');
         }
       };
     }
@@ -566,25 +864,41 @@
       };
       videoEl.onplaying = () => {
         webrtcVideoActive = true;
+        lastVideoFrameTs = Date.now();
         stageHint.style.display = 'none';
+        showConnOverlay('connected', '', '', false);
+        setBadge(`Connected · ${getCode()}`, 'ok');
         setStatus('LIVE — Direct WebRTC P2P encrypted (30 FPS HD)!');
+        updateAudioBar();
       };
       pc.ondatachannel = e => setupDc(e.channel);
       pc.oniceconnectionstatechange = () => {
         if (!pc) return;
-        statsEl.textContent = `Mode: WebRTC P2P (ICE: ${pc.iceConnectionState}, ${rxIceCount} cand) · ${videoEl.videoWidth || 0}×${videoEl.videoHeight || 0} · Viewers: ${viewerCount}`;
+        statsEl.textContent = `Connection: ${connState === 'connected' ? 'Connected' : 'Reconnecting'} · WebRTC ICE: ${pc.iceConnectionState} (${rxIceCount} cand) · ${videoEl.videoWidth || 0}×${videoEl.videoHeight || 0} · Viewers: ${viewerCount}`;
       };
       pc.onconnectionstatechange = () => {
         if (!pc) return;
         const st = pc.connectionState;
         if (st === 'connected') {
+          showConnOverlay('connected', '', '', false);
+          setBadge(`Connected · ${getCode()}`, 'ok');
           setStatus('LIVE — Direct WebRTC P2P connected (30 FPS HD)!');
+        } else if (st === 'disconnected') {
+          const hasRelay = (Date.now() - lastVideoFrameTs) < 3500 && canvasEl.style.display === 'block';
+          if (!hasRelay && !manualStopped && role === 'viewer') {
+            beginAutoReconnect('WebRTC connection interrupted');
+          }
         } else if (st === 'failed') {
           webrtcVideoActive = false;
-          setStatus('Direct P2P blocked by mobile/corporate NAT — check relay or retry.');
-          statsEl.textContent = `Mode: WebRTC P2P FAILED (NAT blocked) · Viewers: ${viewerCount}`;
+          const hasRelay = (Date.now() - lastVideoFrameTs) < 3500 && canvasEl.style.display === 'block';
+          if (hasRelay) {
+            setStatus('Using live Cloudflare Relay fallback (NAT blocked direct P2P).');
+          } else if (!manualStopped && role === 'viewer') {
+            beginAutoReconnect('Direct P2P failed — trying Cloudflare Relay');
+          }
+          statsEl.textContent = `Connection: Relay Fallback · WebRTC P2P blocked · Viewers: ${viewerCount}`;
         } else {
-          statsEl.textContent = `Mode: WebRTC P2P (${st}) · ${videoEl.videoWidth || 0}×${videoEl.videoHeight || 0} · Viewers: ${viewerCount}`;
+          statsEl.textContent = `Connection: Connecting · Mode: WebRTC P2P (${st}) · ${videoEl.videoWidth || 0}×${videoEl.videoHeight || 0} · Viewers: ${viewerCount}`;
         }
       };
       if (statsTimer) clearInterval(statsTimer);
@@ -592,10 +906,13 @@
       statsTimer = setInterval(() => {
         if (pc && videoEl.videoWidth > 0) {
           webrtcVideoActive = true;
-          statsEl.textContent = `Mode: WebRTC P2P (${pc.connectionState}) · ${videoEl.videoWidth}×${videoEl.videoHeight} crisp · Viewers: ${viewerCount}`;
+          lastVideoFrameTs = Date.now();
+          showConnOverlay('connected', '', '', false);
+          statsEl.textContent = `Connection: Connected · WebRTC P2P (${pc.connectionState}) · ${videoEl.videoWidth}×${videoEl.videoHeight} crisp · Viewers: ${viewerCount}`;
         } else if (pc && !webrtcVideoActive && canvasEl.style.display === 'none' && (Date.now() - createdAt) > 5000) {
           setStatus('Direct P2P still connecting (NAT/Brave) — waiting for live Cloudflare Relay frame...');
         }
+        updateAudioBar();
       }, 1500);
     }
 
@@ -633,16 +950,24 @@
       statsEl.textContent = `Mode: WebRTC P2P Sender · Viewers: ${viewerCount}`;
     }
 
-    function startViewer() {
+    function startViewer(isRetry = false) {
       if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+      manualStopped = false;
       role = 'viewer';
       webrtcVideoActive = false;
+      if (!isRetry) {
+        reconnectAttempt = 0;
+        reconnectStartedMs = 0;
+        watchReconnectAttempt = 0;
+        sigReconnectAttempt = 0;
+      }
       createPeer();
-      connectSignalWs();
-      connectWatchWs();
-      stageHint.style.display = 'block';
+      connectSignalWs(isRetry);
+      connectWatchWs(isRetry);
+      stageHint.style.display = lastVideoFrameTs > 0 && canvasEl.style.display === 'block' ? 'none' : 'block';
       stageHint.textContent = `Connected to room ${getCode()} — waiting for sender...`;
       setStatus(`Connected to room ${getCode()} — waiting for sender...`);
+      updateAudioBar();
     }
 
     function reconnectRoom() {
@@ -780,9 +1105,11 @@
     }
     function toggleSpeaker() {
       unlockAudio();
-      speakerMuted = !speakerMuted; videoEl.muted = speakerMuted;
+      speakerMuted = !speakerMuted;
+      videoEl.muted = speakerMuted || !webrtcVideoActive;
       if (!speakerMuted) nextAudioTime = 0;
       document.getElementById('btnMute').textContent = speakerMuted ? '🔇 Speaker Muted' : '🔊 Speaker ON';
+      updateAudioBar();
     }
     function toggleFull() {
       const el = document.getElementById('stage');
@@ -808,10 +1135,20 @@
       webrtcVideoActive = false;
     }
     function hangup() {
+      manualStopped = true;
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      if (watchReconnectTimer) { clearTimeout(watchReconnectTimer); watchReconnectTimer = null; }
+      if (sigReconnectTimer) { clearTimeout(sigReconnectTimer); sigReconnectTimer = null; }
       stopMediaOnly();
+      lastVideoFrameTs = 0;
+      lastAudioPktTs = 0;
+      showConnOverlay('idle', '', '', false);
+      setBadge('Disconnected', 'err');
       stageHint.style.display = 'block';
       stageHint.textContent = 'Stream stopped.';
-      setStatus('Stopped.');
+      setStatus('Stopped — click Watch Stream to reconnect.');
+      btnRetryTop.style.display = 'inline-flex';
+      updateAudioBar();
     }
 
     // Auto-start viewer directly when ?room=CODE is present (avoids double sigWs connect race!)

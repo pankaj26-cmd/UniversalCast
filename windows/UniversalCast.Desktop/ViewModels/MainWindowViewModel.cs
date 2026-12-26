@@ -1028,11 +1028,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             using var resp = await http.PostAsync($"{pub}/api/report", new StringContent(payload, System.Text.Encoding.UTF8, "application/json"));
             if (resp.IsSuccessStatusCode)
             {
+                var reportId = string.Empty;
+                try
+                {
+                    var body = await resp.Content.ReadAsStringAsync();
+                    using var doc = System.Text.Json.JsonDocument.Parse(body);
+                    if (doc.RootElement.TryGetProperty("id", out var idEl))
+                        reportId = idEl.GetString() ?? string.Empty;
+                }
+                catch { }
                 BugReportText = string.Empty;
                 _bugScreenshotBase64 = string.Empty;
                 BugScreenshotLabel = "No screenshot attached";
-                BugReportStatus = "✅ Bug report sent! The owner can review it immediately.";
-                _ = PollOwnerReportsAsync();
+                var idSuffix = string.IsNullOrWhiteSpace(reportId) ? string.Empty : $" (ID #{reportId})";
+                BugReportStatus = $"✅ Bug report submitted{idSuffix}! Only you see this confirmation.";
+                OwnerReportAlertText = $"✅ Bug Raised{idSuffix} — submitted from this session only.";
+                IsOwnerReportAlertVisible = true;
             }
             else
             {
@@ -2481,11 +2492,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             _ = CheckForUpdatesAsync();
         }
-        if ((now - _lastOwnerPollUtc) > TimeSpan.FromSeconds(60))
-        {
-            _lastOwnerPollUtc = now;
-            _ = PollOwnerReportsAsync();
-        }
+        // Bug-report confirmation popups are strictly session-scoped to the reporting user (never broadcast to all users).
     }
 
     private async Task CleanupClientAsync()

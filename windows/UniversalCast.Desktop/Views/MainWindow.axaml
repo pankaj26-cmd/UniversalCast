@@ -4,7 +4,7 @@
         xmlns:models="using:UniversalCast.Core.Models"
         x:Class="UniversalCast.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Title="UniversalCast v2.3.7 — Free P2P Screen Mirroring, Chat &amp; Files"
+        Title="UniversalCast v2.3.8 — Free P2P Screen Mirroring, Chat &amp; Files"
         Icon="/Assets/universalcast.ico"
         Width="1160" Height="760"
         MinWidth="820" MinHeight="560"
@@ -812,12 +812,11 @@
             </WrapPanel>
         </Border>
 
-        <!-- Owner Bug Report Popup Banner -->
-        <Border Grid.RowSpan="3" IsVisible="{Binding IsOwnerReportAlertVisible}" Background="#EE1E1B4B" BorderBrush="#F59E0B" BorderThickness="2" CornerRadius="12" Padding="14,10" Margin="16" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+        <!-- Session-Scoped Bug Submission Confirmation Popup (visible ONLY to the reporting user) -->
+        <Border Grid.RowSpan="3" IsVisible="{Binding IsOwnerReportAlertVisible}" Background="#EE1E1B4B" BorderBrush="#2DD4BF" BorderThickness="2" CornerRadius="12" Padding="14,10" Margin="16" HorizontalAlignment="Right" VerticalAlignment="Bottom">
             <WrapPanel Orientation="Horizontal">
-                <TextBlock Text="{Binding OwnerReportAlertText}" Foreground="#FEF3C7" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,4" />
-                <Button Classes="primary" Content="Review" Command="{Binding OpenOwnerReportsCommand}" Padding="10,4" Margin="0,0,6,4" />
-                <Button Content="Dismiss" Command="{Binding DismissOwnerReportAlertCommand}" Padding="10,4" Margin="0,0,0,4" />
+                <TextBlock Text="{Binding OwnerReportAlertText}" Foreground="#CCFBF1" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,4" />
+                <Button Classes="primary" Content="OK" Command="{Binding DismissOwnerReportAlertCommand}" Padding="10,4" Margin="0,0,0,4" />
             </WrapPanel>
         </Border>
 

@@ -85,6 +85,7 @@ import androidx.compose.ui.res.painterResource
 import org.universalcast.app.ui.QrScannerOverlay
 import org.universalcast.app.updates.UpdateChecker
 import org.universalcast.app.updates.UpdateInfo
+import org.universalcast.app.updates.UpdateNotificationHelper
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.URLEncoder
@@ -96,6 +97,17 @@ class MainActivity : ComponentActivity() {
     private var discoveryManager: LanDiscoveryManager? = null
     private var signalingServer: LocalSignalingServer? = null
     private var signalingClient: LocalSignalingClient? = null
+    private val openUpdateFromNotif = mutableStateOf(false)
+    private val autoStartUpdateFromNotif = mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(UpdateNotificationHelper.EXTRA_OPEN_UPDATE, false)) {
+            openUpdateFromNotif.value = true
+            autoStartUpdateFromNotif.value = intent.getBooleanExtra(UpdateNotificationHelper.EXTRA_AUTO_START_UPDATE, false)
+        }
+    }
 
     @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,6 +137,11 @@ class MainActivity : ComponentActivity() {
             onViewerCountChanged = { count -> runOnUiThread { onRelayViewers?.invoke(count) } }
         )
         fileLogger.info("App", "UniversalCast v${UpdateChecker.CURRENT_VERSION} started (log: ${fileLogger.currentLogPath})")
+        UpdateNotificationHelper.schedulePeriodicCheck(this)
+        if (intent?.getBooleanExtra(UpdateNotificationHelper.EXTRA_OPEN_UPDATE, false) == true) {
+            openUpdateFromNotif.value = true
+            autoStartUpdateFromNotif.value = intent.getBooleanExtra(UpdateNotificationHelper.EXTRA_AUTO_START_UPDATE, false)
+        }
 
         fun dispatchAndroidMediaKey(action: String) {
             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
@@ -239,9 +256,7 @@ class MainActivity : ComponentActivity() {
             var bugScreenshotLabel by remember { mutableStateOf("No screenshot attached") }
             var bugReportStatus by remember { mutableStateOf("Found a bug? Attach a screenshot, write what happened, and send to the owner.") }
             var isSubmittingBug by remember { mutableStateOf(false) }
-            var ownerBugAlertCount by remember { mutableIntStateOf(0) }
-            var lastSeenBugCount by remember { mutableIntStateOf(0) }
-            var showOwnerBugBanner by remember { mutableStateOf(false) }
+            var submittedBugConfirmId by remember { mutableStateOf<String?>(null) }
 
             val bugImagePicker = rememberLauncherForActivityResult(
                 ActivityResultContracts.GetContent()
@@ -307,13 +322,20 @@ class MainActivity : ComponentActivity() {
                         }
                         conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
                         val code = conn.responseCode
+                        val respText = try {
+                            (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                        } catch (_: Exception) { "" }
+                        val reportId = try {
+                            JSONObject(respText).optString("id", "").ifBlank { "sent" }
+                        } catch (_: Exception) { "sent" }
                         runOnUiThread {
                             isSubmittingBug = false
                             if (code in 200..299) {
                                 bugReportText = ""
                                 bugScreenshotB64 = ""
                                 bugScreenshotLabel = "No screenshot attached"
-                                bugReportStatus = "✅ Bug report sent! The owner can review it immediately."
+                                bugReportStatus = "✅ Bug report raised (ID #$reportId)! Only you see this confirmation."
+                                submittedBugConfirmId = reportId
                             } else {
                                 bugReportStatus = "Send failed (HTTP $code)."
                             }
@@ -573,6 +595,10 @@ class MainActivity : ComponentActivity() {
             var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
             var updateCheckStatus by remember { mutableStateOf("Installed: v${UpdateChecker.CURRENT_VERSION}") }
             var isDownloadingUpdate by remember { mutableStateOf(false) }
+            var showUpdateDialog by remember { mutableStateOf(false) }
+            val notifPermLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { /* optional permission for update notifications */ }
 
             fun startInAppUpdate(upd: UpdateInfo) {
                 if (isDownloadingUpdate) return
@@ -664,7 +690,21 @@ class MainActivity : ComponentActivity() {
             ) { granted ->
                 if (pendingMicForCastAudio) {
                     pendingMicForCastAudio = false
-                    statusMessage = if (granted) "Audio permission granted — restart cast to stream phone audio!" else "Audio permission denied — phone media audio won't stream."
+                    if (granted) {
+                        if (isCasting) {
+                            try {
+                                startService(Intent(this@MainActivity, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_START_AUDIO))
+                                statusMessage = "Phone audio capture started live!"
+                            } catch (_: Exception) {
+                                statusMessage = "Audio permission granted — restart cast to stream phone audio!"
+                            }
+                        } else {
+                            statusMessage = "Audio permission granted — phone audio will stream when you cast!"
+                        }
+                    } else {
+                        if (isBrowserCasting) relayPublisher.sendAudioState("permission_missing", "Microphone permission denied on sender.")
+                        statusMessage = "Audio permission denied — phone media audio won't stream."
+                    }
                     return@rememberLauncherForActivityResult
                 }
                 if (granted) {
@@ -911,6 +951,7 @@ class MainActivity : ComponentActivity() {
                 }
                 ScreenCaptureService.frameListener = null
                 ScreenCaptureService.audioListener = null
+                ScreenCaptureService.onAudioStateChanged = null
                 startService(Intent(this@MainActivity, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
                 isCasting = false
                 isBrowserCasting = false
@@ -948,10 +989,26 @@ class MainActivity : ComponentActivity() {
                     ScreenCaptureService.onStatusChanged = { msg ->
                         runOnUiThread { statusMessage = msg }
                     }
+                    ScreenCaptureService.onAudioStateChanged = { st, detail ->
+                        if (isBrowserCasting) {
+                            relayPublisher.sendAudioState(st, detail)
+                        }
+                        runOnUiThread {
+                            if (st == "permission_missing" || st == "error") {
+                                statusMessage = detail
+                            }
+                        }
+                    }
                     val targetRelay = settingsPublicUrl.trim().ifBlank {
                         org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
                     }
                     val liveSettings = settingsRepo.load()
+                    if (fastBrowserMode) {
+                        relayPublisher.sendAudioState(
+                            if (liveSettings.audioEnabled) "active" else "disabled_by_sender",
+                            if (liveSettings.audioEnabled) "Initializing phone audio capture..." else "Send Phone Audio is OFF on sender."
+                        )
+                    }
                     if (liveSettings.audioEnabled && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                         pendingMicForCastAudio = true
                         micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -1386,40 +1443,65 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Silent non-blocking update check on launch (notifies via Android notification + respects Remind Me Later snooze)
             LaunchedEffect(Unit) {
-                while (true) {
-                    delay(60_000L)
-                    val pub = settingsPublicUrl.trim().trimEnd('/').ifBlank {
-                        org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
-                    }
-                    Thread({
-                        try {
-                            val txt = java.net.URL("$pub/api/report?slim=1").readText()
-                            val count = JSONObject(txt).optInt("count", 0)
-                            if (count > lastSeenBugCount) {
-                                runOnUiThread {
-                                    ownerBugAlertCount = count
-                                    lastSeenBugCount = count
-                                    showOwnerBugBanner = true
-                                }
-                            }
-                        } catch (_: Exception) {}
-                    }, "uc-bug-poll").apply { isDaemon = true; start() }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    settings.updateNotificationsEnabled &&
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
-            }
-
-            // Silent non-blocking update check on launch (keeps notifying until latest version installed)
-            LaunchedEffect(Unit) {
                 while (true) {
                     UpdateChecker.checkInBackground { info ->
                         runOnUiThread {
                             if (info.isUpdateAvailable) {
                                 availableUpdate = info
+                                UpdateNotificationHelper.maybeNotifyForUpdate(this@MainActivity, info)
+                                if (openUpdateFromNotif.value) {
+                                    openUpdateFromNotif.value = false
+                                    showUpdateDialog = true
+                                    if (autoStartUpdateFromNotif.value) {
+                                        autoStartUpdateFromNotif.value = false
+                                        startInAppUpdate(info)
+                                    }
+                                }
                             }
                             updateCheckStatus = info.statusMessage
                         }
                     }
                     delay(6 * 60 * 60 * 1000L) // Re-check every 6 hours while app stays open
+                }
+            }
+
+            // Open Update Details dialog immediately when user taps an update notification while app is already open
+            LaunchedEffect(openUpdateFromNotif.value, availableUpdate) {
+                if (openUpdateFromNotif.value) {
+                    val upd = availableUpdate
+                    if (upd != null) {
+                        openUpdateFromNotif.value = false
+                        showUpdateDialog = true
+                        if (autoStartUpdateFromNotif.value) {
+                            autoStartUpdateFromNotif.value = false
+                            startInAppUpdate(upd)
+                        }
+                    } else {
+                        UpdateChecker.checkInBackground { info ->
+                            runOnUiThread {
+                                if (info.isUpdateAvailable) {
+                                    availableUpdate = info
+                                    openUpdateFromNotif.value = false
+                                    showUpdateDialog = true
+                                    if (autoStartUpdateFromNotif.value) {
+                                        autoStartUpdateFromNotif.value = false
+                                        startInAppUpdate(info)
+                                    }
+                                } else {
+                                    openUpdateFromNotif.value = false
+                                    updateCheckStatus = info.statusMessage
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1935,6 +2017,25 @@ class MainActivity : ComponentActivity() {
                                                     OutlinedButton(onClick = { toggleTalkMic() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
                                                         Text(if (isTalkMicOn) "🎤 Talk ON" else "🔇 Talk Off")
                                                     }
+                                                    OutlinedButton(onClick = {
+                                                        val next = settings.copy(audioEnabled = !settings.audioEnabled)
+                                                        settingsRepo.save(next); settings = next
+                                                        if (next.audioEnabled) {
+                                                            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                                                pendingMicForCastAudio = true
+                                                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                            } else if (isCasting) {
+                                                                startService(Intent(this@MainActivity, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_START_AUDIO))
+                                                            }
+                                                            relayPublisher.sendAudioState("active", "Phone audio enabled by sender.")
+                                                            statusMessage = "Phone Audio ON for Browser Cast!"
+                                                        } else {
+                                                            relayPublisher.sendAudioState("disabled_by_sender", "Send Phone Audio is OFF on sender.")
+                                                            statusMessage = "Phone Audio OFF for Browser Cast."
+                                                        }
+                                                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                                                        Text(if (settings.audioEnabled) "🔊 Audio ON" else "🔇 Audio OFF")
+                                                    }
                                                     OutlinedButton(onClick = { showChatDialog = true; unreadChatCount = 0 }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
                                                         Text(if (unreadChatCount > 0) "💬 Chat ($unreadChatCount)" else "💬 Chat")
                                                     }
@@ -2435,21 +2536,60 @@ class MainActivity : ComponentActivity() {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Text("App Updates", fontWeight = FontWeight.SemiBold, color = primaryTextColor)
                                                 Text(updateCheckStatus, fontSize = 12.sp, color = mutedTextColor)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                    Text("Update Notifications", fontSize = 12.sp, color = primaryTextColor)
+                                                    Switch(checked = settings.updateNotificationsEnabled, onCheckedChange = {
+                                                        val next = settings.copy(updateNotificationsEnabled = it)
+                                                        settingsRepo.save(next); settings = next
+                                                        if (it && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                            ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                                        ) {
+                                                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                        }
+                                                    })
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text("Remind:", fontSize = 11.sp, color = mutedTextColor)
+                                                    listOf(6, 12, 24, 72).forEach { hrs ->
+                                                        val active = settings.updateRemindIntervalHours == hrs
+                                                        if (active) {
+                                                            Button(onClick = {}, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)) {
+                                                                Text("${hrs}h", fontSize = 11.sp)
+                                                            }
+                                                        } else {
+                                                            OutlinedButton(onClick = {
+                                                                val next = settings.copy(updateRemindIntervalHours = hrs)
+                                                                settingsRepo.save(next); settings = next
+                                                                statusMessage = "Update reminder interval set to ${hrs}h"
+                                                            }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)) {
+                                                                Text("${hrs}h", fontSize = 11.sp)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                     Button(onClick = {
                                                         updateCheckStatus = "Checking for updates..."
                                                         UpdateChecker.checkInBackground { info ->
                                                             runOnUiThread {
                                                                 availableUpdate = if (info.isUpdateAvailable) info else null
                                                                 updateCheckStatus = info.statusMessage
+                                                                if (info.isUpdateAvailable) {
+                                                                    UpdateNotificationHelper.maybeNotifyForUpdate(this@MainActivity, info)
+                                                                    showUpdateDialog = true
+                                                                }
                                                             }
                                                         }
                                                     }) { Text("Check for Updates") }
                                                     availableUpdate?.let { upd ->
                                                         OutlinedButton(
                                                             enabled = !isDownloadingUpdate,
-                                                            onClick = { startInAppUpdate(upd) }
-                                                        ) { Text(if (isDownloadingUpdate) "Downloading..." else "Install v${upd.latestVersion}") }
+                                                            onClick = { showUpdateDialog = true }
+                                                        ) { Text(if (isDownloadingUpdate) "Downloading..." else "View v${upd.latestVersion}") }
                                                     }
                                                 }
                                             }
@@ -2717,25 +2857,54 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Owner Bug Report Popup Banner
-                    if (showOwnerBugBanner) {
+                    // Session-Scoped Bug Submission Confirmation (shown ONLY to the user who raised the bug)
+                    submittedBugConfirmId?.let { refId ->
                         AlertDialog(
-                            onDismissRequest = { showOwnerBugBanner = false },
-                            title = { Text("🐛 New Bug Report ($ownerBugAlertCount)") },
-                            text = { Text("A user submitted a bug report with details/screenshot. Open Owner Inbox to review it.") },
+                            onDismissRequest = { submittedBugConfirmId = null },
+                            title = { Text("✅ Bug Report Raised") },
+                            text = { Text("Your bug report (Ref #$refId) was sent from this session for owner review. Other users do not receive this popup.") },
                             confirmButton = {
-                                Button(onClick = {
-                                    showOwnerBugBanner = false
-                                    val pub = settingsPublicUrl.trim().trimEnd('/').ifBlank {
-                                        org.universalcast.app.storage.AndroidAppSettings.DEFAULT_PUBLIC_RELAY_URL
-                                    }
-                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$pub/owner/reports")))
-                                }) { Text("Review") }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { showOwnerBugBanner = false }) { Text("Later") }
+                                Button(onClick = { submittedBugConfirmId = null }) { Text("OK") }
                             }
                         )
+                    }
+
+                    // Update Available Details Dialog (opened from notification tap or Settings)
+                    if (showUpdateDialog) {
+                        availableUpdate?.let { upd ->
+                            AlertDialog(
+                                onDismissRequest = { showUpdateDialog = false },
+                                title = { Text("UniversalCast Update Available") },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("Version v${upd.latestVersion} is ready (installed: v${upd.currentVersion}).", fontWeight = FontWeight.SemiBold)
+                                        if (upd.releaseNotes.isNotBlank()) {
+                                            Text(upd.releaseNotes, fontSize = 12.sp, color = mutedTextColor)
+                                        }
+                                        Text("Your existing settings and history are preserved during update.", fontSize = 11.sp, color = accentColor)
+                                        Text(updateCheckStatus, fontSize = 11.sp, color = mutedTextColor)
+                                    }
+                                },
+                                confirmButton = {
+                                    Button(enabled = !isDownloadingUpdate, onClick = {
+                                        UpdateNotificationHelper.cancelNotification(this@MainActivity)
+                                        startInAppUpdate(upd)
+                                    }) { Text(if (isDownloadingUpdate) "Downloading..." else "Update Now") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = {
+                                        UpdateNotificationHelper.scheduleReminder(
+                                            this@MainActivity,
+                                            upd.latestVersion,
+                                            settings.updateRemindIntervalHours
+                                        )
+                                        settings = settingsRepo.load()
+                                        showUpdateDialog = false
+                                        statusMessage = "We'll remind you about v${upd.latestVersion} in ${settings.updateRemindIntervalHours}h."
+                                    }) { Text("Remind Me Later (${settings.updateRemindIntervalHours}h)") }
+                                }
+                            )
+                        }
                     }
 
                     // First-Time After Update & Replayable Guided Tour Overlay
