@@ -283,7 +283,13 @@ export class RoomHub {
     }
 
     if (type === 'p2p_video_playing' && (role === 'watch' || role === 'sig_viewer')) {
-      this.broadcastToRoles(['sig_sender', 'publish'], JSON.stringify({ type: 'p2p_video_playing', active: Boolean(json.active), clientId: meta.clientId }));
+      this.broadcastToRoles(['sig_sender', 'publish'], JSON.stringify({
+        type: 'p2p_video_playing',
+        active: Boolean(json.active),
+        w: Number(json.w) || 0,
+        h: Number(json.h) || 0,
+        clientId: meta.clientId
+      }));
       return;
     }
 

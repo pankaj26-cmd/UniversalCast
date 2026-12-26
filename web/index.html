@@ -332,7 +332,7 @@
     let role = 'viewer', micOn = false, speakerMuted = false, webrtcVideoActive = false;
     let localPreviewEnabled = false, senderRtcConnected = false, senderViewerP2pActive = false, activeViewerClientId = '', senderRelayTimer = null, senderSnapVideo = null, senderSnapCanvas = null, senderSnapBusy = false, senderOfferTs = 0, senderHasAnswer = false;
     let vnTimer = null, vnStartMs = 0, rxFrameTimestamps = [];
-    let pendingOutIce = [], adaptiveRelayQ = 0.62;
+    let pendingOutIce = [], adaptiveRelayQ = 0.62, remoteStream = null;
     const SUPPORTS_WEBP = (() => {
       try {
         const c = document.createElement('canvas');
@@ -733,11 +733,13 @@
         senderViewerP2pActive = false;
         reofferToViewer();
       } else if (t === 'p2p_video_playing' && role === 'sender') {
-        senderViewerP2pActive = Boolean(msg.active);
-        if (senderViewerP2pActive) {
+        const w = Number(msg.w) || 0, h = Number(msg.h) || 0;
+        const confirmed = Boolean(msg.active) && (w > 0 && h > 0);
+        senderViewerP2pActive = confirmed;
+        if (confirmed) {
           setBadge(`Sharing · ${getCode()}`, 'ok');
-          setStatus(`📤 Viewer watching live via Direct WebRTC P2P HD! (${viewerCount || 1} viewer)`);
-          statsEl.textContent = `Role: Sender (Direct WebRTC P2P HD) · Viewers: ${Math.max(1, viewerCount)}`;
+          setStatus(`📤 Viewer watching live via Direct WebRTC P2P HD (${w}×${h})!`);
+          statsEl.textContent = `Role: Sender (Direct WebRTC P2P ${w}×${h}) · Viewers: ${Math.max(1, viewerCount)}`;
         }
       } else if (t === 'audio_state') {
         senderAudioState = String(msg.state || 'unknown');
@@ -1061,46 +1063,74 @@
       pendingOutIce = [];
       lastOfferSdp = '';
       rxIceCount = 0;
+      remoteStream = new MediaStream();
       pc = new RTCPeerConnection({ iceServers: ICE, iceCandidatePoolSize: 4 });
       pc.onicecandidate = e => { if (e.candidate) sendSig({ type: 'ice', data: e.candidate }); };
       pc.ontrack = e => {
-        const stream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
+        if (!remoteStream) remoteStream = new MediaStream();
+        if (e.track && !remoteStream.getTracks().some(t => t.id === e.track.id)) {
+          remoteStream.addTrack(e.track);
+        }
         // Minimize browser playout buffering delay for snappy real-time screen casting!
         try {
           if (e.receiver && 'playoutDelayHint' in e.receiver) e.receiver.playoutDelayHint = 0;
           if (e.receiver && 'jitterBufferTarget' in e.receiver) e.receiver.jitterBufferTarget = 0;
         } catch {}
-        lastStageMode = 'video';
-        videoEl.disableRemotePlayback = true;
-        videoEl.playsInline = true;
-        videoEl.setAttribute('playsinline', '');
-        videoEl.setAttribute('webkit-playsinline', '');
-        videoEl.srcObject = stream;
-        videoEl.muted = true; // Guarantee instant autoplay on Brave/Chrome/Safari mobile!
-        if (canvasEl.style.display !== 'block') {
+        // Attach combined stream once without wiping active Relay canvas until videoWidth > 0!
+        if (videoEl.srcObject !== remoteStream) {
+          videoEl.disableRemotePlayback = true;
+          videoEl.playsInline = true;
+          videoEl.setAttribute('playsinline', '');
+          videoEl.setAttribute('webkit-playsinline', '');
+          videoEl.muted = true; // Guarantee instant autoplay on mobile Chrome!
+          videoEl.srcObject = remoteStream;
+        }
+        if (e.track && e.track.kind === 'video') {
+          videoEl.play().catch(() => {
+            setStatus('Tap video or Enable Audio to start stream.');
+          });
+        }
+        if (!webrtcVideoActive && canvasEl.style.display !== 'block') {
+          statsEl.textContent = `Mode: WebRTC P2P (${pc.connectionState}) · Waiting for first video frame... · Viewers: ${viewerCount}`;
+        }
+      };
+
+      const confirmWebRtcVideoPlaying = () => {
+        if (role === 'sender') {
+          if (localPreviewEnabled && videoEl.videoWidth > 0) {
+            setStatus(`👁 Local Preview (You) — sharing room ${getCode()} (${videoEl.videoWidth}×${videoEl.videoHeight})`);
+          }
+          return;
+        }
+        // CRITICAL: Never switch away from Relay fallback or send p2p_video_playing while video is 0x0!
+        if (!videoEl.videoWidth || !videoEl.videoHeight) return;
+        const wasActive = webrtcVideoActive;
+        webrtcVideoActive = true;
+        lastVideoFrameTs = Date.now();
+        if (lastStageMode !== 'video') {
+          lastStageMode = 'video';
           canvasEl.style.display = 'none';
           videoEl.style.display = 'block';
           stageHint.style.display = 'none';
         }
-        videoEl.play().catch(() => {
-          setStatus('Tap video or Enable Audio to start stream.');
-        });
-        statsEl.textContent = `Mode: WebRTC P2P (${pc.connectionState}) · Waiting for first video frame... · Viewers: ${viewerCount}`;
-      };
-      videoEl.onplaying = () => {
-        webrtcVideoActive = true;
-        lastVideoFrameTs = Date.now();
-        canvasEl.style.display = 'none';
-        videoEl.style.display = 'block';
-        stageHint.style.display = 'none';
-        showConnOverlay('connected', '', '', false);
-        setBadge(`Connected · ${getCode()}`, 'ok');
-        setStatus('LIVE — Direct WebRTC P2P encrypted (30 FPS HD)!');
-        if (role === 'viewer') {
-          sendRoomJson({ type: 'p2p_video_playing', active: true, clientId: CLIENT_ID });
+        if (!wasActive) {
+          showConnOverlay('connected', '', '', false);
+          setBadge(`Connected · ${getCode()}`, 'ok');
+          setStatus(`LIVE — Direct WebRTC P2P HD (${videoEl.videoWidth}×${videoEl.videoHeight})!`);
+          sendRoomJson({
+            type: 'p2p_video_playing',
+            active: true,
+            w: videoEl.videoWidth,
+            h: videoEl.videoHeight,
+            clientId: CLIENT_ID
+          });
+          updateAudioBar();
         }
-        updateAudioBar();
       };
+
+      videoEl.onplaying = confirmWebRtcVideoPlaying;
+      videoEl.onloadeddata = confirmWebRtcVideoPlaying;
+      videoEl.onresize = confirmWebRtcVideoPlaying;
       pc.ondatachannel = e => setupDc(e.channel);
       pc.oniceconnectionstatechange = () => {
         if (!pc) return;
@@ -1159,10 +1189,8 @@
       let prevBytes = 0, prevStatsTs = 0, prevDecoded = 0;
       statsTimer = setInterval(async () => {
         if (role === 'sender') return;
-        if (pc && videoEl.videoWidth > 0) {
-          webrtcVideoActive = true;
-          lastVideoFrameTs = Date.now();
-          if (connState !== 'connected') showConnOverlay('connected', '', '', false);
+        if (pc && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+          confirmWebRtcVideoPlaying();
           let detail = `${videoEl.videoWidth}×${videoEl.videoHeight}`;
           try {
             const rep = await pc.getStats();
@@ -1194,9 +1222,27 @@
           if (fsStatsEl && (document.fullscreenElement || document.webkitFullscreenElement)) {
             fsStatsEl.textContent = detail;
           }
-        } else if (pc && !webrtcVideoActive && canvasEl.style.display === 'none' && (Date.now() - createdAt) > 5000) {
-          setBadge(`Waiting · ${getCode()}`, 'warn');
-          setStatus('Waiting for first video frame from sender (trying WebRTC + Cloudflare Relay)...');
+        } else if (pc && videoEl.videoWidth === 0 && (Date.now() - createdAt) > 2500) {
+          // Real inbound diagnostics even when video is still 0x0!
+          if (canvasEl.style.display !== 'block') {
+            try {
+              const rep = await pc.getStats();
+              let rxKB = 0, dec = 0, key = 0, codec = '';
+              rep.forEach(s => {
+                if (s.type === 'inbound-rtp' && s.kind === 'video') {
+                  rxKB = Math.round((s.bytesReceived || 0) / 1024);
+                  dec = s.framesDecoded || 0;
+                  key = s.keyFramesDecoded || 0;
+                  if (s.codecId && rep.get(s.codecId)?.mimeType) codec = rep.get(s.codecId).mimeType.split('/')[1] || '';
+                }
+              });
+              statsEl.textContent = `ICE: ${pc.iceConnectionState} · rx:${rxKB}KB dec:${dec} key:${key} ${codec} · 0×0 · Viewers: ${viewerCount}`;
+            } catch {}
+            if ((Date.now() - createdAt) > 5000) {
+              setBadge(`Waiting · ${getCode()}`, 'warn');
+              setStatus('Waiting for first video frame from sender (Relay active as safety net)...');
+            }
+          }
         } else if (!webrtcVideoActive && canvasEl.style.display === 'block' && lastVideoFrameTs > 0 && (Date.now() - lastVideoFrameTs) > 6500) {
           const stalledSec = Math.round((Date.now() - lastVideoFrameTs) / 1000);
           setBadge('Stalled', 'warn');
@@ -1221,6 +1267,7 @@
         if (btn) btn.textContent = '🙈 Hide Preview';
       } else {
         videoEl.srcObject = null;
+      remoteStream = null;
         videoEl.style.display = 'none';
         stageHint.style.display = 'block';
         stageHint.textContent = `📤 Sharing live to room ${getCode()} — local preview hidden (click Show Preview to view).`;
@@ -1394,6 +1441,7 @@
       // Hide local preview by default to prevent infinite hall-of-mirrors!
       canvasEl.style.display = 'none';
       videoEl.srcObject = null;
+      remoteStream = null;
       videoEl.style.display = 'none';
       lastStageMode = 'sender';
       stageHint.style.display = 'block';
@@ -1434,8 +1482,8 @@
         setStatus('You are currently sharing your screen. Click Stop first (or use Show Preview) to watch another room.');
         return;
       }
-      // If viewer is already actively playing video (e.g. opened ?room= link then tapped Watch Stream), don't kill it!
-      if (!isRetry && role === 'viewer' && (webrtcVideoActive || ((Date.now() - lastVideoFrameTs) < 2500 && canvasEl.style.display === 'block'))) {
+      // If viewer is already actively showing real video frames (NOT 0x0!), don't kill it!
+      if (!isRetry && role === 'viewer' && ((webrtcVideoActive && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) || ((Date.now() - lastVideoFrameTs) < 2500 && canvasEl.style.display === 'block'))) {
         setStatus(`Already watching live stream in room ${getCode()}!`);
         return;
       }
@@ -1726,6 +1774,7 @@
       try { localStream?.getTracks().forEach(t => t.stop()); } catch {} localStream = null;
       try { micStream?.getTracks().forEach(t => t.stop()); } catch {} micStream = null;
       videoEl.srcObject = null;
+      remoteStream = null;
       const btn = document.getElementById('btnMic');
       if (btn) { btn.textContent = '🔇 Mic Off'; btn.style.background = ''; btn.style.color = ''; }
       const prevBtn = document.getElementById('btnPreview');
