@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UniversalCast — Free WebRTC P2P Screen Cast, Chat &amp; File Transfer</title>
+  <style>
+    :root {
+      --bg: #0f1024;
+      --card: #1a1b3a;
+      --panel: #12132e;
+      --border: #3730a3;
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+      --accent: #6366f1;
+      --hi: #2dd4bf;
+    }
+    body.light {
+      --bg: #eef2f7;
+      --card: #ffffff;
+      --panel: #f1f5f9;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #2563eb;
+      --hi: #0d9488;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 18px;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--hi); }
+    .wrap { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    main {
+      flex: 1;
+      max-width: 1180px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 16px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+    @media (min-width: 900px) {
+      main { grid-template-columns: 2fr 1fr; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    h2 { font-size: 16px; }
+    .muted { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+    input, textarea, select {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    button, a.btn {
+      padding: 8px 13px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+    }
+    button.primary, a.btn.primary { background: linear-gradient(135deg, #4f46e5, #0d9488); border: none; color: #fff; }
+    button.danger { background: #dc2626; border: none; color: #fff; }
+    video {
+      width: 100%;
+      max-height: 460px;
+      min-height: 220px;
+      background: #000;
+      border-radius: 12px;
+      object-fit: contain;
+    }
+    .chat-list {
+      max-height: 240px;
+      min-height: 110px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 4px 0;
+    }
+    .bubble {
+      padding: 8px 10px;
+      border-radius: 11px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      max-width: 92%;
+      align-self: flex-start;
+      word-break: break-word;
+    }
+    .bubble.mine { background: rgba(79,70,229,0.28); align-self: flex-end; }
+    .meta { font-size: 10.5px; color: var(--muted); margin-bottom: 2px; font-weight: 600; }
+    .emojis { display: flex; flex-wrap: wrap; gap: 4px; }
+    .emojis button { padding: 4px 7px; font-size: 15px; border-radius: 8px; }
+    .progress { height: 8px; border-radius: 999px; background: var(--panel); overflow: hidden; }
+    .progress > div { height: 100%; background: var(--hi); width: 0%; transition: width 0.2s; }
+    footer {
+      padding: 12px 18px;
+      background: var(--card);
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    footer a { color: var(--hi); text-decoration: none; }
+    code { color: var(--hi); font-family: ui-monospace, monospace; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg width="32" height="32" viewBox="0 0 100 100" style="border-radius:8px">
+        <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#312e81"/><stop offset="100%" stop-color="#0d9488"/></linearGradient></defs>
+        <rect width="100" height="100" rx="18" fill="url(#g)"/>
+        <circle cx="28" cy="72" r="9" fill="#f8fafc"/>
+        <path d="M28 50 A22 22 0 0 1 50 72" fill="none" stroke="#f8fafc" stroke-width="7" stroke-linecap="round"/>
+        <path d="M28 30 A42 42 0 0 1 70 72" fill="none" stroke="#a5f3fc" stroke-width="7" stroke-linecap="round"/>
+        <circle cx="72" cy="28" r="7" fill="#5eead4"/>
+      </svg>
+      <span>UniversalCast Web · ₹0 Free P2P</span>
+      <span class="dot"></span>
+    </div>
+    <div class="wrap">
+      <a class="btn primary" href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" rel="noopener">Download PC (.exe)</a>
+      <a class="btn" href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" rel="noopener">Download Android (.apk)</a>
+      <button onclick="document.body.classList.toggle('light')">Light / Dark</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Left Column: Video & P2P Connection -->
+    <div style="display:flex;flex-direction:column;gap:16px;">
+      <section class="card">
+        <h2>1. Connect &amp; Stream (WebRTC Direct Peer-to-Peer · DTLS-SRTP Encrypted)</h2>
+        <p class="muted">Zero paid cloud, zero Railway, ₹0 forever. Share a 6-digit code or link — video, system audio, mic, chat, voice notes, and lossless SHA-256 files flow directly between devices.</p>
+        <div class="wrap">
+          <input id="roomCode" style="flex:1;min-width:160px;font-family:monospace;text-transform:uppercase;letter-spacing:2px;" placeholder="6-digit room code (e.g. 482910)" />
+          <input id="displayName" style="flex:1;min-width:140px;" value="Web User" placeholder="Your name" />
+        </div>
+        <div class="wrap">
+          <select id="qualitySel" style="flex:1;min-width:150px;">
+            <option value="perf">Performance Mode (720p–1080p Low Latency)</option>
+            <option value="quality" selected>Quality Mode (1080p–4K Crisp Text)</option>
+          </select>
+          <select id="audioSel" style="flex:1;min-width:150px;">
+            <option value="both" selected>Audio: System + Mic</option>
+            <option value="system">Audio: System Only</option>
+            <option value="mic">Audio: Mic Only</option>
+            <option value="none">Audio: Off</option>
+          </select>
+        </div>
+        <div class="wrap">
+          <button class="primary" onclick="startSender()">📤 Share My Screen</button>
+          <button class="primary" onclick="startViewer()">📥 Watch Stream</button>
+          <button onclick="copyShareLink()">📋 Copy Share Link</button>
+          <button id="btnMic" onclick="toggleMic()">🔇 Mic Off</button>
+          <button id="btnMute" onclick="toggleSpeaker()">🔊 Speaker ON</button>
+          <button onclick="toggleFull()">⛶ Fullscreen</button>
+          <button class="danger" onclick="hangup()">Stop</button>
+        </div>
+        <div id="status" class="muted" style="color:var(--hi);font-weight:600;">Ready. Enter or generate a 6-digit room code to start.</div>
+        <video id="video" autoplay playsinline></video>
+      </section>
+
+      <!-- Lossless P2P File Transfer (SHA-256 verified) -->
+      <section class="card">
+        <h2>2. Smart Wireless File Transfer (Lossless · SHA-256 Verified)</h2>
+        <p class="muted">Files transfer directly over the encrypted WebRTC DataChannel with zero compression and automatic SHA-256 integrity checking.</p>
+        <div class="wrap">
+          <input id="fileInput" type="file" multiple style="flex:1;" />
+          <button class="primary" onclick="sendSelectedFiles()">Send Files</button>
+        </div>
+        <div class="progress"><div id="fileProg"></div></div>
+        <div id="fileStatus" class="muted">No active transfer.</div>
+      </section>
+    </div>
+
+    <!-- Right Column: Real-Time Chat, Emojis & Voice Notes -->
+    <div style="display:flex;flex-direction:column;gap:16px;">
+      <section class="card">
+        <h2>💬 Live Chat, Emojis &amp; Voice Notes</h2>
+        <div id="chatList" class="chat-list"></div>
+        <div class="emojis">
+          <button type="button" onclick="addEmoji('👍')">👍</button>
+          <button type="button" onclick="addEmoji('❤️')">❤️</button>
+          <button type="button" onclick="addEmoji('😂')">😂</button>
+          <button type="button" onclick="addEmoji('🔥')">🔥</button>
+          <button type="button" onclick="addEmoji('👏')">👏</button>
+          <button type="button" onclick="addEmoji('🎉')">🎉</button>
+        </div>
+        <div class="wrap">
+          <button id="btnVn" class="primary" onclick="toggleVoiceNote()" style="flex:1;">🎙 Record Voice Note</button>
+        </div>
+        <form onsubmit="sendChat(event)" class="wrap">
+          <input id="chatInput" placeholder="Type a message..." style="flex:1;" autocomplete="off" />
+          <button type="submit" class="primary">Send</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2>Owner &amp; Open Source</h2>
+        <p class="muted">
+          <strong>Owner:</strong> Pankaj (@pankaj26-cmd)<br/>
+          © 2026 Pankaj (pankaj26-cmd) · MIT License · ₹0 Cloud<br/>
+          <a href="https://github.com/pankaj26-cmd/UniversalCast" target="_blank" rel="noopener" style="color:var(--hi);">github.com/pankaj26-cmd/UniversalCast</a>
+        </p>
+        <p class="muted" style="font-size:11.5px;">Note: Direct WebRTC P2P works across ~85–90% of Wi-Fi &amp; mobile networks using free public STUN. Strict corporate/hostel symmetric NATs may require an optional self-hosted TURN server.</p>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <span>© 2026 Pankaj (pankaj26-cmd) · UniversalCast v2.0.0 · Free &amp; Open Source</span>
+    <span><a href="https://github.com/pankaj26-cmd/UniversalCast" target="_blank" rel="noopener">GitHub</a> · <a href="https://github.com/pankaj26-cmd/UniversalCast/releases/latest" target="_blank" rel="noopener">Downloads</a></span>
+  </footer>
+
+  <script>
+    const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+    const params = new URLSearchParams(location.search);
+    const codeEl = document.getElementById('roomCode');
+    const nameEl = document.getElementById('displayName');
+    const statusEl = document.getElementById('status');
+    const videoEl = document.getElementById('video');
+    const chatList = document.getElementById('chatList');
+    const chatInput = document.getElementById('chatInput');
+    const fileStatus = document.getElementById('fileStatus');
+    const fileProg = document.getElementById('fileProg');
+
+    codeEl.value = (params.get('room') || params.get('code') || String(Math.floor(100000 + Math.random() * 900000))).toUpperCase();
+
+    let pc = null, dc = null, localStream = null, micStream = null, pollIv = null;
+    let role = 'viewer', micOn = false, speakerMuted = false, lastMsgCount = 0;
+    let mediaRec = null, vnChunks = [];
+    let rxFileMeta = null, rxFileParts = [], rxBytes = 0;
+
+    const getCode = () => codeEl.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+    const setStatus = msg => statusEl.textContent = msg;
+
+    function addEmoji(e) { chatInput.value += e; chatInput.focus(); }
+
+    function notify(title, body) {
+      if ('Notification' in window && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
+        new Notification(title, { body });
+      }
+    }
+
+    function appendBubble(from, text, mine, audioUrl) {
+      const div = document.createElement('div');
+      div.className = 'bubble' + (mine ? ' mine' : '');
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = `${mine ? 'You' : from} · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      div.appendChild(meta);
+      if (audioUrl) {
+        const a = document.createElement('audio');
+        a.controls = true; a.src = audioUrl; a.style.maxWidth = '230px';
+        div.appendChild(a);
+      } else {
+        const p = document.createElement('div'); p.textContent = text; div.appendChild(p);
+      }
+      chatList.appendChild(div);
+      chatList.scrollTop = chatList.scrollHeight;
+      if (!mine) notify(`UniversalCast · ${from}`, audioUrl ? 'Voice note received' : text);
+    }
+
+    async function postSig(type, data) {
+      await fetch(`/api/signal?code=${encodeURIComponent(getCode())}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: getCode(), role, type, data })
+      }).catch(() => {});
+    }
+
+    function setupDc(channel) {
+      dc = channel;
+      dc.binaryType = 'arraybuffer';
+      dc.onopen = () => setStatus('LIVE — Direct WebRTC P2P encrypted (DTLS-SRTP)!');
+      dc.onmessage = async (ev) => {
+        if (typeof ev.data === 'string') {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'chat') appendBubble(msg.from, msg.text, false);
+          else if (msg.type === 'voice') {
+            appendBubble(msg.from, '', false, `data:${msg.mime || 'audio/webm'};base64,${msg.data}`);
+          } else if (msg.type === 'file_meta') {
+            rxFileMeta = msg; rxFileParts = []; rxBytes = 0;
+            fileStatus.textContent = `Receiving ${msg.name} (${Math.round(msg.size / 1024)} KB)...`;
+          } else if (msg.type === 'file_end' && rxFileMeta) {
+            const blob = new Blob(rxFileParts);
+            const buf = await blob.arrayBuffer();
+            const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map(b => b.toString(16).padStart(2, '0')).join('');
+            const ok = hash === rxFileMeta.sha256;
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a'); a.href = url; a.download = rxFileMeta.name; a.click();
+            fileProg.style.width = '100%';
+            fileStatus.textContent = ok ? `✅ Received ${rxFileMeta.name} (SHA-256 verified!)` : `⚠ Checksum mismatch on ${rxFileMeta.name}`;
+            notify('File Transfer Complete', rxFileMeta.name);
+            rxFileMeta = null; rxFileParts = [];
+          }
+        } else if (rxFileMeta) {
+          rxFileParts.push(ev.data);
+          rxBytes += ev.data.byteLength;
+          fileProg.style.width = `${Math.min(100, Math.round(rxBytes * 100 / Math.max(1, rxFileMeta.size)))}%`;
+        }
+      };
+    }
+
+    function createPeer() {
+      hangup();
+      pc = new RTCPeerConnection({ iceServers: ICE });
+      pc.onicecandidate = e => { if (e.candidate) postSig('ice', e.candidate); };
+      pc.ontrack = e => {
+        if (e.streams[0]) { videoEl.srcObject = e.streams[0]; videoEl.muted = speakerMuted; }
+      };
+      pc.ondatachannel = e => setupDc(e.channel);
+      pc.onconnectionstatechange = () => setStatus(`WebRTC: ${pc.connectionState}`);
+    }
+
+    async function startSender() {
+      if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+      role = 'sender';
+      createPeer();
+      setupDc(pc.createDataChannel('uc-p2p', { ordered: true }));
+      const aMode = document.getElementById('audioSel').value;
+      try {
+        localStream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: 30, max: 60 } },
+          audio: aMode === 'both' || aMode === 'system'
+        });
+        videoEl.srcObject = localStream; videoEl.muted = true;
+        localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+        if (aMode === 'both' || aMode === 'mic') {
+          try {
+            micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+            micStream.getTracks().forEach(t => pc.addTrack(t, micStream));
+            micOn = true; document.getElementById('btnMic').textContent = '🎤 Mic ON';
+          } catch {}
+        }
+      } catch (e) { setStatus('Screen share cancelled: ' + e.message); return; }
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await postSig('offer', offer);
+      setStatus(`Sharing room ${getCode()} — waiting for viewer...`);
+
+      pollIv = setInterval(async () => {
+        try {
+          const r = await (await fetch(`/api/signal?code=${encodeURIComponent(getCode())}&role=sender`)).json();
+          if (r.answer && !pc.currentRemoteDescription) {
+            await pc.setRemoteDescription(r.answer);
+            setStatus('Viewer connected — negotiating P2P...');
+          }
+          if (Array.isArray(r.ice)) {
+            for (const c of r.ice) { try { await pc.addIceCandidate(c); } catch {} }
+          }
+        } catch {}
+      }, 1500);
+    }
+
+    async function startViewer() {
+      if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+      role = 'viewer';
+      createPeer();
+      setStatus(`Looking for sender in room ${getCode()}...`);
+      pollIv = setInterval(async () => {
+        try {
+          const r = await (await fetch(`/api/signal?code=${encodeURIComponent(getCode())}&role=viewer`)).json();
+          if (r.offer && !pc.currentRemoteDescription) {
+            await pc.setRemoteDescription(r.offer);
+            const ans = await pc.createAnswer();
+            await pc.setLocalDescription(ans);
+            await postSig('answer', ans);
+            setStatus('Answer sent — connecting directly P2P...');
+          }
+          if (Array.isArray(r.ice)) {
+            for (const c of r.ice) { try { await pc.addIceCandidate(c); } catch {} }
+          }
+          if (Array.isArray(r.messages) && r.messages.length > lastMsgCount) {
+            for (const m of r.messages.slice(lastMsgCount)) {
+              if (m.from !== nameEl.value.trim()) appendBubble(m.from, m.text, false);
+            }
+            lastMsgCount = r.messages.length;
+          }
+        } catch {}
+      }, 1500);
+    }
+
+    async function sendChat(e) {
+      e.preventDefault();
+      const text = chatInput.value.trim();
+      if (!text) return;
+      const from = (nameEl.value || 'Web User').trim();
+      chatInput.value = '';
+      appendBubble(from, text, true);
+      if (dc && dc.readyState === 'open') {
+        dc.send(JSON.stringify({ type: 'chat', from, text }));
+      } else {
+        await fetch(`/api/signal?code=${encodeURIComponent(getCode())}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: getCode(), role, type: 'chat', from, text })
+        }).catch(() => {});
+      }
+    }
+
+    async function toggleVoiceNote() {
+      const btn = document.getElementById('btnVn');
+      if (mediaRec && mediaRec.state === 'recording') {
+        mediaRec.stop(); btn.textContent = '🎙 Record Voice Note'; return;
+      }
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+        vnChunks = [];
+        mediaRec = new MediaRecorder(s);
+        mediaRec.ondataavailable = e => { if (e.data.size > 0) vnChunks.push(e.data); };
+        mediaRec.onstop = () => {
+          s.getTracks().forEach(t => t.stop());
+          const blob = new Blob(vnChunks, { type: mediaRec.mimeType || 'audio/webm' });
+          const reader = new FileReader();
+          reader.onload = () => {
+            const b64 = String(reader.result).split(',')[1];
+            const from = (nameEl.value || 'Web User').trim();
+            appendBubble(from, '', true, URL.createObjectURL(blob));
+            if (dc && dc.readyState === 'open') dc.send(JSON.stringify({ type: 'voice', from, mime: blob.type, data: b64 }));
+          };
+          reader.readAsDataURL(blob);
+        };
+        mediaRec.start(); btn.textContent = '⏹ Stop & Send Voice Note';
+      } catch (e) { setStatus('Mic error: ' + e.message); }
+    }
+
+    async function sendSelectedFiles() {
+      const files = [...document.getElementById('fileInput').files];
+      if (!files.length || !dc || dc.readyState !== 'open') {
+        fileStatus.textContent = 'Connect P2P first, then pick files.'; return;
+      }
+      for (const f of files) {
+        const buf = await f.arrayBuffer();
+        const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map(b => b.toString(16).padStart(2, '0')).join('');
+        dc.send(JSON.stringify({ type: 'file_meta', name: f.name, size: f.size, sha256 }));
+        const chunkSize = 16384;
+        for (let i = 0; i < buf.byteLength; i += chunkSize) {
+          dc.send(buf.slice(i, i + chunkSize));
+          fileProg.style.width = `${Math.round(Math.min(buf.byteLength, i + chunkSize) * 100 / Math.max(1, buf.byteLength))}%`;
+        }
+        dc.send(JSON.stringify({ type: 'file_end', name: f.name }));
+        fileStatus.textContent = `✅ Sent ${f.name} (lossless, SHA-256: ${sha256.slice(0, 12)}…)`;
+      }
+    }
+
+    function toggleMic() {
+      if (!micStream) return;
+      micOn = !micOn;
+      micStream.getAudioTracks().forEach(t => t.enabled = micOn);
+      document.getElementById('btnMic').textContent = micOn ? '🎤 Mic ON' : '🔇 Mic Off';
+    }
+    function toggleSpeaker() {
+      speakerMuted = !speakerMuted;
+      videoEl.muted = speakerMuted;
+      document.getElementById('btnMute').textContent = speakerMuted ? '🔇 Speaker Muted' : '🔊 Speaker ON';
+    }
+    function toggleFull() {
+      if (!document.fullscreenElement) videoEl.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    }
+    function copyShareLink() {
+      const url = `${location.origin}/?room=${encodeURIComponent(getCode())}`;
+      navigator.clipboard?.writeText(url);
+      setStatus(`Copied link: ${url}`);
+    }
+    function hangup() {
+      if (pollIv) { clearInterval(pollIv); pollIv = null; }
+      try { dc?.close(); } catch {} dc = null;
+      try { pc?.close(); } catch {} pc = null;
+      try { localStream?.getTracks().forEach(t => t.stop()); } catch {} localStream = null;
+      try { micStream?.getTracks().forEach(t => t.stop()); } catch {} micStream = null;
+    }
+
+    if (params.get('room') || params.get('code')) setTimeout(startViewer, 300);
+  </script>
+</body>
+</html>
