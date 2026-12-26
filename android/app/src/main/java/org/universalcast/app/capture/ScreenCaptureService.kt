@@ -134,7 +134,8 @@ class ScreenCaptureService : Service() {
                 if (cropped !== bmp) cropped.recycle()
                 bmp.recycle()
                 frameListener?.invoke(baos.toByteArray(), width, height)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                onCaptureError?.invoke("Capture frame error: ${e.message ?: e.javaClass.simpleName}")
             } finally {
                 img.close()
             }
@@ -245,5 +246,6 @@ class ScreenCaptureService : Service() {
         @Volatile var audioListener: ((ByteArray, Int, Int) -> Unit)? = null
         @Volatile var isMicMuted: Boolean = false
         @Volatile var onStoppedBySystem: (() -> Unit)? = null
+        @Volatile var onCaptureError: ((String) -> Unit)? = null
     }
 }

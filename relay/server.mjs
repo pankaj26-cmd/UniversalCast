@@ -487,8 +487,8 @@ server.on('upgrade', (req, socket) => {
       const target = current[peerRole];
       if (!target || target.destroyed || !target.writable) return;
       if (opcode === 0x2) {
-        // Drop stale binary frames under heavy congestion; keep signaling lossless
-        safeWrite(target, null, encodeWsFrame(0x2, payload), 768 * 1024);
+        // Allow crisp HD frames while still preventing multi-second backlog
+        safeWrite(target, null, encodeWsFrame(0x2, payload), 1536 * 1024);
       } else if (opcode === 0x1) {
         safeWrite(target, null, encodeWsFrame(0x1, payload));
       }

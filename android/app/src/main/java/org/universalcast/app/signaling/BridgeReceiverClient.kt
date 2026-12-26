@@ -275,6 +275,7 @@ class BridgeReceiverClient(
                         trustStore.saveTrustedDevice(TrustedDevice(peerId, peerName, peerPlatform, peerSpki, peerFp, method))
                     }
                     sendJson("pair_decision", JSONObject().put("approved", true).put("reason", "Approved"))
+                    onStatus("Approved $peerName — waiting for sender to start screen share...")
                 }, "uc-bridge-rx-pair").apply { isDaemon = true; start() }
             }
             "session_start" -> {

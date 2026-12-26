@@ -54,6 +54,12 @@ class LocalSignalingClient(
     private var pendingInviteCode: String? = null
     var remotePeerName: String = "Receiver"
         private set
+    var remotePeerPlatform: String = ""
+        private set
+    @Volatile private var isBridgeMode: Boolean = false
+    @Volatile private var txFrameCount: Long = 0L
+    @Volatile private var pendingRawJpeg: ByteArray? = null
+    private val encodingVideo = java.util.concurrent.atomic.AtomicBoolean(false)
     val isConnected: Boolean get() = webSocket != null
 
     fun connectAndPair(
@@ -78,6 +84,8 @@ class LocalSignalingClient(
         pendingMethod = method
         pendingQrToken = qrToken
         pendingInviteCode = inviteCode
+        isBridgeMode = wsUrl.contains("/ws/bridge", ignoreCase = true)
+        txFrameCount = 0L
 
         val activeClient = if (connectTimeoutSeconds == 10L) client else client.newBuilder()
             .connectTimeout(connectTimeoutSeconds.coerceIn(2L, 20L), TimeUnit.SECONDS)
@@ -109,6 +117,7 @@ class LocalSignalingClient(
                 when (type) {
                     "hello" -> {
                         remotePeerName = payload.optString("name", "Receiver")
+                        remotePeerPlatform = payload.optString("platform", "").lowercase()
                         onStatus("Connected to $remotePeerName — authenticating...")
                     }
                     "bridge_ready" -> {
@@ -266,10 +275,100 @@ class LocalSignalingClient(
     fun sendEncryptedVideoFrame(jpegBytes: ByteArray, width: Int, height: Int): Boolean {
         val cipher = frameCipher ?: return false
         val ws = webSocket ?: return false
-        // Prevent flooding Android/Windows receivers on slow Wi-Fi — drop stale frames!
-        if (ws.queueSize() > 512 * 1024L) return false
-        val encrypted = cipher.encryptFrame(jpegBytes, width, height, SessionFrameCipher.FLAG_JPEG_VIDEO)
-        return ws.send(encrypted.toByteString(0, encrypted.size))
+        if (jpegBytes.isEmpty()) return false
+
+        val needCompact = isBridgeMode || remotePeerPlatform == "android" || jpegBytes.size > 220 * 1024
+        if (!needCompact) {
+            if (ws.queueSize() > 512 * 1024L) return false
+            val encrypted = cipher.encryptFrame(jpegBytes, width, height, SessionFrameCipher.FLAG_JPEG_VIDEO)
+            val ok = ws.send(encrypted.toByteString(0, encrypted.size))
+            if (ok) markFrameSent(width, height, jpegBytes.size)
+            return ok
+        }
+
+        // Single-slot latest-frame-wins compact encoding (~45–95 KB crisp HD) so mobile-to-mobile & relay NEVER choke!
+        if (ws.queueSize() > 256 * 1024L) return false
+        pendingRawJpeg = jpegBytes
+        if (!encodingVideo.compareAndSet(false, true)) return true
+
+        Thread({
+            try {
+                while (true) {
+                    val raw = pendingRawJpeg ?: break
+                    pendingRawJpeg = null
+                    val currentWs = webSocket ?: break
+                    val currentCipher = frameCipher ?: break
+                    val q = currentWs.queueSize()
+                    if (q > 256 * 1024L) continue
+
+                    val maxDim = if (q > 96 * 1024L) 854 else 1080
+                    val quality = if (q > 96 * 1024L) 56 else 68
+                    val (compact, cw, ch) = compressForMobileOrRelay(raw, width, height, maxDim, quality)
+                    if (compact != null && compact.isNotEmpty()) {
+                        val encrypted = currentCipher.encryptFrame(compact, cw, ch, SessionFrameCipher.FLAG_JPEG_VIDEO)
+                        if (currentWs.send(encrypted.toByteString(0, encrypted.size))) {
+                            markFrameSent(cw, ch, compact.size)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                encodingVideo.set(false)
+            }
+        }, "uc-tx-enc").apply { isDaemon = true; start() }
+        return true
+    }
+
+    private fun markFrameSent(w: Int, h: Int, bytes: Int) {
+        val n = ++txFrameCount
+        if (n == 1L || n % 25L == 0L) {
+            val mode = if (isBridgeMode) "Relay E2EE" else "Direct LAN"
+            onStatus("LIVE ($mode) · ${w}×${h} · #$n (${bytes / 1024} KB)")
+        }
+    }
+
+    private fun compressForMobileOrRelay(
+        rawJpeg: ByteArray,
+        origW: Int,
+        origH: Int,
+        maxDim: Int,
+        quality: Int
+    ): Triple<ByteArray?, Int, Int> {
+        if (rawJpeg.size <= 90 * 1024) return Triple(rawJpeg, origW, origH)
+        return try {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(rawJpeg, 0, rawJpeg.size, bounds)
+            val srcMax = maxOf(bounds.outWidth, bounds.outHeight)
+            if (srcMax <= 0) return Triple(rawJpeg, origW, origH)
+
+            var sample = 1
+            while (srcMax / (sample * 2) >= maxDim) sample *= 2
+            val opts = android.graphics.BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+            }
+            val decoded = android.graphics.BitmapFactory.decodeByteArray(rawJpeg, 0, rawJpeg.size, opts)
+                ?: return Triple(null, origW, origH)
+            val dMax = maxOf(decoded.width, decoded.height)
+            val scaled = if (dMax > maxDim) {
+                val ratio = maxDim.toFloat() / dMax.toFloat()
+                android.graphics.Bitmap.createScaledBitmap(
+                    decoded,
+                    maxOf(2, (decoded.width * ratio).toInt()),
+                    maxOf(2, (decoded.height * ratio).toInt()),
+                    true
+                )
+            } else decoded
+            val baos = java.io.ByteArrayOutputStream(48 * 1024)
+            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, baos)
+            val outW = scaled.width
+            val outH = scaled.height
+            if (scaled !== decoded) scaled.recycle()
+            decoded.recycle()
+            Triple(baos.toByteArray(), outW, outH)
+        } catch (_: Exception) {
+            Triple(null, origW, origH)
+        }
     }
 
     fun sendEncryptedAudioFrame(pcm16Bytes: ByteArray, sampleRate: Int = 16000, channels: Int = 1): Boolean {

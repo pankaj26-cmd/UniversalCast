@@ -767,6 +767,10 @@ class MainActivity : ComponentActivity() {
                     ScreenCaptureService.onStoppedBySystem = {
                         runOnUiThread { stopCasting() }
                     }
+                    ScreenCaptureService.onCaptureError = { err ->
+                        fileLogger.error("Capture", err)
+                        runOnUiThread { statusMessage = err }
+                    }
                     val svcIntent = Intent(this@MainActivity, ScreenCaptureService::class.java)
                         .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                         .putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
@@ -2447,11 +2451,17 @@ class MainActivity : ComponentActivity() {
                                     TextButton(onClick = {
                                         reply(PairingDecision(true, false, "Approved once"))
                                         pendingApproval = null
+                                        rxSessionText = "Approved! Waiting for ${req.peerName} to tap 'Start now'..."
+                                        statusMessage = "Approved ${req.peerName} — waiting for video frames..."
+                                        activeTab = "Receive"
                                     }) { Text("Once") }
                                     Button(onClick = {
                                         reply(PairingDecision(true, true, "Approved & trusted"))
                                         pendingApproval = null
                                         trustedDevices = trustStore.getTrustedDevices()
+                                        rxSessionText = "Approved! Waiting for ${req.peerName} to tap 'Start now'..."
+                                        statusMessage = "Approved ${req.peerName} — waiting for video frames..."
+                                        activeTab = "Receive"
                                     }) { Text("Approve & Trust") }
                                 }
                             },
