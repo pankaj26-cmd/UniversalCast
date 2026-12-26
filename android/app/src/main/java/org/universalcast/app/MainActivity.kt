@@ -1962,20 +1962,28 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 }
                                                 if (chatMessages.isNotEmpty()) {
-                                                    Column(modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                        chatMessages.takeLast(5).forEachIndexed { offset, (hdr, txt, mine) ->
-                                                            val realIdx = (chatMessages.size - minOf(5, chatMessages.size)) + offset
+                                                    val inlineChatState = androidx.compose.foundation.lazy.rememberLazyListState()
+                                                    LaunchedEffect(chatMessages.size) {
+                                                        if (chatMessages.isNotEmpty()) inlineChatState.animateScrollToItem(chatMessages.lastIndex)
+                                                    }
+                                                    LazyColumn(
+                                                        state = inlineChatState,
+                                                        modifier = Modifier.fillMaxWidth().height(220.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        items(chatMessages.size) { realIdx ->
+                                                            val (hdr, txt, mine) = chatMessages[realIdx]
                                                             Row(
                                                                 modifier = Modifier.fillMaxWidth().background(if (mine) Color(0x334F46E5) else Color(0x22FFFFFF), RoundedCornerShape(8.dp)).padding(8.dp),
                                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                                 verticalAlignment = Alignment.CenterVertically
                                                             ) {
-                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
                                                                     Text(hdr, fontSize = 10.sp, color = mutedTextColor)
                                                                     Text(txt, fontSize = 12.sp, color = primaryTextColor)
                                                                 }
                                                                 if (voiceNotePayloads.containsKey(realIdx)) {
-                                                                    OutlinedButton(onClick = { playVoiceNoteAt(realIdx) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("▶", fontSize = 11.sp) }
+                                                                    OutlinedButton(onClick = { playVoiceNoteAt(realIdx) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("▶ Play", fontSize = 11.sp) }
                                                                 }
                                                             }
                                                         }
@@ -2144,20 +2152,28 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 }
                                                 if (chatMessages.isNotEmpty()) {
-                                                    Column(modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                        chatMessages.takeLast(5).forEachIndexed { offset, (hdr, txt, mine) ->
-                                                            val realIdx = (chatMessages.size - minOf(5, chatMessages.size)) + offset
+                                                    val inlineChatState = androidx.compose.foundation.lazy.rememberLazyListState()
+                                                    LaunchedEffect(chatMessages.size) {
+                                                        if (chatMessages.isNotEmpty()) inlineChatState.animateScrollToItem(chatMessages.lastIndex)
+                                                    }
+                                                    LazyColumn(
+                                                        state = inlineChatState,
+                                                        modifier = Modifier.fillMaxWidth().height(220.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        items(chatMessages.size) { realIdx ->
+                                                            val (hdr, txt, mine) = chatMessages[realIdx]
                                                             Row(
                                                                 modifier = Modifier.fillMaxWidth().background(if (mine) Color(0x334F46E5) else Color(0x22FFFFFF), RoundedCornerShape(8.dp)).padding(8.dp),
                                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                                 verticalAlignment = Alignment.CenterVertically
                                                             ) {
-                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
                                                                     Text(hdr, fontSize = 10.sp, color = mutedTextColor)
                                                                     Text(txt, fontSize = 12.sp, color = primaryTextColor)
                                                                 }
                                                                 if (voiceNotePayloads.containsKey(realIdx)) {
-                                                                    OutlinedButton(onClick = { playVoiceNoteAt(realIdx) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("▶", fontSize = 11.sp) }
+                                                                    OutlinedButton(onClick = { playVoiceNoteAt(realIdx) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("▶ Play", fontSize = 11.sp) }
                                                                 }
                                                             }
                                                         }
@@ -2470,10 +2486,13 @@ class MainActivity : ComponentActivity() {
                             onDismissRequest = { showChatDialog = false },
                             title = { Text("Live Chat & Voice") },
                             text = {
-                                Column(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         OutlinedButton(onClick = { toggleTalkMic() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
-                                            Text(if (isTalkMicOn) "🎤 Talk Mic ON" else "🔇 Talk Mic Off", fontSize = 11.sp)
+                                            Text(if (isTalkMicOn) "🎤 Live Mic ON" else "🔇 Live Mic Off", fontSize = 11.sp)
+                                        }
+                                        Button(onClick = { toggleVoiceNoteRecording() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                                            Text(if (isRecordingVoiceNote) "⏹ Stop & Send" else "🎙 Voice Note", fontSize = 11.sp)
                                         }
                                         if (!settings.allowMutualComm && !relayViewerActive) {
                                             Button(onClick = {
@@ -2482,19 +2501,31 @@ class MainActivity : ComponentActivity() {
                                             }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("Enable Comm", fontSize = 11.sp) }
                                         }
                                     }
-                                    LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 120.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    val dialogListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                                    LaunchedEffect(chatMessages.size) {
+                                        if (chatMessages.isNotEmpty()) dialogListState.animateScrollToItem(chatMessages.lastIndex)
+                                    }
+                                    LazyColumn(state = dialogListState, modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 160.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         if (chatMessages.isEmpty()) {
                                             item { Text("No messages yet. Say hello!", fontSize = 12.sp, color = Color(0xFF94A3B8)) }
                                         }
-                                        items(chatMessages) { (hdr, msg, mine) ->
-                                            Column(
+                                        items(chatMessages.size) { idx ->
+                                            val (hdr, msg, mine) = chatMessages[idx]
+                                            Row(
                                                 modifier = Modifier.fillMaxWidth().background(
                                                     if (mine) Color(0x444F46E5) else Color(0x28FFFFFF),
                                                     RoundedCornerShape(10.dp)
-                                                ).padding(8.dp)
+                                                ).padding(8.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text(hdr, fontSize = 10.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.SemiBold)
-                                                Text(msg, fontSize = 13.sp, color = Color.White)
+                                                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                                    Text(hdr, fontSize = 10.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.SemiBold)
+                                                    Text(msg, fontSize = 13.sp, color = Color.White)
+                                                }
+                                                if (voiceNotePayloads.containsKey(idx)) {
+                                                    Button(onClick = { playVoiceNoteAt(idx) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("▶ Play", fontSize = 11.sp) }
+                                                }
                                             }
                                         }
                                     }
