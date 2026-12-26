@@ -73,6 +73,10 @@ public sealed class LocalSignalingServer : IAsyncDisposable
     public event Action<SignalingPeerContext, RemoteFileListResponse>? RemoteFileListReceived;
     public event Action<SignalingPeerContext, string>? RemoteFileOpenRequested;
     public event Action<SignalingPeerContext, RemoteFileOpenResult>? RemoteFileOpenResultReceived;
+    public event Action<SignalingPeerContext, string>? RemoteFileDownloadRequested;
+    public event Action<SignalingPeerContext, RemoteFileTransferStart>? RemoteFileTransferStarted;
+    public event Action<SignalingPeerContext, RemoteFileTransferChunk>? RemoteFileTransferChunkReceived;
+    public event Action<SignalingPeerContext, RemoteFileTransferError>? RemoteFileTransferErrorReceived;
     public event Action<ErrorInfo>? SecurityAlert;
 
     public LocalSignalingServer(
@@ -511,6 +515,52 @@ public sealed class LocalSignalingServer : IAsyncDisposable
                 {
                     var res = JsonSerializer.Deserialize<RemoteFileOpenResult>(msg.Payload.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                     if (res is not null) RemoteFileOpenResultReceived?.Invoke(peer, res);
+                }
+                catch { }
+                break;
+
+            case SignalingTypes.RemoteFileDownloadRequest:
+                if (!peer.IsAuthenticated || !peer.IsApprovedForSession)
+                {
+                    await SendErrorAsync(peer, ErrorCatalog.UnauthenticatedSession(), token).ConfigureAwait(false);
+                    break;
+                }
+                var dlPath = TryGetString(msg.Payload, "path") ?? "";
+                if (!_settingsProvider().AllowRemoteFileAccess)
+                {
+                    await SendAsync(peer, SignalingTypes.RemoteFileTransferError,
+                        new RemoteFileTransferError("denied", "Remote file access is disabled in Settings & Trust."), token).ConfigureAwait(false);
+                    break;
+                }
+                RemoteFileDownloadRequested?.Invoke(peer, dlPath);
+                break;
+
+            case SignalingTypes.RemoteFileTransferStart:
+                if (!peer.IsAuthenticated || !peer.IsApprovedForSession) break;
+                try
+                {
+                    var st = JsonSerializer.Deserialize<RemoteFileTransferStart>(msg.Payload.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (st is not null) RemoteFileTransferStarted?.Invoke(peer, st);
+                }
+                catch { }
+                break;
+
+            case SignalingTypes.RemoteFileTransferChunk:
+                if (!peer.IsAuthenticated || !peer.IsApprovedForSession) break;
+                try
+                {
+                    var ck = JsonSerializer.Deserialize<RemoteFileTransferChunk>(msg.Payload.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (ck is not null) RemoteFileTransferChunkReceived?.Invoke(peer, ck);
+                }
+                catch { }
+                break;
+
+            case SignalingTypes.RemoteFileTransferError:
+                if (!peer.IsAuthenticated || !peer.IsApprovedForSession) break;
+                try
+                {
+                    var er = JsonSerializer.Deserialize<RemoteFileTransferError>(msg.Payload.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (er is not null) RemoteFileTransferErrorReceived?.Invoke(peer, er);
                 }
                 catch { }
                 break;

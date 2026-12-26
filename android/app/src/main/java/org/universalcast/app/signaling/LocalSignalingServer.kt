@@ -56,6 +56,10 @@ class LocalSignalingServer(
     private val onRemoteFileListReceived: (JSONObject) -> Unit = {},
     private val onRemoteFileOpenRequested: (String, (Boolean, String, String) -> Unit) -> Unit = { _, _ -> },
     private val onRemoteFileOpenResultReceived: (Boolean, String, String) -> Unit = { _, _, _ -> },
+    private val onRemoteFileDownloadRequested: (String, (JSONObject) -> Unit, (JSONObject) -> Unit, (JSONObject) -> Unit) -> Unit = { _, _, _, _ -> },
+    private val onRemoteFileTransferStart: (JSONObject) -> Unit = {},
+    private val onRemoteFileTransferChunk: (JSONObject) -> Unit = {},
+    private val onRemoteFileTransferError: (JSONObject) -> Unit = {},
     private val browserCastHtmlProvider: () -> String = { "<html><body>UniversalCast Web Sender</body></html>" }
 ) {
     private val running = AtomicBoolean(false)
@@ -416,6 +420,29 @@ class LocalSignalingServer(
                                     )
                                 }
                             }
+
+                            "remote_file_download_request" -> {
+                                if (authenticated && approved) {
+                                    onRemoteFileDownloadRequested(
+                                        payload.optString("path", ""),
+                                        { st -> sendJson("remote_file_transfer_start", st) },
+                                        { ck -> sendJson("remote_file_transfer_chunk", ck) },
+                                        { er -> sendJson("remote_file_transfer_error", er) }
+                                    )
+                                }
+                            }
+
+                            "remote_file_transfer_start" -> {
+                                if (authenticated && approved) onRemoteFileTransferStart(payload)
+                            }
+
+                            "remote_file_transfer_chunk" -> {
+                                if (authenticated && approved) onRemoteFileTransferChunk(payload)
+                            }
+
+                            "remote_file_transfer_error" -> {
+                                if (authenticated && approved) onRemoteFileTransferError(payload)
+                            }
                         }
                     }
                 }
@@ -442,7 +469,7 @@ class LocalSignalingServer(
             var length = (b1 and 0x7F).toLong()
             if (length == 126L) length = input.readUnsignedShort().toLong()
             else if (length == 127L) length = input.readLong()
-            val maxAllowed = if (opcode == 0x2 || opcode == 0x0) 8 * 1024 * 1024L else 256 * 1024L
+            val maxAllowed = if (opcode == 0x2 || opcode == 0x0) 8 * 1024 * 1024L else 1024 * 1024L
             if (length < 0 || length > maxAllowed) throw IOException("Frame exceeds limit: $length")
             val mask = if (masked) ByteArray(4).also { input.readFully(it) } else null
             val data = ByteArray(length.toInt())

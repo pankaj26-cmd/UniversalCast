@@ -458,12 +458,13 @@
         <Border Grid.RowSpan="3" IsVisible="{Binding IsRemoteFilesOpen}" Background="#CC020617">
             <Border Classes="card" Width="620" MaxHeight="560" HorizontalAlignment="Center" VerticalAlignment="Center" BorderBrush="#0D9488" BorderThickness="2">
                 <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
-                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="6">
                         <TextBlock Text="Sender Device Files" FontSize="19" FontWeight="Bold" Foreground="{Binding ThemeText}" VerticalAlignment="Center" />
-                        <Button Grid.Column="1" Content="Home" Command="{Binding BrowseRemoteRootCommand}" Padding="10,4" />
-                        <Button Grid.Column="2" Content="Up" Command="{Binding BrowseRemoteParentCommand}" Padding="10,4" />
-                        <Button Grid.Column="3" Content="Refresh" Command="{Binding RefreshRemoteFilesCommand}" Padding="10,4" />
-                        <Button Grid.Column="4" Classes="danger" Content="Close" Command="{Binding CloseRemoteFilesBrowserCommand}" Padding="10,4" />
+                        <Button Grid.Column="1" Content="Home" Command="{Binding BrowseRemoteRootCommand}" Padding="9,4" />
+                        <Button Grid.Column="2" Content="Up" Command="{Binding BrowseRemoteParentCommand}" Padding="9,4" />
+                        <Button Grid.Column="3" Content="Refresh" Command="{Binding RefreshRemoteFilesCommand}" Padding="9,4" />
+                        <Button Grid.Column="4" Content="Downloads" Command="{Binding OpenReceivedDownloadsFolderCommand}" Padding="9,4" />
+                        <Button Grid.Column="5" Classes="danger" Content="Close" Command="{Binding CloseRemoteFilesBrowserCommand}" Padding="9,4" />
                     </Grid>
                     <TextBlock Grid.Row="1" Text="{Binding RemoteFilesStatusText}" FontSize="12" Foreground="{Binding ThemeHighlight}" TextWrapping="Wrap" />
                     <ScrollViewer Grid.Row="2" MaxHeight="360">
@@ -471,11 +472,14 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="models:RemoteFileEntry">
                                     <Border Background="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemePanel}" CornerRadius="8" Padding="10,7" Margin="0,3">
-                                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                                        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
                                             <TextBlock Text="{Binding Icon}" FontSize="16" VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeText}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                             <TextBlock Grid.Column="2" Text="{Binding SizeLabel}" FontSize="11" Foreground="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ThemeMuted}" VerticalAlignment="Center" />
-                                            <Button Grid.Column="3" Classes="primary" Content="Open" Padding="10,3"
+                                            <Button Grid.Column="3" Content="Save" IsVisible="{Binding IsFile}" Padding="9,3"
+                                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).DownloadRemoteFileCommand}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Grid.Column="4" Classes="primary" Content="{Binding OpenButtonLabel}" Padding="10,3"
                                                     Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenOrBrowseRemoteEntryCommand}"
                                                     CommandParameter="{Binding}" />
                                         </Grid>

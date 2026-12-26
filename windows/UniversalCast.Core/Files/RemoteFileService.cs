@@ -11,6 +11,98 @@ namespace UniversalCast.Core.Files;
 public static class RemoteFileService
 {
     public const int DefaultMaxEntries = 200;
+    public const int TransferChunkBytes = 96 * 1024; // ~128 KB Base64 — safe inside 1 MB WS text frames
+
+    public static string GetReceiveDownloadsDirectory()
+    {
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var downloads = Path.Combine(userProfile, "Downloads", "UniversalCast");
+        Directory.CreateDirectory(downloads);
+        return downloads;
+    }
+
+    public static string GetUniqueDestinationPath(string directory, string rawFileName)
+    {
+        var safeName = Path.GetFileName(rawFileName.Replace('\\', '/'));
+        if (string.IsNullOrWhiteSpace(safeName)) safeName = "transferred-file.bin";
+        foreach (var ch in Path.GetInvalidFileNameChars())
+            safeName = safeName.Replace(ch, '_');
+
+        Directory.CreateDirectory(directory);
+        var candidate = Path.Combine(directory, safeName);
+        if (!File.Exists(candidate))
+            return candidate;
+
+        var stem = Path.GetFileNameWithoutExtension(safeName);
+        var ext = Path.GetExtension(safeName);
+        for (var i = 1; i < 10000; i++)
+        {
+            var next = Path.Combine(directory, $"{stem} ({i}){ext}");
+            if (!File.Exists(next))
+                return next;
+        }
+        return Path.Combine(directory, $"{stem}-{Guid.NewGuid():N}{ext}");
+    }
+
+    public static async Task SendFileAsync(
+        string requestedPath,
+        Func<RemoteFileTransferStart, Task> sendStart,
+        Func<RemoteFileTransferChunk, Task> sendChunk,
+        Func<RemoteFileTransferError, Task> sendError,
+        CancellationToken cancellationToken = default)
+    {
+        var transferId = Guid.NewGuid().ToString("N")[..12];
+        if (string.IsNullOrWhiteSpace(requestedPath) || requestedPath.Contains('\0'))
+        {
+            await sendError(new RemoteFileTransferError(transferId, "Invalid file path.")).ConfigureAwait(false);
+            return;
+        }
+
+        string fullPath;
+        try { fullPath = Path.GetFullPath(requestedPath.Trim()); }
+        catch (Exception ex)
+        {
+            await sendError(new RemoteFileTransferError(transferId, $"Invalid path: {ex.Message}")).ConfigureAwait(false);
+            return;
+        }
+
+        if (!File.Exists(fullPath))
+        {
+            await sendError(new RemoteFileTransferError(transferId, "File not found on sender device.")).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            var fi = new FileInfo(fullPath);
+            await sendStart(new RemoteFileTransferStart(transferId, fi.Name, fi.Length)).ConfigureAwait(false);
+
+            await using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, TransferChunkBytes, useAsync: true);
+            var buffer = new byte[TransferChunkBytes];
+            var index = 0;
+
+            if (fi.Length == 0)
+            {
+                await sendChunk(new RemoteFileTransferChunk(transferId, 0, "", true)).ConfigureAwait(false);
+                return;
+            }
+
+            long remaining = fi.Length;
+            int read;
+            while ((read = await fs.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                remaining -= read;
+                var isLast = remaining <= 0;
+                var b64 = Convert.ToBase64String(buffer, 0, read);
+                await sendChunk(new RemoteFileTransferChunk(transferId, index++, b64, isLast)).ConfigureAwait(false);
+                if (isLast) break;
+            }
+        }
+        catch (Exception ex)
+        {
+            await sendError(new RemoteFileTransferError(transferId, $"Transfer failed: {ex.Message}")).ConfigureAwait(false);
+        }
+    }
 
     public static RemoteFileListResponse ListDirectory(string? requestedPath, int maxEntries = DefaultMaxEntries)
     {

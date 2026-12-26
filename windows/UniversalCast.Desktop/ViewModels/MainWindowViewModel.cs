@@ -145,6 +145,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _remoteFilesParentPath = string.Empty;
     [ObservableProperty] private string _remoteFilesStatusText = "Click 'Sender Files' while connected to browse.";
     public ObservableCollection<RemoteFileEntry> RemoteFileItems { get; } = [];
+    private readonly Dictionary<string, (FileStream Stream, string FilePath, string FileName, long TotalBytes, long ReceivedBytes)> _activeDownloads = new();
     [ObservableProperty] private string _logFilePathText = string.Empty;
     [ObservableProperty] private AppTheme _settingsSelectedTheme = AppTheme.SpatialGlass;
     [ObservableProperty] private string _settingsFeedback = string.Empty;
@@ -349,6 +350,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 StatusMessage = res.Message;
             });
         };
+
+        _signalingServer.RemoteFileDownloadRequested += (peer, path) =>
+        {
+            _ = Task.Run(() => RemoteFileService.SendFileAsync(
+                path,
+                start => _signalingServer.SendAsync(peer, SignalingTypes.RemoteFileTransferStart, start),
+                chunk => _signalingServer.SendAsync(peer, SignalingTypes.RemoteFileTransferChunk, chunk),
+                err => _signalingServer.SendAsync(peer, SignalingTypes.RemoteFileTransferError, err)));
+        };
+
+        _signalingServer.RemoteFileTransferStarted += (_, st) => HandleIncomingTransferStart(st);
+        _signalingServer.RemoteFileTransferChunkReceived += (_, ck) => HandleIncomingTransferChunk(ck);
+        _signalingServer.RemoteFileTransferErrorReceived += (_, err) => HandleIncomingTransferError(err);
 
         _signalingServer.SecurityAlert += err =>
         {
@@ -562,6 +576,130 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             RemoteFilesStatusText = $"Failed to list files: {ex.Message}";
         }
+    }
+
+    [RelayCommand]
+    private void OpenReceivedDownloadsFolder()
+    {
+        try
+        {
+            var dir = RemoteFileService.GetReceiveDownloadsDirectory();
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = dir,
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    [RelayCommand]
+    private async Task DownloadRemoteFileAsync(RemoteFileEntry entry)
+    {
+        if (entry.IsDirectory)
+        {
+            await RequestRemoteFilesAsync(entry.Path);
+            return;
+        }
+
+        RemoteFilesStatusText = $"Requesting download: {entry.Name}...";
+        try
+        {
+            if (_activeRxPeer is not null)
+                await _signalingServer.SendAsync(_activeRxPeer, SignalingTypes.RemoteFileDownloadRequest, new { path = entry.Path });
+            else if (_activeClient is not null && _activeClient.IsConnected)
+                await _activeClient.RequestRemoteFileDownloadAsync(entry.Path);
+            else
+                RemoteFilesStatusText = "Not connected to a sender device.";
+        }
+        catch (Exception ex)
+        {
+            RemoteFilesStatusText = $"Download request failed: {ex.Message}";
+        }
+    }
+
+    private void HandleIncomingTransferStart(RemoteFileTransferStart st)
+    {
+        try
+        {
+            var dir = RemoteFileService.GetReceiveDownloadsDirectory();
+            var target = RemoteFileService.GetUniqueDestinationPath(dir, st.FileName);
+            var fs = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
+            lock (_activeDownloads)
+                _activeDownloads[st.TransferId] = (fs, target, Path.GetFileName(target), st.SizeBytes, 0L);
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                RemoteFilesStatusText = $"Downloading {st.FileName}... 0%";
+                StatusMessage = $"Downloading {st.FileName}...";
+            });
+        }
+        catch (Exception ex)
+        {
+            Dispatcher.UIThread.Post(() => RemoteFilesStatusText = $"Could not create local file: {ex.Message}");
+        }
+    }
+
+    private void HandleIncomingTransferChunk(RemoteFileTransferChunk ck)
+    {
+        (FileStream Stream, string FilePath, string FileName, long TotalBytes, long ReceivedBytes) state;
+        lock (_activeDownloads)
+        {
+            if (!_activeDownloads.TryGetValue(ck.TransferId, out state))
+                return;
+        }
+
+        try
+        {
+            if (!string.IsNullOrEmpty(ck.DataBase64))
+            {
+                var bytes = Convert.FromBase64String(ck.DataBase64);
+                state.Stream.Write(bytes, 0, bytes.Length);
+                state.ReceivedBytes += bytes.Length;
+            }
+
+            if (ck.IsLast)
+            {
+                state.Stream.Flush();
+                state.Stream.Dispose();
+                lock (_activeDownloads) _activeDownloads.Remove(ck.TransferId);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    RemoteFilesStatusText = $"Saved to Downloads\\UniversalCast\\{state.FileName}";
+                    StatusMessage = $"File received: {state.FileName}";
+                });
+                _logger.Info("FileTransfer", $"Saved received file: {state.FilePath} ({state.ReceivedBytes} B)");
+            }
+            else
+            {
+                lock (_activeDownloads) _activeDownloads[ck.TransferId] = state;
+                var pct = state.TotalBytes > 0 ? (int)Math.Clamp(state.ReceivedBytes * 100L / state.TotalBytes, 0, 99) : 0;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    RemoteFilesStatusText = $"Downloading {state.FileName}... {pct}% ({state.ReceivedBytes / 1024} KB)";
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            try { state.Stream.Dispose(); } catch { }
+            lock (_activeDownloads) _activeDownloads.Remove(ck.TransferId);
+            Dispatcher.UIThread.Post(() => RemoteFilesStatusText = $"Transfer failed: {ex.Message}");
+        }
+    }
+
+    private void HandleIncomingTransferError(RemoteFileTransferError err)
+    {
+        lock (_activeDownloads)
+        {
+            if (_activeDownloads.Remove(err.TransferId, out var st))
+                try { st.Stream.Dispose(); } catch { }
+        }
+        Dispatcher.UIThread.Post(() =>
+        {
+            RemoteFilesStatusText = err.Message;
+            StatusMessage = err.Message;
+        });
     }
 
     private void ApplyRemoteFileList(RemoteFileListResponse resp)
@@ -1039,6 +1177,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 RemoteFilesStatusText = res.Message;
                 StatusMessage = res.Message;
             });
+            _activeClient.RemoteFileDownloadRequested += path =>
+            {
+                if (!_store.LoadSettings().AllowRemoteFileAccess)
+                {
+                    if (_activeClient is not null && _activeClient.IsConnected)
+                        _ = _activeClient.SendRemoteFileTransferErrorAsync(new RemoteFileTransferError("denied", "Remote file access is disabled in Settings & Trust on this PC."));
+                    return;
+                }
+                _ = Task.Run(() => RemoteFileService.SendFileAsync(
+                    path,
+                    st => _activeClient is not null && _activeClient.IsConnected ? _activeClient.SendRemoteFileTransferStartAsync(st) : Task.CompletedTask,
+                    ck => _activeClient is not null && _activeClient.IsConnected ? _activeClient.SendRemoteFileTransferChunkAsync(ck) : Task.CompletedTask,
+                    er => _activeClient is not null && _activeClient.IsConnected ? _activeClient.SendRemoteFileTransferErrorAsync(er) : Task.CompletedTask));
+            };
+            _activeClient.RemoteFileTransferStarted += HandleIncomingTransferStart;
+            _activeClient.RemoteFileTransferChunkReceived += HandleIncomingTransferChunk;
+            _activeClient.RemoteFileTransferErrorReceived += HandleIncomingTransferError;
             _activeClient.SessionStopped += reason => Dispatcher.UIThread.Post(() =>
             {
                 IsCasting = false;

@@ -55,6 +55,10 @@ public sealed class LocalSignalingClient : IAsyncDisposable
     public event Action<RemoteFileListResponse>? RemoteFileListReceived;
     public event Action<string>? RemoteFileOpenRequested;
     public event Action<RemoteFileOpenResult>? RemoteFileOpenResultReceived;
+    public event Action<string>? RemoteFileDownloadRequested;
+    public event Action<RemoteFileTransferStart>? RemoteFileTransferStarted;
+    public event Action<RemoteFileTransferChunk>? RemoteFileTransferChunkReceived;
+    public event Action<RemoteFileTransferError>? RemoteFileTransferErrorReceived;
 
     public LocalSignalingClient(DeviceIdentity identity, string displayName, SafeLogger logger)
     {
@@ -214,6 +218,18 @@ public sealed class LocalSignalingClient : IAsyncDisposable
 
     public Task SendRemoteFileOpenResultAsync(RemoteFileOpenResult result, CancellationToken cancellationToken = default)
         => SendAsync(SignalingTypes.RemoteFileOpenResult, result, cancellationToken);
+
+    public Task RequestRemoteFileDownloadAsync(string path, CancellationToken cancellationToken = default)
+        => SendAsync(SignalingTypes.RemoteFileDownloadRequest, new { path }, cancellationToken);
+
+    public Task SendRemoteFileTransferStartAsync(RemoteFileTransferStart start, CancellationToken cancellationToken = default)
+        => SendAsync(SignalingTypes.RemoteFileTransferStart, start, cancellationToken);
+
+    public Task SendRemoteFileTransferChunkAsync(RemoteFileTransferChunk chunk, CancellationToken cancellationToken = default)
+        => SendAsync(SignalingTypes.RemoteFileTransferChunk, chunk, cancellationToken);
+
+    public Task SendRemoteFileTransferErrorAsync(RemoteFileTransferError error, CancellationToken cancellationToken = default)
+        => SendAsync(SignalingTypes.RemoteFileTransferError, error, cancellationToken);
 
     public Task SendStatsAsync(SessionStats stats, CancellationToken cancellationToken = default)
         => SendAsync(SignalingTypes.StatsReport, stats, cancellationToken);
@@ -376,6 +392,37 @@ public sealed class LocalSignalingClient : IAsyncDisposable
                 {
                     var res = JsonSerializer.Deserialize<RemoteFileOpenResult>(msg.Payload.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                     if (res is not null) RemoteFileOpenResultReceived?.Invoke(res);
+                }
+                catch { }
+                break;
+
+            case SignalingTypes.RemoteFileDownloadRequest:
+                RemoteFileDownloadRequested?.Invoke(TryGetString(msg.Payload, "path") ?? "");
+                break;
+
+            case SignalingTypes.RemoteFileTransferStart:
+                try
+                {
+                    var st = JsonSerializer.Deserialize<RemoteFileTransferStart>(msg.Payload.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (st is not null) RemoteFileTransferStarted?.Invoke(st);
+                }
+                catch { }
+                break;
+
+            case SignalingTypes.RemoteFileTransferChunk:
+                try
+                {
+                    var ck = JsonSerializer.Deserialize<RemoteFileTransferChunk>(msg.Payload.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (ck is not null) RemoteFileTransferChunkReceived?.Invoke(ck);
+                }
+                catch { }
+                break;
+
+            case SignalingTypes.RemoteFileTransferError:
+                try
+                {
+                    var er = JsonSerializer.Deserialize<RemoteFileTransferError>(msg.Payload.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (er is not null) RemoteFileTransferErrorReceived?.Invoke(er);
                 }
                 catch { }
                 break;

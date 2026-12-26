@@ -33,6 +33,10 @@ class LocalSignalingClient(
     private val onRemoteFileListReceived: (JSONObject) -> Unit = {},
     private val onRemoteFileOpenRequested: (String) -> Unit = {},
     private val onRemoteFileOpenResultReceived: (Boolean, String, String) -> Unit = { _, _, _ -> },
+    private val onRemoteFileDownloadRequested: (String) -> Unit = {},
+    private val onRemoteFileTransferStart: (JSONObject) -> Unit = {},
+    private val onRemoteFileTransferChunk: (JSONObject) -> Unit = {},
+    private val onRemoteFileTransferError: (JSONObject) -> Unit = {},
     private val onClosed: (reason: String) -> Unit
 ) {
     private val client = OkHttpClient.Builder()
@@ -163,6 +167,18 @@ class LocalSignalingClient(
                             payload.optString("message", "")
                         )
                     }
+                    "remote_file_download_request" -> {
+                        onRemoteFileDownloadRequested(payload.optString("path", ""))
+                    }
+                    "remote_file_transfer_start" -> {
+                        onRemoteFileTransferStart(payload)
+                    }
+                    "remote_file_transfer_chunk" -> {
+                        onRemoteFileTransferChunk(payload)
+                    }
+                    "remote_file_transfer_error" -> {
+                        onRemoteFileTransferError(payload)
+                    }
                     "error" -> {
                         val msg = payload.optString("message", payload.optString("title", "Signaling error"))
                         onPairRejected(msg)
@@ -247,6 +263,14 @@ class LocalSignalingClient(
     fun sendRemoteFileOpenResult(ok: Boolean, path: String, message: String) {
         send("remote_file_open_result", JSONObject().put("ok", ok).put("path", path).put("message", message))
     }
+
+    fun requestRemoteFileDownload(path: String) {
+        send("remote_file_download_request", JSONObject().put("path", path))
+    }
+
+    fun sendRemoteFileTransferStart(payload: JSONObject) = send("remote_file_transfer_start", payload)
+    fun sendRemoteFileTransferChunk(payload: JSONObject) = send("remote_file_transfer_chunk", payload)
+    fun sendRemoteFileTransferError(payload: JSONObject) = send("remote_file_transfer_error", payload)
 
     fun stopSession(reason: String = "Stopped by Android user") {
         send("session_stop", JSONObject().put("reason", reason))

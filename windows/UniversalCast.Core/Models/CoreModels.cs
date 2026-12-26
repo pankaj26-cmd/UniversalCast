@@ -251,6 +251,10 @@ public static class SignalingTypes
     public const string RemoteFileListResponse = "remote_file_list_response";
     public const string RemoteFileOpen = "remote_file_open";
     public const string RemoteFileOpenResult = "remote_file_open_result";
+    public const string RemoteFileDownloadRequest = "remote_file_download_request";
+    public const string RemoteFileTransferStart = "remote_file_transfer_start";
+    public const string RemoteFileTransferChunk = "remote_file_transfer_chunk";
+    public const string RemoteFileTransferError = "remote_file_transfer_error";
 }
 
 public sealed record RemoteFileEntry(
@@ -259,7 +263,9 @@ public sealed record RemoteFileEntry(
     bool IsDirectory,
     long SizeBytes)
 {
+    public bool IsFile => !IsDirectory;
     public string Icon => IsDirectory ? "📁" : "📄";
+    public string OpenButtonLabel => IsDirectory ? "Open" : "Play";
     public string SizeLabel => IsDirectory ? "Folder" : FormatBytes(SizeBytes);
 
     private static string FormatBytes(long bytes)
@@ -281,4 +287,19 @@ public sealed record RemoteFileListResponse(
 public sealed record RemoteFileOpenResult(
     bool Ok,
     string Path,
+    string Message);
+
+public sealed record RemoteFileTransferStart(
+    string TransferId,
+    string FileName,
+    long SizeBytes);
+
+public sealed record RemoteFileTransferChunk(
+    string TransferId,
+    int Index,
+    string DataBase64,
+    bool IsLast);
+
+public sealed record RemoteFileTransferError(
+    string TransferId,
     string Message);

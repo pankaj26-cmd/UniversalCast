@@ -208,6 +208,52 @@ public class HubAndRemoteControlTests : IDisposable
         Assert.Equal(pcm, frame.Payload);
     }
 
+    [Fact]
+    public async Task RemoteFileService_TransfersMultiChunkFileAccurately()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"uc-xfer-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var srcPath = Path.Combine(dir, "sample.bin");
+            var original = new byte[RemoteFileService.TransferChunkBytes * 2 + 1234];
+            System.Security.Cryptography.RandomNumberGenerator.Fill(original);
+            await File.WriteAllBytesAsync(srcPath, original);
+
+            RemoteFileTransferStart? started = null;
+            using var reassembled = new MemoryStream();
+            var chunks = 0;
+            var gotLast = false;
+
+            await RemoteFileService.SendFileAsync(
+                srcPath,
+                st => { started = st; return Task.CompletedTask; },
+                ck =>
+                {
+                    chunks++;
+                    var bytes = Convert.FromBase64String(ck.DataBase64);
+                    reassembled.Write(bytes, 0, bytes.Length);
+                    if (ck.IsLast) gotLast = true;
+                    return Task.CompletedTask;
+                },
+                er => throw new InvalidOperationException(er.Message));
+
+            Assert.NotNull(started);
+            Assert.Equal("sample.bin", started!.FileName);
+            Assert.Equal(original.Length, started.SizeBytes);
+            Assert.True(chunks >= 3);
+            Assert.True(gotLast);
+            Assert.Equal(original, reassembled.ToArray());
+
+            var unique = RemoteFileService.GetUniqueDestinationPath(dir, "sample.bin");
+            Assert.EndsWith("sample (1).bin", unique);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
     public void Dispose()
     {
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();

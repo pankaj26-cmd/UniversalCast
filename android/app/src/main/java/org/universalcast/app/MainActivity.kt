@@ -15,6 +15,8 @@ import org.universalcast.app.diagnostics.SafeFileLogger
 import org.universalcast.app.files.RemoteFileHelper
 import org.universalcast.app.files.RemoteFileItem
 import org.universalcast.app.security.SessionFrameCipher
+import android.provider.Settings
+import java.io.FileOutputStream
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import org.json.JSONObject
@@ -181,6 +183,76 @@ class MainActivity : ComponentActivity() {
                 remoteFilesStatus = "Opening on sender..."
                 val sent = signalingServer?.sendToActivePeer("remote_file_open", JSONObject().put("path", path)) == true
                 if (!sent) signalingClient?.requestRemoteFileOpen(path)
+            }
+
+            fun requestDownloadSenderFile(path: String, fileName: String) {
+                remoteFilesStatus = "Requesting download: $fileName..."
+                val sent = signalingServer?.sendToActivePeer("remote_file_download_request", JSONObject().put("path", path)) == true
+                if (!sent) signalingClient?.requestRemoteFileDownload(path)
+            }
+
+            val incomingTransfers = remember { mutableMapOf<String, Triple<FileOutputStream, String, Pair<Long, Long>>>() }
+
+            fun handleTransferStart(obj: JSONObject) {
+                try {
+                    val tid = obj.optString("transferId")
+                    val fname = obj.optString("fileName", "received.bin")
+                    val total = obj.optLong("sizeBytes", 0L)
+                    val target = RemoteFileHelper.getUniqueDestinationFile(RemoteFileHelper.getReceiveDownloadsDir(), fname)
+                    val fos = FileOutputStream(target)
+                    incomingTransfers[tid] = Triple(fos, target.name, 0L to total)
+                    runOnUiThread { remoteFilesStatus = "Downloading ${target.name}... 0%" }
+                } catch (e: Exception) {
+                    runOnUiThread { remoteFilesStatus = "Save failed: ${e.message}" }
+                }
+            }
+
+            fun handleTransferChunk(obj: JSONObject) {
+                val tid = obj.optString("transferId")
+                val entry = incomingTransfers[tid] ?: return
+                val (fos, name, progress) = entry
+                val (rec, total) = progress
+                try {
+                    val b64 = obj.optString("dataBase64", "")
+                    val bytes = if (b64.isNotEmpty()) Base64.getDecoder().decode(b64) else ByteArray(0)
+                    if (bytes.isNotEmpty()) fos.write(bytes)
+                    val nextRec = rec + bytes.size
+                    if (obj.optBoolean("isLast", false)) {
+                        fos.flush()
+                        fos.close()
+                        incomingTransfers.remove(tid)
+                        runOnUiThread {
+                            remoteFilesStatus = "Saved to Download/UniversalCast/$name"
+                            statusMessage = "File received: $name"
+                        }
+                    } else {
+                        incomingTransfers[tid] = Triple(fos, name, nextRec to total)
+                        val pct = if (total > 0) ((nextRec * 100L) / total).toInt().coerceIn(0, 99) else 0
+                        runOnUiThread { remoteFilesStatus = "Downloading $name... $pct%" }
+                    }
+                } catch (e: Exception) {
+                    try { fos.close() } catch (_: Exception) {}
+                    incomingTransfers.remove(tid)
+                    runOnUiThread { remoteFilesStatus = "Transfer failed: ${e.message}" }
+                }
+            }
+
+            fun handleTransferError(obj: JSONObject) {
+                val tid = obj.optString("transferId")
+                incomingTransfers.remove(tid)?.first?.let { try { it.close() } catch (_: Exception) {} }
+                val msg = obj.optString("message", "Transfer failed.")
+                runOnUiThread { remoteFilesStatus = msg; statusMessage = msg }
+            }
+
+            fun openAllFilesAccessSettings() {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    try {
+                        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))
+                        startActivity(intent)
+                    } catch (_: Exception) {
+                        startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    }
+                }
             }
             var lastEndpoint by remember { mutableStateOf<Triple<String, Int, String>?>(null) }
             var canReconnect by remember { mutableStateOf(false) }
@@ -406,6 +478,21 @@ class MainActivity : ComponentActivity() {
                             statusMessage = msg
                         }
                     },
+                    onRemoteFileDownloadRequested = { path ->
+                        if (!settings.allowRemoteFileAccess) {
+                            signalingClient?.sendRemoteFileTransferError(JSONObject().put("transferId", "denied").put("message", "Remote file access is disabled on this phone."))
+                        } else {
+                            RemoteFileHelper.sendFileInBackground(
+                                requestedPath = path,
+                                sendStart = { st -> signalingClient?.sendRemoteFileTransferStart(st) },
+                                sendChunk = { ck -> signalingClient?.sendRemoteFileTransferChunk(ck) },
+                                sendError = { er -> signalingClient?.sendRemoteFileTransferError(er) }
+                            )
+                        }
+                    },
+                    onRemoteFileTransferStart = { st -> handleTransferStart(st) },
+                    onRemoteFileTransferChunk = { ck -> handleTransferChunk(ck) },
+                    onRemoteFileTransferError = { er -> handleTransferError(er) },
                     onClosed = { reason ->
                         runOnUiThread {
                             isConnecting = false
@@ -646,6 +733,16 @@ class MainActivity : ComponentActivity() {
                             statusMessage = msg
                         }
                     },
+                    onRemoteFileDownloadRequested = { path, replyStart, replyChunk, replyError ->
+                        if (!settings.allowRemoteFileAccess) {
+                            replyError(JSONObject().put("transferId", "denied").put("message", "Remote file access is disabled on this phone."))
+                        } else {
+                            RemoteFileHelper.sendFileInBackground(path, replyStart, replyChunk, replyError)
+                        }
+                    },
+                    onRemoteFileTransferStart = { st -> handleTransferStart(st) },
+                    onRemoteFileTransferChunk = { ck -> handleTransferChunk(ck) },
+                    onRemoteFileTransferError = { er -> handleTransferError(er) },
                     browserCastHtmlProvider = {
                         try { assets.open("browser_cast.html").bufferedReader().use { it.readText() } }
                         catch (_: Exception) { "<html><body>UniversalCast Web Sender unavailable</body></html>" }
@@ -983,10 +1080,29 @@ class MainActivity : ComponentActivity() {
                                                     })
                                                 }
                                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                                    Text("Allow Browse & Open/Play Files (opt-in)", fontSize = 12.sp, color = primaryTextColor)
+                                                    Text("Allow Browse, Play & Transfer Files", fontSize = 12.sp, color = primaryTextColor)
                                                     Switch(checked = settings.allowRemoteFileAccess, onCheckedChange = {
                                                         val next = settings.copy(allowRemoteFileAccess = it); settingsRepo.save(next); settings = next
+                                                        if (it && !RemoteFileHelper.hasAllFilesAccess()) {
+                                                            openAllFilesAccessSettings()
+                                                        }
                                                     })
+                                                }
+                                                if (settings.allowRemoteFileAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                                    val granted = RemoteFileHelper.hasAllFilesAccess()
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                        Text(
+                                                            if (granted) "✓ All Files Access granted (all folders visible)" else "⚠ Required so Android shows Download/Movies files",
+                                                            fontSize = 11.sp,
+                                                            color = if (granted) Color(0xFF16A34A) else Color(0xFFF59E0B),
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        if (!granted) {
+                                                            OutlinedButton(onClick = { openAllFilesAccessSettings() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                                                Text("Grant", fontSize = 11.sp)
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                                     Text("Allow Remote Device Control (opt-in)", fontSize = 12.sp, color = primaryTextColor)
@@ -1194,13 +1310,21 @@ class MainActivity : ComponentActivity() {
                                                     Text("${if (entry.isDirectory) "📁" else "📄"} ${entry.name}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                                     Text(entry.sizeLabel, fontSize = 10.sp, color = Color(0xFF94A3B8))
                                                 }
-                                                Button(
-                                                    onClick = {
-                                                        if (entry.isDirectory) requestSenderFiles(entry.path)
-                                                        else requestOpenSenderFile(entry.path)
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                                                ) { Text(if (entry.isDirectory) "Open" else "Play", fontSize = 11.sp) }
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    if (!entry.isDirectory) {
+                                                        OutlinedButton(
+                                                            onClick = { requestDownloadSenderFile(entry.path, entry.name) },
+                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                                        ) { Text("Save", fontSize = 11.sp) }
+                                                    }
+                                                    Button(
+                                                        onClick = {
+                                                            if (entry.isDirectory) requestSenderFiles(entry.path)
+                                                            else requestOpenSenderFile(entry.path)
+                                                        },
+                                                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 2.dp)
+                                                    ) { Text(if (entry.isDirectory) "Open" else "Play", fontSize = 11.sp) }
+                                                }
                                             }
                                         }
                                     }

@@ -2,12 +2,16 @@ package org.universalcast.app.files
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Environment
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.util.Base64
+import java.util.UUID
 
 data class RemoteFileItem(
     val name: String,
@@ -38,6 +42,94 @@ data class RemoteFileListResult(
  */
 object RemoteFileHelper {
     private const val MAX_ENTRIES = 200
+    private const val TRANSFER_CHUNK_BYTES = 96 * 1024
+
+    fun hasAllFilesAccess(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+
+    fun getReceiveDownloadsDir(): File {
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "UniversalCast")
+        dir.mkdirs()
+        return dir
+    }
+
+    fun getUniqueDestinationFile(dir: File, rawName: String): File {
+        val clean = File(rawName.replace('\\', '/')).name.ifBlank { "transferred-file.bin" }
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        dir.mkdirs()
+        var candidate = File(dir, clean)
+        if (!candidate.exists()) return candidate
+        val dot = clean.lastIndexOf('.')
+        val stem = if (dot > 0) clean.substring(0, dot) else clean
+        val ext = if (dot > 0) clean.substring(dot) else ""
+        for (i in 1 until 10000) {
+            candidate = File(dir, "$stem ($i)$ext")
+            if (!candidate.exists()) return candidate
+        }
+        return File(dir, "${stem}-${UUID.randomUUID()}$ext")
+    }
+
+    fun sendFileInBackground(
+        requestedPath: String,
+        sendStart: (JSONObject) -> Unit,
+        sendChunk: (JSONObject) -> Unit,
+        sendError: (JSONObject) -> Unit
+    ) {
+        Thread({
+            val transferId = UUID.randomUUID().toString().replace("-", "").take(12)
+            try {
+                if (requestedPath.isBlank() || requestedPath.contains('\u0000')) {
+                    sendError(JSONObject().put("transferId", transferId).put("message", "Invalid file path."))
+                    return@Thread
+                }
+                val file = File(requestedPath).canonicalFile
+                if (!file.exists() || !file.isFile) {
+                    val hint = if (!hasAllFilesAccess()) " Grant 'All Files Access' on phone in UniversalCast Settings." else ""
+                    sendError(JSONObject().put("transferId", transferId).put("message", "File not found or blocked by Android.$hint"))
+                    return@Thread
+                }
+                val totalSize = file.length()
+                sendStart(
+                    JSONObject()
+                        .put("transferId", transferId)
+                        .put("fileName", file.name)
+                        .put("sizeBytes", totalSize)
+                )
+                if (totalSize == 0L) {
+                    sendChunk(
+                        JSONObject()
+                            .put("transferId", transferId)
+                            .put("index", 0)
+                            .put("dataBase64", "")
+                            .put("isLast", true)
+                    )
+                    return@Thread
+                }
+                FileInputStream(file).use { fis ->
+                    val buf = ByteArray(TRANSFER_CHUNK_BYTES)
+                    var remaining = totalSize
+                    var idx = 0
+                    while (true) {
+                        val r = fis.read(buf)
+                        if (r <= 0) break
+                        remaining -= r
+                        val isLast = remaining <= 0
+                        val b64 = Base64.getEncoder().encodeToString(buf.copyOf(r))
+                        sendChunk(
+                            JSONObject()
+                                .put("transferId", transferId)
+                                .put("index", idx++)
+                                .put("dataBase64", b64)
+                                .put("isLast", isLast)
+                        )
+                        if (isLast) break
+                    }
+                }
+            } catch (e: Exception) {
+                sendError(JSONObject().put("transferId", transferId).put("message", "Transfer failed: ${e.message}"))
+            }
+        }, "uc-file-send").apply { isDaemon = true; start() }
+    }
 
     fun listDirectory(requestedPath: String): RemoteFileListResult {
         return try {
@@ -52,7 +144,23 @@ object RemoteFileHelper {
                 return RemoteFileListResult(dir.path, "", true, "Folder does not exist or cannot be accessed.", emptyList())
             }
             val children = dir.listFiles()?.toList()
-                ?: return RemoteFileListResult(dir.path, dir.parent ?: "", true, "Permission denied by Android storage.", emptyList())
+                ?: return RemoteFileListResult(
+                    dir.path,
+                    dir.parent ?: "",
+                    true,
+                    "Permission denied. On the phone, open UniversalCast Settings and tap 'Grant All Files Access'.",
+                    emptyList()
+                )
+
+            if (children.isEmpty() && !hasAllFilesAccess()) {
+                return RemoteFileListResult(
+                    dir.absolutePath,
+                    dir.parent ?: "",
+                    true,
+                    "Android hid files in this folder (0 visible). On the phone, open UniversalCast Settings and tap 'Grant All Files Access'.",
+                    emptyList()
+                )
+            }
 
             val sorted = children.sortedWith(
                 compareBy<File>({ !it.isDirectory }, { it.name.lowercase() })
