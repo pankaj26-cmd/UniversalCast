@@ -417,7 +417,7 @@ function isVoicePacket(buf) {
 server.on('upgrade', (req, socket) => {
   const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const room = sanitizeRoom(urlObj);
-  if (!room) { socket.destroy(); return; }
+  if (!room && !urlObj.pathname.startsWith('/ws/bridge')) { socket.destroy(); return; }
 
   // App-to-App E2EE Signaling & Media Bridge: /ws/bridge?role=receiver|sender&code=CODE
   // Blindly relays AES-256-GCM encrypted binary frames & JSON signaling between devices on ANY network.
